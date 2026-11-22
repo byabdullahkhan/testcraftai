@@ -35,7 +35,20 @@
         },
         "timeLimitMinutes": {
           "type": "number",
-          "description": "Optional countdown duration in minutes."
+          "description": "Optional countdown duration in minutes per attempt."
+        },
+        "linkDurationMinutes": {
+          "type": "number",
+          "description": "Optional hard availability window in minutes from upload time."
+        },
+        "expiresAt": {
+          "type": "string",
+          "description": "ISO timestamp after which the test link closes permanently.",
+          "maxLength": 64
+        },
+        "enableCompetitiveScoring": {
+          "type": "boolean",
+          "description": "Optional toggle (off by default) to grade & rank by response speed + accuracy."
         },
         "totalMarks": {
           "type": "number",
@@ -60,6 +73,11 @@
           "type": "string",
           "description": "Username handle of the instructor.",
           "maxLength": 128
+        },
+        "creatorEmail": {
+          "type": "string",
+          "description": "Email address of the instructor.",
+          "maxLength": 200
         },
         "questions": {
           "type": "array",
@@ -106,6 +124,16 @@
           "description": "Optional roll number or student ID.",
           "maxLength": 128
         },
+        "studentGender": {
+          "type": "string",
+          "description": "AI-inferred gender category (boy, girl, neutral).",
+          "maxLength": 24
+        },
+        "studentAvatarEmoji": {
+          "type": "string",
+          "description": "AI-assigned avatar emoji for the participant.",
+          "maxLength": 16
+        },
         "submittedAt": {
           "type": "string",
           "description": "ISO timestamp of submission.",
@@ -136,6 +164,22 @@
           "type": "boolean",
           "description": "Whether the student passed the test."
         },
+        "accuracyRank": {
+          "type": "number",
+          "description": "1-based position based on test accuracy score."
+        },
+        "competitionScore": {
+          "type": "number",
+          "description": "Competitive score combining speed and accuracy."
+        },
+        "competitionRank": {
+          "type": "number",
+          "description": "1-based position based on competitive speed + accuracy score."
+        },
+        "tabSwitchCount": {
+          "type": "number",
+          "description": "Total tab or window switches recorded during the attempt."
+        },
         "creatorUid": {
           "type": "string",
           "description": "UID of the test creator for owner queries.",
@@ -158,6 +202,49 @@
         "passed",
         "evaluations"
       ]
+    },
+    "LiveSession": {
+      "title": "LiveSession",
+      "description": "Real-time progress, AI avatar, rank, and tab-switch telemetry for an active or submitted test participant.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "testId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 200 },
+        "studentIdentifier": { "type": "string", "maxLength": 128 },
+        "studentGender": { "type": "string", "maxLength": 24 },
+        "avatarEmoji": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "maxLength": 24 },
+        "currentQuestionIndex": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "answeredCount": { "type": "number" },
+        "answeredQuestionIds": { "type": "array" },
+        "accuracyScore": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "accuracyPercentage": { "type": "number" },
+        "competitionScore": { "type": "number" },
+        "rankByAccuracy": { "type": "number" },
+        "rankByCompetition": { "type": "number" },
+        "tabSwitchCount": { "type": "number" },
+        "lastTabSwitchAt": { "type": "string", "maxLength": 64 },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "lastUpdatedAt": { "type": "string", "maxLength": 64 },
+        "submittedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "sessionId",
+        "testId",
+        "studentName",
+        "studentGender",
+        "avatarEmoji",
+        "status",
+        "currentQuestionIndex",
+        "totalQuestions",
+        "answeredCount",
+        "tabSwitchCount",
+        "startedAt",
+        "lastUpdatedAt"
+      ]
     }
   },
   "firestore": {
@@ -168,6 +255,10 @@
     "/tests/{testId}/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/TestSubmission" },
       "description": "Stores graded student submissions under each test. Students can create a submission once and read their own submission by ID; only the test creator can list or delete submissions."
+    },
+    "/tests/{testId}/liveSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LiveSession" },
+      "description": "Stores real-time active participant progress, AI avatar, rank, and tab-switch telemetry for test makers."
     }
   }
 }

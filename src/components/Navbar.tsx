@@ -7,6 +7,7 @@ import {
   ChevronDown, 
   FolderOpen,
   User,
+  PlusCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { formatUsername } from '../types';
@@ -49,17 +50,17 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-7xl mx-auto px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
         {/* Logo and Brand */}
         <div 
           onClick={onGoHome}
-          className="cursor-pointer group select-none"
+          className="cursor-pointer group select-none shrink-0"
         >
           <Logo size="sm" showText />
         </div>
 
         {/* Center / Nav Links */}
-        <div className="hidden md:flex items-center gap-1.5">
+        <nav aria-label="Primary" className="hidden md:flex items-center gap-6">
           {onMakeTest && (
             <button
               onClick={() => {
@@ -69,13 +70,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                   onMakeTest();
                 }
               }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`relative py-2 text-sm font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 currentView === 'creator'
-                  ? 'bg-indigo-50 text-indigo-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                  ? 'text-blue-700'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <span>Make Test</span>
+              {currentView === 'creator' && (
+                <span className="absolute inset-x-0 -bottom-px h-0.5 bg-blue-600 rounded-full" />
+              )}
             </button>
           )}
 
@@ -89,20 +93,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                   onViewProjects();
                 }
               }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`relative py-2 text-sm font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 currentView === 'projects'
-                  ? 'bg-indigo-50 text-indigo-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                  ? 'text-blue-700'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <FolderOpen className="w-3.5 h-3.5" />
+              <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Previous Projects</span>
+              {currentView === 'projects' && (
+                <span className="absolute inset-x-0 -bottom-px h-0.5 bg-blue-600 rounded-full" />
+              )}
             </button>
           )}
-        </div>
+        </nav>
 
         {/* Right side: Username Sign-In & User Account State */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 shrink-0">
           {!user ? (
             /* Two Options: Sign In or Get Started */
             <div className="flex items-center gap-2">
@@ -110,9 +117,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 id="btn-nav-signin"
                 onClick={() => openAuthModal('signin')}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 shadow-2xs transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <LogIn className="w-3.5 h-3.5 text-slate-500" />
+                <LogIn className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                 <span>Sign In</span>
               </button>
 
@@ -120,9 +127,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 id="btn-nav-get-started"
                 onClick={() => openAuthModal('get_started')}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm shadow-indigo-600/20 transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <UserPlus className="w-3.5 h-3.5" />
+                <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Get Started</span>
               </button>
             </div>
@@ -144,7 +151,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       className="w-7 h-7 rounded-xl object-cover border border-slate-200"
                     />
                   ) : (
-                    <div className="w-7 h-7 rounded-xl bg-indigo-600 text-white font-bold text-xs flex items-center justify-center uppercase">
+                    <div className="w-7 h-7 rounded-xl bg-blue-600 text-white font-bold text-xs flex items-center justify-center uppercase">
                       {(user.displayName || user.username || 'U').charAt(0)}
                     </div>
                   )}
@@ -153,7 +160,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <span className="text-xs font-bold text-slate-800 truncate block">
                       {user.displayName || user.username}
                     </span>
-                    <span className="text-[10px] text-indigo-600 font-semibold truncate block font-mono">
+                    <span className="text-[10px] text-blue-600 font-semibold truncate block font-mono">
                       {user.email || formatUsername(userProfile?.username || user.username)}
                     </span>
                   </div>
@@ -170,7 +177,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Private Account</span>
                         </span>
-                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-mono font-bold">
+                        <span className="text-[11px] text-blue-700 font-mono font-bold">
                           {formatUsername(userProfile?.username || user.username)}
                         </span>
                       </div>
@@ -186,16 +193,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                           setMenuOpen(false);
                           setEditProfileModalOpen(true);
                         }}
-                        className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors text-left cursor-pointer"
+                        className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors text-left cursor-pointer"
                       >
                         <span className="flex items-center gap-2 font-semibold">
-                          <User className="w-4 h-4 text-indigo-600" />
+                          <User className="w-4 h-4 text-blue-600" />
                           <span>Profile Settings</span>
                         </span>
-                        <span className="text-[10px] text-indigo-600 font-mono font-bold bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
+                        <span className="text-[11px] text-blue-600 font-mono font-bold">
                           {formatUsername(userProfile?.username || user.username)}
                         </span>
                       </button>
+
+                      {onMakeTest && (
+                        <button
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onMakeTest();
+                          }}
+                          className="md:hidden w-full flex items-center justify-between px-4 py-2.5 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors text-left cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 font-semibold">
+                            <PlusCircle className="w-4 h-4 text-blue-600" aria-hidden="true" />
+                            <span>Make Test</span>
+                          </span>
+                        </button>
+                      )}
 
                       {onViewProjects && (
                         <button
@@ -203,10 +225,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                             setMenuOpen(false);
                             onViewProjects();
                           }}
-                          className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors text-left cursor-pointer"
+                          className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors text-left cursor-pointer"
                         >
                           <span className="flex items-center gap-2 font-semibold">
-                            <FolderOpen className="w-4 h-4 text-indigo-600" />
+                            <FolderOpen className="w-4 h-4 text-blue-600" aria-hidden="true" />
                             <span>Previous Projects</span>
                           </span>
                         </button>

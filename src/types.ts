@@ -2,6 +2,10 @@ export type QuestionType = 'mcq' | 'true_false' | 'theory';
 
 export type PartialMarkingRule = 'half' | 'zero';
 
+export type DocumentAnalysisMode = 'auto' | 'extract_exact' | 'generate_from_content';
+
+export type DocumentQuestionTypePreference = 'mixed' | 'mcq' | 'true_false' | 'theory';
+
 export interface McqOption {
   id: string;
   text: string;
@@ -22,13 +26,27 @@ export interface Question {
   modelAnswer?: string; // Reference conceptual answer provided by teacher
 }
 
+export interface DocumentAnalysisResult {
+  title: string;
+  subject: string;
+  instructions: string;
+  detectedSourceType: 'existing_exam' | 'study_material' | 'mixed';
+  analysisSummary: string;
+  questions: Question[];
+}
+
+export type StudentGender = 'boy' | 'girl' | 'neutral';
+
 export interface Test {
   id: string;
   slug?: string;
   title: string;
   subject: string;
   instructions: string;
-  timeLimitMinutes: number | null; // null means no time limit
+  timeLimitMinutes: number | null; // null means no time limit per student attempt
+  linkDurationMinutes?: number | null; // optional hard access window starting at upload time
+  expiresAt?: string | null; // ISO timestamp when link closes permanently & active tests auto-submit
+  enableCompetitiveScoring?: boolean; // optional (OFF by default): speed + accuracy competition score
   questions: Question[];
   totalMarks: number;
   createdAt: string;
@@ -74,6 +92,7 @@ export interface StudentAnswer {
   selectedBoolean?: boolean | null;
   theoryAnswer?: string;
   isLocked?: boolean;
+  answeredElapsedSeconds?: number;
 }
 
 export interface TheoryFeedback {
@@ -104,6 +123,8 @@ export interface TestSubmission {
   subject: string;
   studentName: string;
   studentIdentifier?: string;
+  studentGender?: StudentGender;
+  studentAvatarEmoji?: string;
   submittedAt: string;
   timeSpentSeconds: number;
   totalScore: number;
@@ -111,7 +132,38 @@ export interface TestSubmission {
   percentage: number;
   grade: string;
   passed: boolean;
+  accuracyRank?: number;
+  competitionScore?: number;
+  competitionRank?: number;
+  tabSwitchCount?: number;
+  questionAnswerTimes?: Record<string, number>;
   evaluations: QuestionEvaluation[];
+}
+
+export interface LiveParticipant {
+  sessionId: string;
+  testId: string;
+  studentName: string;
+  studentIdentifier?: string;
+  studentGender: StudentGender;
+  avatarEmoji: string;
+  status: 'active' | 'submitted';
+  currentQuestionIndex: number; // 0-based index of question student is on
+  totalQuestions: number;
+  answeredCount: number;
+  answeredQuestionIds: string[];
+  questionAnswerTimes?: Record<string, number>;
+  accuracyScore: number;
+  maxScore: number;
+  accuracyPercentage: number;
+  competitionScore: number;
+  rankByAccuracy: number;
+  rankByCompetition: number;
+  tabSwitchCount: number;
+  lastTabSwitchAt?: string;
+  startedAt: string;
+  lastUpdatedAt: string;
+  submittedAt?: string;
 }
 
 export const SUPER_ADMIN_USERNAME = 'byabdullahkhan';
@@ -137,13 +189,13 @@ export interface AdminUserSummary {
   submissionsCount?: number;
 }
 
-export type ActivityType = 
-  | 'user_login' 
-  | 'user_register' 
-  | 'test_created' 
-  | 'test_updated' 
-  | 'test_deleted' 
-  | 'submission_received' 
+export type ActivityType =
+  | 'user_login'
+  | 'user_register'
+  | 'test_created'
+  | 'test_updated'
+  | 'test_deleted'
+  | 'submission_received'
   | 'email_sent';
 
 export interface SiteActivity {
@@ -166,7 +218,9 @@ export interface SiteActivity {
 
 export function cleanUsername(input: string): string {
   if (!input) return 'user_' + Math.random().toString(36).substring(2, 7);
-  let cleaned = input.toLowerCase().trim()
+  let cleaned = input
+    .toLowerCase()
+    .trim()
     .replace(/^@+/, '')
     .replace(/[^a-z0-9_]/g, '')
     .replace(/_+/g, '_');
@@ -181,4 +235,3 @@ export function formatUsername(username?: string): string {
   const clean = username.replace(/^@+/, '').trim();
   return clean ? `@${clean}` : '@user';
 }
-

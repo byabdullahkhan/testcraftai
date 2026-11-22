@@ -34,6 +34,9 @@ service cloud.firestore {
           'subject',
           'instructions',
           'timeLimitMinutes',
+          'linkDurationMinutes',
+          'expiresAt',
+          'enableCompetitiveScoring',
           'totalMarks',
           'createdAt',
           'creatorUid',
@@ -48,6 +51,9 @@ service cloud.firestore {
         && (!('subject' in data) || (data.subject is string && data.subject.size() <= 200))
         && (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 5000))
         && (!('timeLimitMinutes' in data) || data.timeLimitMinutes == null || (data.timeLimitMinutes is number && data.timeLimitMinutes >= 0 && data.timeLimitMinutes <= 1440))
+        && (!('linkDurationMinutes' in data) || data.linkDurationMinutes == null || (data.linkDurationMinutes is number && data.linkDurationMinutes >= 0 && data.linkDurationMinutes <= 43200))
+        && (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is string && data.expiresAt.size() <= 64))
+        && (!('enableCompetitiveScoring' in data) || data.enableCompetitiveScoring is bool)
         && data.totalMarks is number && data.totalMarks >= 0 && data.totalMarks <= 10000
         && data.createdAt is string && data.createdAt.size() <= 64
         && data.creatorUid is string && data.creatorUid.size() >= 1 && data.creatorUid.size() <= 128
@@ -79,6 +85,8 @@ service cloud.firestore {
           'subject',
           'studentName',
           'studentIdentifier',
+          'studentGender',
+          'studentAvatarEmoji',
           'submittedAt',
           'timeSpentSeconds',
           'totalScore',
@@ -86,6 +94,10 @@ service cloud.firestore {
           'percentage',
           'grade',
           'passed',
+          'accuracyRank',
+          'competitionScore',
+          'competitionRank',
+          'tabSwitchCount',
           'creatorUid',
           'evaluations'
         ])
@@ -95,6 +107,8 @@ service cloud.firestore {
         && (!('subject' in data) || (data.subject is string && data.subject.size() <= 200))
         && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 200
         && (!('studentIdentifier' in data) || (data.studentIdentifier is string && data.studentIdentifier.size() <= 128))
+        && (!('studentGender' in data) || (data.studentGender is string && data.studentGender.size() <= 24))
+        && (!('studentAvatarEmoji' in data) || (data.studentAvatarEmoji is string && data.studentAvatarEmoji.size() <= 16))
         && data.submittedAt is string && data.submittedAt.size() <= 64
         && (!('timeSpentSeconds' in data) || (data.timeSpentSeconds is number && data.timeSpentSeconds >= 0 && data.timeSpentSeconds <= 86400))
         && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 10000
@@ -102,8 +116,76 @@ service cloud.firestore {
         && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
         && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 16
         && data.passed is bool
+        && (!('accuracyRank' in data) || (data.accuracyRank is number && data.accuracyRank >= 1 && data.accuracyRank <= 10000))
+        && (!('competitionScore' in data) || (data.competitionScore is number && data.competitionScore >= 0 && data.competitionScore <= 10000000))
+        && (!('competitionRank' in data) || (data.competitionRank is number && data.competitionRank >= 1 && data.competitionRank <= 10000))
+        && (!('tabSwitchCount' in data) || (data.tabSwitchCount is number && data.tabSwitchCount >= 0 && data.tabSwitchCount <= 10000))
         && (!('creatorUid' in data) || (data.creatorUid is string && data.creatorUid.size() <= 128))
         && data.evaluations is list && data.evaluations.size() <= 200;
+    }
+
+    // Schema Validation Blueprint: LiveSession
+    function isValidLiveSession(data, testIdParam, sessionIdParam) {
+      return data.keys().hasAll([
+          'sessionId',
+          'testId',
+          'studentName',
+          'studentGender',
+          'avatarEmoji',
+          'status',
+          'currentQuestionIndex',
+          'totalQuestions',
+          'answeredCount',
+          'tabSwitchCount',
+          'startedAt',
+          'lastUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId',
+          'testId',
+          'studentName',
+          'studentIdentifier',
+          'studentGender',
+          'avatarEmoji',
+          'status',
+          'currentQuestionIndex',
+          'totalQuestions',
+          'answeredCount',
+          'answeredQuestionIds',
+          'accuracyScore',
+          'maxScore',
+          'accuracyPercentage',
+          'competitionScore',
+          'rankByAccuracy',
+          'rankByCompetition',
+          'tabSwitchCount',
+          'lastTabSwitchAt',
+          'startedAt',
+          'lastUpdatedAt',
+          'submittedAt'
+        ])
+        && data.sessionId == sessionIdParam
+        && data.testId == testIdParam
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 200
+        && (!('studentIdentifier' in data) || (data.studentIdentifier is string && data.studentIdentifier.size() <= 128))
+        && data.studentGender is string && data.studentGender.size() <= 24
+        && data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 16
+        && data.status in ['active', 'submitted']
+        && data.currentQuestionIndex is number && data.currentQuestionIndex >= 0 && data.currentQuestionIndex <= 200
+        && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 200
+        && data.answeredCount is number && data.answeredCount >= 0 && data.answeredCount <= 200
+        && (!('answeredQuestionIds' in data) || (data.answeredQuestionIds is list && data.answeredQuestionIds.size() <= 200))
+        && (!('accuracyScore' in data) || (data.accuracyScore is number && data.accuracyScore >= 0 && data.accuracyScore <= 10000))
+        && (!('maxScore' in data) || (data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 10000))
+        && (!('accuracyPercentage' in data) || (data.accuracyPercentage is number && data.accuracyPercentage >= 0 && data.accuracyPercentage <= 100))
+        && (!('competitionScore' in data) || (data.competitionScore is number && data.competitionScore >= 0 && data.competitionScore <= 10000000))
+        && (!('rankByAccuracy' in data) || (data.rankByAccuracy is number && data.rankByAccuracy >= 0 && data.rankByAccuracy <= 10000))
+        && (!('rankByCompetition' in data) || (data.rankByCompetition is number && data.rankByCompetition >= 0 && data.rankByCompetition <= 10000))
+        && data.tabSwitchCount is number && data.tabSwitchCount >= 0 && data.tabSwitchCount <= 10000
+        && (!('lastTabSwitchAt' in data) || (data.lastTabSwitchAt is string && data.lastTabSwitchAt.size() <= 64))
+        && data.startedAt is string && data.startedAt.size() <= 64
+        && data.lastUpdatedAt is string && data.lastUpdatedAt.size() <= 64
+        && (!('submittedAt' in data) || (data.submittedAt is string && data.submittedAt.size() <= 64));
     }
 
     // Connection health check endpoint
@@ -159,6 +241,37 @@ service cloud.firestore {
         allow delete: if isSignedIn()
           && isValidId(testId)
           && isValidId(submissionId)
+          && get(/databases/$(database)/documents/tests/$(testId)).data.creatorUid == request.auth.uid;
+      }
+
+      // Subcollection: /tests/{testId}/liveSessions/{sessionId}
+      match /liveSessions/{sessionId} {
+        // Student participant or creator can fetch a specific session by ID
+        allow get: if isValidId(testId) && isValidId(sessionId);
+
+        // Only the authenticated test creator can list all live participants for their test
+        allow list: if isSignedIn()
+          && isValidId(testId)
+          && get(/databases/$(database)/documents/tests/$(testId)).data.creatorUid == request.auth.uid;
+
+        // Active participant can create or update their live session while parent test exists
+        allow create: if isValidId(testId)
+          && isValidId(sessionId)
+          && isValidLiveSession(incoming(), testId, sessionId)
+          && exists(/databases/$(database)/documents/tests/$(testId));
+
+        allow update: if isValidId(testId)
+          && isValidId(sessionId)
+          && isValidLiveSession(incoming(), testId, sessionId)
+          && incoming().sessionId == existing().sessionId
+          && incoming().testId == existing().testId
+          && incoming().startedAt == existing().startedAt
+          && exists(/databases/$(database)/documents/tests/$(testId));
+
+        // Only the authenticated test creator can delete a live session record
+        allow delete: if isSignedIn()
+          && isValidId(testId)
+          && isValidId(sessionId)
           && get(/databases/$(database)/documents/tests/$(testId)).data.creatorUid == request.auth.uid;
       }
     }

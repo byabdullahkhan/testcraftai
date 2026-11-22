@@ -39,19 +39,19 @@ export const Logo: React.FC<LogoProps> = ({
           <title>TestCraft AI</title>
           <defs>
             <linearGradient id={`logo-bg-${uid}`} x1="10" y1="10" x2="110" y2="110" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#4f46e5" />
-              <stop offset="50%" stopColor="#6366f1" />
-              <stop offset="100%" stopColor="#7c3aed" />
+              <stop offset="0%" stopColor="#1d4ed8" />
+              <stop offset="55%" stopColor="#2563eb" />
+              <stop offset="100%" stopColor="#0284c7" />
             </linearGradient>
 
             <linearGradient id={`logo-fold-${uid}`} x1="30" y1="20" x2="90" y2="90" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#e0e7ff" stopOpacity="0.85" />
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.96" />
+              <stop offset="100%" stopColor="#dbeafe" stopOpacity="0.88" />
             </linearGradient>
 
             <linearGradient id={`logo-accent-${uid}`} x1="20" y1="20" x2="100" y2="100" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#38bdf8" />
-              <stop offset="100%" stopColor="#06b6d4" />
+              <stop offset="0%" stopColor="#34d399" />
+              <stop offset="100%" stopColor="#10b981" />
             </linearGradient>
           </defs>
 
@@ -65,7 +65,7 @@ export const Logo: React.FC<LogoProps> = ({
             fill={`url(#logo-fold-${uid})`}
           />
 
-          {/* Glowing AI Checkmark */}
+          {/* AI Checkmark */}
           <path
             d="M48 64 L58 74 L88 44"
             fill="none"
@@ -78,7 +78,7 @@ export const Logo: React.FC<LogoProps> = ({
           {/* AI Spark */}
           <path
             d="M84 22 C84 26 88 28 88 28 C88 28 84 30 84 34 C84 30 80 28 80 28 C80 28 84 26 84 22 Z"
-            fill="#38bdf8"
+            fill="#93c5fd"
           />
           <circle cx="84" cy="28" r="1.5" fill="#ffffff" />
         </svg>
@@ -86,7 +86,7 @@ export const Logo: React.FC<LogoProps> = ({
 
       {showText && (
         <span className={`font-black tracking-tight font-display text-slate-900 ${currentSize.text} ${textClassName}`}>
-          TestCraft <span className="text-indigo-600">AI</span>
+          TestCraft <span className="text-blue-600">AI</span>
         </span>
       )}
     </div>

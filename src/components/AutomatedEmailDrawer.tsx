@@ -67,7 +67,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
                 Automated Email Center
               </h3>
               <p className="text-xs text-slate-500">
-                Dispatched to <span className="font-mono text-indigo-700">{user?.email}</span>
+                Dispatched to <span className="font-mono text-blue-700">{user?.email}</span>
               </p>
             </div>
           </div>
@@ -82,7 +82,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
         </div>
 
         {/* Status bar */}
-        <div className="p-4 bg-indigo-50/60 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="p-4 bg-blue-50/60 border-b border-blue-100 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
             <span className="font-semibold text-slate-700">
@@ -93,7 +93,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
           <button
             onClick={handleSendTestSummary}
             disabled={isSendingTestMail}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 font-bold shadow-2xs transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 font-bold shadow-2xs transition-all cursor-pointer"
           >
             {isSendingTestMail ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -122,7 +122,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
               </p>
               <button
                 onClick={handleSendTestSummary}
-                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs shadow-sm hover:bg-indigo-700"
+                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs shadow-sm hover:bg-blue-700"
               >
                 Send Welcome Digest
               </button>
@@ -140,7 +140,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
                         From: TestCraft AI Official
                       </span>
                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">

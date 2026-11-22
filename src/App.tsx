@@ -186,7 +186,7 @@ function AppContent() {
   // ==========================================
   if (currentView === 'taker' && activeTestId) {
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-900 antialiased selection:bg-indigo-100">
+      <div className="min-h-screen bg-[#F7F9FC] text-slate-900 antialiased selection:bg-blue-100">
         <main className="py-6">
           {currentSubmission ? (
             <TestResultReport submission={currentSubmission} />
@@ -207,7 +207,7 @@ function AppContent() {
   // 2. MAIN TEACHER / CREATOR WORKSPACE
   // ==========================================
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col antialiased selection:bg-indigo-100">
+    <div className="min-h-screen bg-[#F7F9FC] text-slate-900 flex flex-col antialiased selection:bg-blue-100">
       <Navbar
         onGoHome={handleBackToHome}
         onMakeTest={handleMakeTest}
@@ -220,7 +220,6 @@ function AppContent() {
           <HomeScreen
             onMakeTest={handleMakeTest}
             onViewProjects={handleViewProjects}
-            onTakeTest={handlePreviewTest}
           />
         )}
 
@@ -263,43 +262,43 @@ function AppContent() {
             </span>
           </div>
 
-          <div className="flex items-center flex-wrap justify-center gap-3 sm:gap-4 font-semibold text-[11px] text-slate-600">
+          <div className="flex items-center flex-wrap justify-center gap-3 sm:gap-4 font-semibold text-xs text-slate-600">
             <button
               onClick={() => {
                 setLegalTab('privacy');
                 setLegalModalOpen(true);
               }}
-              className="hover:text-indigo-600 transition-colors cursor-pointer"
+              className="hover:text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
             >
               Privacy Policy
             </button>
-            <span className="text-slate-300">•</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
             <button
               onClick={() => {
                 setLegalTab('terms');
                 setLegalModalOpen(true);
               }}
-              className="hover:text-indigo-600 transition-colors cursor-pointer"
+              className="hover:text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
             >
               Terms of Service
             </button>
-            <span className="text-slate-300">•</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
             <button
               onClick={() => {
                 setLegalTab('security');
                 setLegalModalOpen(true);
               }}
-              className="hover:text-indigo-600 transition-colors cursor-pointer"
+              className="hover:text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
             >
               Security &amp; Safety
             </button>
-            <span className="text-slate-300">•</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
             <button
               onClick={() => {
                 setLegalTab('about');
                 setLegalModalOpen(true);
               }}
-              className="hover:text-indigo-600 transition-colors cursor-pointer"
+              className="hover:text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
             >
               About &amp; Contact
             </button>

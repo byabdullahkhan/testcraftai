@@ -142,7 +142,7 @@ export const AuthModal: React.FC = () => {
       >
         {/* Top Header */}
         <div className="flex items-center justify-between px-6 pt-6 pb-2">
-          <div className="flex items-center gap-2 text-indigo-600 font-bold text-xs uppercase tracking-wider">
+          <div className="flex items-center gap-2 text-blue-600 font-semibold text-xs">
             <Logo size="xs" />
             <span>TestCraft AI Workspace</span>
           </div>
@@ -159,7 +159,7 @@ export const AuthModal: React.FC = () => {
         {/* Body */}
         <div className="p-6 pt-2 space-y-4">
           <div>
-            <h2 className="text-2xl font-black text-slate-900 font-display">Sign In</h2>
+            <h2 className="text-2xl font-extrabold text-slate-900 font-display">Sign In</h2>
             <p className="text-xs text-slate-500 mt-1 leading-relaxed">
               Continue with Google or sign in with your email address.
             </p>
@@ -185,11 +185,11 @@ export const AuthModal: React.FC = () => {
             id="btn-google-signin"
             disabled={googleLoading || emailLoading}
             onClick={handleGoogleSignIn}
-            className="w-full py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 font-bold text-sm border-2 border-slate-200 hover:border-indigo-300 shadow-xs hover:shadow-md transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60"
+            className="w-full h-12 px-5 rounded-2xl bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 font-bold text-sm border border-slate-300 hover:border-blue-400 shadow-xs transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             {googleLoading ? (
               <>
-                <div className="w-5 h-5 border-2 border-slate-300 border-t-indigo-600 rounded-full animate-spin" />
+                <div className="w-5 h-5 border-2 border-slate-300 border-t-blue-600 rounded-full animate-spin" />
                 <span>Connecting to Google...</span>
               </>
             ) : (
@@ -220,7 +220,7 @@ export const AuthModal: React.FC = () => {
           {/* Divider */}
           <div className="relative flex items-center py-1">
             <div className="flex-grow border-t border-slate-200" />
-            <span className="shrink-0 mx-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <span className="shrink-0 mx-3 text-xs font-medium text-slate-400">
               or continue with email
             </span>
             <div className="flex-grow border-t border-slate-200" />
@@ -238,7 +238,7 @@ export const AuthModal: React.FC = () => {
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 outline-none text-sm text-slate-900"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none text-sm text-slate-900"
                 />
               </div>
             </div>
@@ -250,7 +250,7 @@ export const AuthModal: React.FC = () => {
                   type="button"
                   disabled={resetLoading}
                   onClick={handleForgotPassword}
-                  className="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+                  className="text-[11px] font-bold text-blue-600 hover:text-blue-700 cursor-pointer"
                 >
                   {resetLoading ? 'Sending...' : 'Forgot password?'}
                 </button>
@@ -264,7 +264,7 @@ export const AuthModal: React.FC = () => {
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 outline-none text-sm text-slate-900"
+                  className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none text-sm text-slate-900"
                 />
                 <button
                   type="button"
@@ -280,7 +280,7 @@ export const AuthModal: React.FC = () => {
             <button
               type="submit"
               disabled={emailLoading || googleLoading}
-              className="w-full py-3 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-sm shadow-sm shadow-indigo-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="w-full py-3 px-5 rounded-2xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-sm shadow-sm shadow-blue-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {emailLoading ? (
                 <>
@@ -300,7 +300,7 @@ export const AuthModal: React.FC = () => {
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-2.5 text-xs text-slate-600">
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
-              Your tests and student reports stay private to your account. Students open test links directly without signing in.
+              Sign in is required to create tests, manage projects, and access your private classroom monitor and student reports.
             </span>
           </div>
         </div>

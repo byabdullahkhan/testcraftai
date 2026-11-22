@@ -109,7 +109,7 @@ export const UserProfileModal: React.FC = () => {
                 className="w-12 h-12 rounded-2xl object-cover border border-slate-300"
               />
             ) : (
-              <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white font-extrabold text-lg flex items-center justify-center">
+              <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white font-extrabold text-lg flex items-center justify-center">
                 {user.email?.charAt(0).toUpperCase()}
               </div>
             )}
@@ -123,7 +123,7 @@ export const UserProfileModal: React.FC = () => {
                     SUPER ADMIN
                   </span>
                 ) : (
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-bold">
                     INSTRUCTOR
                   </span>
                 )}
@@ -152,7 +152,7 @@ export const UserProfileModal: React.FC = () => {
           <div>
             <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1 flex items-center justify-between">
               <span>Account Handle (@username) *</span>
-              <span className="text-[10px] text-indigo-600 font-mono font-bold">
+              <span className="text-[10px] text-blue-600 font-mono font-bold">
                 {formatUsername(cleanedPreview)}
               </span>
             </label>
@@ -167,7 +167,7 @@ export const UserProfileModal: React.FC = () => {
                 onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
                 placeholder="username"
                 maxLength={24}
-                className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 outline-none text-sm text-slate-900 font-mono"
+                className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-sm text-slate-900 font-mono"
               />
             </div>
             <p className="text-[11px] text-slate-500 mt-1">
@@ -187,7 +187,7 @@ export const UserProfileModal: React.FC = () => {
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="e.g. Professor Sarah Connor"
               maxLength={40}
-              className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 outline-none text-sm text-slate-900"
+              className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-sm text-slate-900"
             />
           </div>
 
@@ -204,7 +204,7 @@ export const UserProfileModal: React.FC = () => {
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition-all cursor-pointer flex items-center justify-center gap-1.5"
+              className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition-all cursor-pointer flex items-center justify-center gap-1.5"
             >
               {saving ? (
                 <div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />

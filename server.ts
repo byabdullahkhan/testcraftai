@@ -1,10 +1,29 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
-import { Test, TestSubmission, QuestionEvaluation, TheoryFeedback, Question } from './src/types';
+import mammoth from 'mammoth';
+import {
+  Test,
+  TestSubmission,
+  QuestionEvaluation,
+  TheoryFeedback,
+  Question,
+  LiveParticipant,
+  StudentGender,
+} from './src/types';
 import { evaluateTheoryConceptuallyFallback } from './src/utils/theoryEvaluator';
+import {
+  getEmojiForGender,
+  inferGenderHeuristic,
+  isTestExpired,
+  computeCompetitionScore,
+  evaluateAnswersSnapshot,
+  rankLiveParticipants,
+  rankSubmissionsList,
+} from './src/utils/scoringUtils';
 
 const app = express();
 const PORT = 3000;
@@ -22,22 +41,31 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '25mb' }));
 
-// Initialize Gemini SDK with safety check
-const geminiApiKey = process.env.GEMINI_API_KEY || '';
-const ai = new GoogleGenAI({
-  apiKey: geminiApiKey,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+// Lazily initialize Gemini SDK only when an API key is configured
+let cachedAi: GoogleGenAI | null = null;
+function getGeminiClient(): GoogleGenAI | null {
+  const key = process.env.GEMINI_API_KEY || '';
+  if (!key) return null;
+  if (!cachedAi) {
+    cachedAi = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAi;
+}
 
-// In-memory database with persistent demo seed tests
+// In-memory database with persistent storage
 const testsMap = new Map<string, Test>();
 const submissionsMap = new Map<string, TestSubmission[]>();
+const liveSessionsMap = new Map<string, LiveParticipant[]>();
+const liveSseClients = new Map<string, Set<express.Response>>();
 
 function slugifyTitle(title: string): string {
   if (!title) return 'test';
@@ -80,6 +108,7 @@ const TESTS_FILE = path.join(DATA_DIR, 'tests.json');
 const SUBMISSIONS_FILE = path.join(DATA_DIR, 'submissions.json');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const ACTIVITIES_FILE = path.join(DATA_DIR, 'activities.json');
+const LIVE_SESSIONS_FILE = path.join(DATA_DIR, 'live-sessions.json');
 
 const SUPER_ADMIN_USERNAME = 'byabdullahkhan';
 const SUPER_ADMIN_PASSWORD = 'gemini';
@@ -199,6 +228,17 @@ function initPersistence() {
       }
     }
 
+    if (fs.existsSync(LIVE_SESSIONS_FILE)) {
+      const liveObj: Record<string, LiveParticipant[]> = JSON.parse(
+        fs.readFileSync(LIVE_SESSIONS_FILE, 'utf-8')
+      );
+      Object.entries(liveObj).forEach(([id, list]) => {
+        if (Array.isArray(list)) {
+          liveSessionsMap.set(id, list);
+        }
+      });
+    }
+
     persistData();
   } catch (err) {
     console.error('Error initializing file persistence:', err);
@@ -218,9 +258,110 @@ function persistData() {
     fs.writeFileSync(SUBMISSIONS_FILE, JSON.stringify(subsObj, null, 2));
     fs.writeFileSync(USERS_FILE, JSON.stringify(Array.from(usersMap.values()), null, 2));
     fs.writeFileSync(ACTIVITIES_FILE, JSON.stringify(activitiesList, null, 2));
+    const liveObj: Record<string, LiveParticipant[]> = {};
+    liveSessionsMap.forEach((list, id) => {
+      liveObj[id] = list;
+    });
+    fs.writeFileSync(LIVE_SESSIONS_FILE, JSON.stringify(liveObj, null, 2));
   } catch (err) {
     console.error('Error persisting data:', err);
   }
+}
+
+function makeParticipantSessionId(testId: string, studentName: string, studentIdentifier?: string): string {
+  const cleanTest = slugifyTitle(testId).slice(0, 40);
+  const rawStudent = (studentIdentifier && studentIdentifier.trim()) ? studentIdentifier.trim() : studentName.trim();
+  const cleanStudent = slugifyTitle(rawStudent).slice(0, 60);
+  return `sess_${cleanTest}_${cleanStudent}`;
+}
+
+function getRankedLiveSnapshot(test: Test): LiveParticipant[] {
+  const rawSessions = liveSessionsMap.get(test.id) || [];
+  const subs = submissionsMap.get(test.id) || [];
+
+  // Reconcile any submissions missing a liveSession entry
+  const mapBySession = new Map<string, LiveParticipant>();
+  rawSessions.forEach(p => {
+    mapBySession.set(p.sessionId, { ...p });
+  });
+
+  subs.forEach(sub => {
+    const sid = makeParticipantSessionId(test.id, sub.studentName, sub.studentIdentifier);
+    const existing = mapBySession.get(sid);
+    if (!existing) {
+      mapBySession.set(sid, {
+        sessionId: sid,
+        testId: test.id,
+        studentName: sub.studentName,
+        studentIdentifier: sub.studentIdentifier,
+        studentGender: sub.studentGender || 'neutral',
+        avatarEmoji: sub.studentAvatarEmoji || '🧑',
+        status: 'submitted',
+        currentQuestionIndex: Math.max(0, (test.questions || []).length - 1),
+        totalQuestions: (test.questions || []).length || 1,
+        answeredCount: (test.questions || []).length,
+        answeredQuestionIds: (test.questions || []).map(q => q.id),
+        questionAnswerTimes: sub.questionAnswerTimes || {},
+        accuracyScore: sub.totalScore,
+        maxScore: sub.maxScore || test.totalMarks,
+        accuracyPercentage: sub.percentage,
+        competitionScore:
+          sub.competitionScore ??
+          computeCompetitionScore({
+            questions: test.questions || [],
+            evaluations: sub.evaluations,
+            totalAccuracyScore: sub.totalScore,
+            maxScore: sub.maxScore || test.totalMarks,
+            questionAnswerTimes: sub.questionAnswerTimes,
+            timeSpentSeconds: sub.timeSpentSeconds,
+            timeLimitMinutes: test.timeLimitMinutes,
+          }),
+        rankByAccuracy: sub.accuracyRank || 1,
+        rankByCompetition: sub.competitionRank || 1,
+        tabSwitchCount: sub.tabSwitchCount || 0,
+        startedAt: sub.submittedAt,
+        lastUpdatedAt: sub.submittedAt,
+        submittedAt: sub.submittedAt,
+      });
+    } else if (existing.status !== 'submitted') {
+      existing.status = 'submitted';
+      existing.accuracyScore = sub.totalScore;
+      existing.accuracyPercentage = sub.percentage;
+      existing.competitionScore = sub.competitionScore ?? existing.competitionScore;
+      existing.tabSwitchCount = Math.max(existing.tabSwitchCount || 0, sub.tabSwitchCount || 0);
+      existing.submittedAt = sub.submittedAt;
+    }
+  });
+
+  const ranked = rankLiveParticipants(Array.from(mapBySession.values()));
+  liveSessionsMap.set(test.id, ranked);
+  return ranked;
+}
+
+function broadcastLiveUpdate(test: Test) {
+  const ranked = getRankedLiveSnapshot(test);
+  const payload = JSON.stringify({
+    testId: test.id,
+    title: test.title,
+    questionCount: (test.questions || []).length,
+    enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+    expiresAt: test.expiresAt || null,
+    expired: isTestExpired(test),
+    participants: ranked,
+  });
+
+  const keys = new Set([test.id, test.slug || '', slugifyTitle(test.title || test.id)].filter(Boolean));
+  keys.forEach(k => {
+    const clients = liveSseClients.get(k);
+    if (!clients) return;
+    clients.forEach(clientRes => {
+      try {
+        clientRes.write(`event: update\ndata: ${payload}\n\n`);
+      } catch {
+        clients.delete(clientRes);
+      }
+    });
+  });
 }
 
 // Initialize persistence on startup
@@ -249,8 +390,9 @@ async function evaluateTheoryWithAI(
     };
   }
 
-  // If Gemini API Key is available, perform deep conceptual evaluation across available Gemini models
-  if (geminiApiKey) {
+  // If Gemini API Key is available, perform deep conceptual evaluation
+  const aiClient = getGeminiClient();
+  if (aiClient) {
     const prompt = `You are an expert, fair, and encouraging academic evaluator.
 Task: Grade a student's theory response by comparing it conceptually to the teacher's model answer.
 
@@ -269,15 +411,11 @@ Important Instructions:
 
 Respond strictly in valid JSON format matching the schema.`;
 
-    const candidateModels = [
-      'gemini-3.1-flash-lite-preview',
-      'gemini-3.8-flash',
-      'gemini-flash-latest',
-    ];
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
 
     for (const modelName of candidateModels) {
       try {
-        const response = await ai.models.generateContent({
+        const response = await aiClient.models.generateContent({
           model: modelName,
           contents: prompt,
           config: {
@@ -387,6 +525,404 @@ app.post('/api/evaluate-theory', async (req, res) => {
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Evaluation failed' });
+  }
+});
+
+// Public CORS endpoint: Analyze student name via Gemini AI to determine gender & avatar emoji (boy / girl / neutral)
+app.post('/api/analyze-student-name', async (req, res) => {
+  const rawName = String(req.body?.name || '').trim().slice(0, 120);
+  if (!rawName) {
+    return res.json({ gender: 'neutral', avatarEmoji: '🧑' });
+  }
+
+  const heuristic = inferGenderHeuristic(rawName);
+  if (heuristic.gender !== 'neutral') {
+    return res.json(heuristic);
+  }
+
+  const aiClient = getGeminiClient();
+  if (!aiClient) {
+    return res.json(heuristic);
+  }
+
+  const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  for (const modelName of candidateModels) {
+    try {
+      const response = await aiClient.models.generateContent({
+        model: modelName,
+        contents: `Classify the typical gender association of this person's first name across any culture (South Asian, Arabic, Western, East Asian, African, etc.): "${rawName}". Return strictly JSON with {"gender":"boy"|"girl"|"neutral"}.`,
+        config: {
+          ...(modelName === 'gemini-4-hydrogen'
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              gender: {
+                type: Type.STRING,
+                enum: ['boy', 'girl', 'neutral'],
+              },
+            },
+            required: ['gender'],
+          },
+        },
+      });
+      const parsed = JSON.parse(response.text || '{}');
+      const g: StudentGender =
+        parsed.gender === 'boy' || parsed.gender === 'girl' ? parsed.gender : 'neutral';
+      return res.json({
+        gender: g,
+        avatarEmoji: getEmojiForGender(g),
+      });
+    } catch {
+      // Try next fallback model
+    }
+  }
+
+  return res.json(heuristic);
+});
+
+// Helper to normalize AI-extracted/generated questions into TestCraft Question objects
+function normalizeAnalyzedQuestions(
+  rawQuestions: any[],
+  preferredType: string
+): Question[] {
+  if (!Array.isArray(rawQuestions)) return [];
+  const ts = Date.now();
+
+  return rawQuestions
+    .filter(item => item && typeof item.questionText === 'string' && item.questionText.trim().length > 0)
+    .slice(0, 100)
+    .map((item, idx) => {
+      const rawType = String(item.type || '').toLowerCase().trim();
+      let qType: Question['type'] =
+        rawType === 'mcq' || rawType === 'true_false' || rawType === 'theory'
+          ? rawType
+          : preferredType === 'true_false'
+          ? 'true_false'
+          : preferredType === 'theory'
+          ? 'theory'
+          : 'mcq';
+
+      if (preferredType === 'mcq') qType = 'mcq';
+      else if (preferredType === 'true_false') qType = 'true_false';
+      else if (preferredType === 'theory') qType = 'theory';
+
+      const marks = Math.max(1, Math.min(50, Math.round(Number(item.marks) || (qType === 'theory' ? 5 : qType === 'true_false' ? 2 : 2))));
+      let questionText = String(item.questionText || '').trim();
+      const qId = `q_doc_${idx + 1}_${ts}`;
+
+      if (qType === 'mcq') {
+        const rawOpts = Array.isArray(item.options)
+          ? item.options.map((o: any) => String(typeof o === 'string' ? o : o?.text || '').trim()).filter(Boolean)
+          : [];
+        const finalOptTexts = rawOpts.length >= 2 ? rawOpts.slice(0, 8) : ['True', 'False', 'None of the above', 'All of the above'].slice(0, Math.max(2, rawOpts.length || 4));
+        const options = finalOptTexts.map((text: string, oIdx: number) => ({
+          id: `opt_${idx + 1}_${oIdx + 1}`,
+          text,
+        }));
+
+        const rawIndices: number[] = Array.isArray(item.correctOptionIndices)
+          ? item.correctOptionIndices.map((n: any) => Number(n)).filter((n: number) => Number.isInteger(n) && n >= 0 && n < options.length)
+          : [];
+
+        // Match verified correctAnswers / correctAnswerTexts against option strings first (prevents 0-based vs 1-based off-by-one bugs)
+        const matchedTextIndices: number[] = [];
+        const rawCorrectTexts = Array.isArray(item.correctAnswers)
+          ? item.correctAnswers
+          : Array.isArray(item.correctAnswerTexts)
+          ? item.correctAnswerTexts
+          : typeof item.correctAnswer === 'string'
+          ? [item.correctAnswer]
+          : [];
+
+        if (rawCorrectTexts.length > 0) {
+          const norm = (s: string) =>
+            String(s || '')
+              .toLowerCase()
+              .replace(/^[a-h]\s*[\)\.\:\-]\s*/i, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+
+          for (const ansText of rawCorrectTexts) {
+            const target = norm(String(ansText || ''));
+            if (!target) continue;
+            const exactIdx = options.findIndex((o: { id: string; text: string }) => norm(o.text) === target);
+            if (exactIdx >= 0) {
+              matchedTextIndices.push(exactIdx);
+            } else {
+              const fuzzyIdx = options.findIndex((o: { id: string; text: string }) => {
+                const optNorm = norm(o.text);
+                return optNorm.includes(target) || target.includes(optNorm);
+              });
+              if (fuzzyIdx >= 0) matchedTextIndices.push(fuzzyIdx);
+            }
+          }
+        }
+
+        const uniqueIndices: number[] = Array.from(
+          new Set(matchedTextIndices.length > 0 ? matchedTextIndices : rawIndices)
+        );
+        const resolvedIndices = uniqueIndices.length > 0 ? uniqueIndices : [0];
+        const correctOptionIds = resolvedIndices.map(i => options[i].id);
+
+        if (correctOptionIds.length > 1 && !/\(Select \d+ correct options?\)/i.test(questionText)) {
+          questionText = `${questionText} (Select ${correctOptionIds.length} correct options)`;
+        }
+
+        return {
+          id: qId,
+          type: 'mcq',
+          questionText,
+          marks,
+          options,
+          correctOptionIds,
+          partialMarkingRule: 'half',
+        };
+      }
+
+      if (qType === 'true_false') {
+        return {
+          id: qId,
+          type: 'true_false',
+          questionText,
+          marks,
+          correctBoolean: item.correctBoolean === false ? false : true,
+        };
+      }
+
+      const modelAnswer = String(item.modelAnswer || '').trim() || 'Key concepts and accurate explanation derived from the source material.';
+      return {
+        id: qId,
+        type: 'theory',
+        questionText,
+        marks,
+        modelAnswer,
+      };
+    });
+}
+
+// Public CORS endpoint: Deeply analyze ANY uploaded document or image word-by-word and generate a complete test with verified correct answers
+app.post('/api/generate-test-from-document', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const fileName = typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 200) : 'uploaded-document';
+    const mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+    const dataBase64Raw = typeof body.dataBase64 === 'string' ? body.dataBase64 : '';
+    const textContentRaw = typeof body.textContent === 'string' ? body.textContent : '';
+    const mode = body.mode === 'extract_exact' || body.mode === 'generate_from_content' ? body.mode : 'auto';
+    const questionTypes =
+      body.questionTypes === 'mcq' || body.questionTypes === 'true_false' || body.questionTypes === 'theory'
+        ? body.questionTypes
+        : 'mixed';
+    const requestedCount = Number(body.questionCount) > 0 ? Math.min(50, Math.max(1, Math.round(Number(body.questionCount)))) : 0;
+    const focusNotes = typeof body.focusNotes === 'string' ? body.focusNotes.trim().slice(0, 1000) : '';
+
+    if (!dataBase64Raw && !textContentRaw.trim()) {
+      return res.status(400).json({ error: 'Please upload a document or image to analyze.' });
+    }
+
+    const aiClient = getGeminiClient();
+    if (!aiClient) {
+      return res.status(503).json({
+        error: 'Gemini AI document analyzer is not configured yet (missing GEMINI_API_KEY on server).',
+      });
+    }
+
+    // Strip data URI header if present
+    const cleanBase64 = dataBase64Raw.includes(',')
+      ? dataBase64Raw.slice(dataBase64Raw.indexOf(',') + 1).replace(/\s/g, '')
+      : dataBase64Raw.replace(/\s/g, '');
+
+    if (cleanBase64.length > 26_000_000) {
+      return res.status(413).json({ error: 'Uploaded file is too large. Please keep files under 18 MB.' });
+    }
+
+    const ext = fileName.includes('.') ? fileName.split('.').pop()?.toLowerCase() || '' : '';
+    const isImage = mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+    const isPdf = mimeType === 'application/pdf' || ext === 'pdf';
+    const isDocx =
+      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || ext === 'docx';
+
+    let extractedText = textContentRaw.trim();
+    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+
+    if (isImage || isPdf) {
+      if (!cleanBase64) {
+        return res.status(400).json({ error: 'Missing file payload for uploaded image or PDF.' });
+      }
+      const resolvedMime = isPdf
+        ? 'application/pdf'
+        : mimeType && mimeType.startsWith('image/')
+        ? mimeType
+        : `image/${ext === 'jpg' ? 'jpeg' : ext || 'png'}`;
+
+      parts.push({
+        inlineData: {
+          mimeType: resolvedMime,
+          data: cleanBase64,
+        },
+      });
+    } else if (isDocx && cleanBase64) {
+      try {
+        const buffer = Buffer.from(cleanBase64, 'base64');
+        const result = await mammoth.extractRawText({ buffer });
+        extractedText = [extractedText, (result.value || '').trim()].filter(Boolean).join('\n\n');
+      } catch (docErr: any) {
+        return res.status(400).json({
+          error: `Could not read Word (.docx) file: ${docErr?.message || 'Invalid DOCX archive.'}`,
+        });
+      }
+    } else if (cleanBase64 && !extractedText) {
+      const buffer = Buffer.from(cleanBase64, 'base64');
+      const utfText = buffer.toString('utf-8').replace(/\0/g, '').trim();
+      extractedText = utfText;
+    }
+
+    if (!isImage && !isPdf && (!extractedText || extractedText.length < 10)) {
+      return res.status(400).json({
+        error: 'Could not extract readable text from this file. Please upload a PDF, DOCX, TXT/MD/CSV, or clear Image (PNG/JPG/WEBP).',
+      });
+    }
+
+    const modeDirective =
+      mode === 'extract_exact'
+        ? `MODE = EXTRACT EXISTING QUESTIONS & SOLVE ANSWERS:
+- Carefully examine every word, line, and question inside the document/image.
+- Extract EVERY existing question (numbered, bulleted, MCQ options A/B/C/D, True/False statements, short-answer/theory questions) accurately and completely.
+- Solve and determine the verified CORRECT answer for EVERY single question (populate correctOptionIndices for MCQs, correctBoolean for True/False, and a thorough modelAnswer for Theory) whether or not an answer key is included in the file. If an answer key is included, verify it and use it accurately.`
+        : mode === 'generate_from_content'
+        ? `MODE = GENERATE COMPREHENSIVE TEST FROM DOCUMENT CONTENT:
+- Read and deeply understand EVERY SINGLE WORD, definition, formula, fact, table, diagram, and paragraph in this document/image.
+- Generate high-quality exam questions testing thorough comprehension across ALL sections of the material (do not focus only on the beginning — cover the entire document evenly).
+- Provide complete, verified CORRECT answers for every question.`
+        : `MODE = SMART AUTO-DETECT (READ EVERY WORD -> EXTRACT OR GENERATE + SOLVE ALL CORRECT ANSWERS):
+- Deeply read EVERY SINGLE WORD, line, table, diagram, handwritten note, and paragraph in the uploaded file/image from top to bottom.
+- Determine whether the document primarily contains:
+  (A) Existing test/quiz/exam/worksheet questions (with or without answer key): if so, set detectedSourceType="existing_exam", extract ALL questions accurately including their options, and accurately solve/verify EVERY correct answer!
+  (B) Study material, textbook pages, lecture notes, article, or reference sheet: if so, set detectedSourceType="study_material" and create a comprehensive, well-structured test covering EVERY key concept across the entire document, complete with verified correct answers!
+  (C) Both explanations and practice questions: set detectedSourceType="mixed", extract existing questions AND add key questions from the concepts, filling in all verified correct answers.`;
+
+    const typeDirective =
+      questionTypes === 'mcq'
+        ? 'Format ALL questions strictly as "mcq" with 4 clear choices (unless the document explicitly provides a different option count for an existing question, in which case preserve all provided options verbatim) and set exact 0-based correctOptionIndices.'
+        : questionTypes === 'true_false'
+        ? 'Format ALL questions strictly as "true_false" with verified correctBoolean (true or false).'
+        : questionTypes === 'theory'
+        ? 'Format ALL questions strictly as "theory" with comprehensive conceptual modelAnswer rubrics.'
+        : 'Determine the question types automatically from the uploaded material itself: if the document contains existing questions (e.g. all MCQs, all True/False, all Theory/short-answer, or a mix), preserve the EXACT format of every question verbatim; if generating from study notes/textbook material, choose the most suitable mix of "mcq", "true_false", and "theory" questions based on the content.';
+
+    const countDirective =
+      requestedCount > 0
+        ? `Produce as close to ${requestedCount} questions as the source material cleanly supports (if extracting an exact exam that has fewer or slightly different exact count, prioritize completeness without inventing unrelated fluff).`
+        : 'Analyze the FULL document from start to finish and include ALL questions found (if existing exam) or a complete set of 8 to 20 well-distributed questions covering every major concept in the document.';
+
+    const promptText = `You are TestCraft AI's Lead Academic Assessment Architect.
+A user uploaded the file "${fileName}" to create a test automatically.
+
+CRITICAL REQUIREMENT:
+You MUST analyze EVERY SINGLE WORD, sentence, number, formula, diagram label, and option in the uploaded document or image. Never guess blindly or ignore lower halves/columns/pages. Verify every correct answer with extreme academic accuracy.
+
+${modeDirective}
+
+QUESTION FORMAT INSTRUCTIONS:
+${typeDirective}
+
+QUESTION QUANTITY INSTRUCTIONS:
+${countDirective}
+${focusNotes ? `\nINSTRUCTOR EXTRA INSTRUCTIONS:\n${focusNotes}\n` : ''}
+
+OUTPUT SCHEMA RULES:
+1. "title": Clean, descriptive academic title for the test based on the document's topic (do not just copy a meaningless filename).
+2. "subject": Specific academic subject/discipline (e.g. Biology, Organic Chemistry, Computer Networks, Calculus, World History).
+3. "instructions": Clear student instructions tailored to this test.
+4. "detectedSourceType": One of "existing_exam", "study_material", or "mixed".
+5. "analysisSummary": A concise 1-2 sentence summary telling the instructor what was read from "${fileName}" and confirming that every word/question was analyzed and solved with verified answers.
+6. "questions": Array containing EVERY extracted or generated question object:
+   {
+     "type": "mcq" | "true_false" | "theory",
+     "questionText": "Full clear question text",
+     "marks": number,
+     "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
+     "correctAnswers": ["Exact verbatim text of the correct option(s) from options array"],
+     "correctOptionIndices": [0],
+     "correctBoolean": true,
+     "modelAnswer": "Thorough conceptual answer rubric for theory questions"
+   }
+
+IMPORTANT ACCURACY RULES:
+- For every "mcq" question: provide clean option strings in "options", verify the true academic/mathematical answer step-by-step internally, put the EXACT verified correct option text(s) in "correctAnswers", and put the matching 0-based index in "correctOptionIndices".
+- For every "true_false" question: include "type": "true_false", "questionText", "marks", and verified "correctBoolean" (true or false). Do not put options.
+- For every "theory" question: include "type": "theory", "questionText", "marks", and a rich "modelAnswer". Do not put options.
+- Extract or cover ALL questions across the entire file — never stop after just the first question!
+
+${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extractedText.slice(0, 120000)}\n--- END DOCUMENT TEXT ---\n` : '\nAnalyze the attached visual document/PDF thoroughly word by word.\n'}`;
+
+    parts.push({ text: promptText });
+
+    const systemPrompt =
+      'You are an academic exam parser and subject-matter expert. Return ONLY a single valid raw JSON object matching the user instructions. Never leak property names into option strings. Verify every correct answer with 100% academic accuracy and extract ALL questions present.';
+
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    let lastError = 'AI document analysis failed.';
+
+    for (const modelName of candidateModels) {
+      try {
+        const response = await aiClient.models.generateContent({
+          model: modelName,
+          contents: { parts },
+          config: {
+            systemInstruction: systemPrompt,
+            ...(modelName === 'gemini-4-hydrogen'
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
+              : {}),
+            responseMimeType: 'application/json',
+          },
+        });
+
+        let rawText = (response.text || '{}').trim();
+        if (rawText.startsWith('```')) {
+          rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+        }
+
+        const parsed = JSON.parse(rawText);
+        const normalizedQuestions = normalizeAnalyzedQuestions(parsed.questions || [], questionTypes);
+
+        if (normalizedQuestions.length === 0) {
+          lastError = 'No questions could be extracted or generated from this file. Please try a clearer image or document with readable content.';
+          continue;
+        }
+
+        const detectedType =
+          parsed.detectedSourceType === 'existing_exam' ||
+          parsed.detectedSourceType === 'study_material' ||
+          parsed.detectedSourceType === 'mixed'
+            ? parsed.detectedSourceType
+            : 'mixed';
+
+        return res.json({
+          title: String(parsed.title || fileName.replace(/\.[^.]+$/, '') || 'Generated Assessment').trim(),
+          subject: String(parsed.subject || 'General').trim(),
+          instructions:
+            String(parsed.instructions || '').trim() ||
+            'Read every question carefully and select or write the most accurate answer.',
+          detectedSourceType: detectedType,
+          analysisSummary:
+            String(parsed.analysisSummary || '').trim() ||
+            `Deeply analyzed "${fileName}" word-for-word and built ${normalizedQuestions.length} questions with verified correct answers.`,
+          questions: normalizedQuestions,
+        });
+      } catch (err: any) {
+        console.error(`Gemini document analysis failed for ${modelName}:`, err?.message || err);
+        lastError = err?.message || 'Gemini analysis error';
+      }
+    }
+
+    return res.status(502).json({ error: lastError });
+  } catch (err: any) {
+    console.error('Document analysis error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to analyze uploaded document.' });
   }
 });
 
@@ -737,6 +1273,7 @@ app.get('/api/tests', (req, res) => {
 
   const testsList = tests.map(test => {
     const submissions = submissionsMap.get(test.id) || [];
+    const liveParticipants = liveSessionsMap.get(test.id) || [];
     return {
       id: test.id,
       slug: test.slug || slugifyTitle(test.title),
@@ -745,6 +1282,9 @@ app.get('/api/tests', (req, res) => {
       instructions: test.instructions,
       totalMarks: test.totalMarks,
       timeLimitMinutes: test.timeLimitMinutes,
+      linkDurationMinutes: test.linkDurationMinutes ?? null,
+      expiresAt: test.expiresAt ?? null,
+      enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
       questionCount: test.questions.length,
       questions: test.questions,
       createdAt: test.createdAt,
@@ -753,6 +1293,7 @@ app.get('/api/tests', (req, res) => {
       creatorUid: test.creatorUid,
       creatorEmail: test.creatorEmail,
       submissionCount: submissions.length,
+      activeLiveCount: liveParticipants.filter(p => p.status === 'active').length,
     };
   });
   res.json({ tests: testsList });
@@ -765,6 +1306,16 @@ app.get('/api/tests/:id/take', (req, res) => {
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
+  }
+
+  if (isTestExpired(test)) {
+    return res.status(410).json({
+      error: 'This test link has permanently closed because the availability window has ended.',
+      expired: true,
+      expiresAt: test.expiresAt,
+      title: test.title,
+      subject: test.subject,
+    });
   }
 
   // Sanitize questions so student cannot cheat by inspecting network payload
@@ -807,6 +1358,10 @@ app.get('/api/tests/:id/take', (req, res) => {
       subject: test.subject,
       instructions: test.instructions,
       timeLimitMinutes: test.timeLimitMinutes,
+      linkDurationMinutes: test.linkDurationMinutes ?? null,
+      expiresAt: test.expiresAt ?? null,
+      enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+      createdAt: test.createdAt,
       totalMarks: test.totalMarks,
       questionCount: test.questions.length,
       questions: sanitizedQuestions,
@@ -877,6 +1432,16 @@ app.post('/api/tests', (req, res) => {
   const resolvedCreatorUsername = cleanUsername(rawCreatorUname).toLowerCase();
   const creatorUid = body.creatorUid || `usr_${resolvedCreatorUsername}`;
 
+  const createdAtIso = new Date().toISOString();
+  const parsedLinkDuration =
+    body.linkDurationMinutes && Number(body.linkDurationMinutes) > 0
+      ? Math.min(43200, Math.round(Number(body.linkDurationMinutes)))
+      : null;
+  const computedExpiresAt =
+    parsedLinkDuration !== null
+      ? new Date(Date.parse(createdAtIso) + parsedLinkDuration * 60_000).toISOString()
+      : null;
+
   const newTest: Test = {
     id: testId,
     slug: finalSlug,
@@ -884,9 +1449,12 @@ app.post('/api/tests', (req, res) => {
     subject: (body.subject || 'General').trim(),
     instructions: (body.instructions || '').trim(),
     timeLimitMinutes: body.timeLimitMinutes ? Number(body.timeLimitMinutes) : null,
+    linkDurationMinutes: parsedLinkDuration,
+    expiresAt: computedExpiresAt,
+    enableCompetitiveScoring: Boolean(body.enableCompetitiveScoring),
     questions: processedQuestions,
     totalMarks: calculatedTotalMarks,
-    createdAt: new Date().toISOString(),
+    createdAt: createdAtIso,
     creatorName: (body.creatorName || resolvedCreatorUsername).trim(),
     creatorUsername: resolvedCreatorUsername,
     creatorUid: creatorUid,
@@ -895,6 +1463,7 @@ app.post('/api/tests', (req, res) => {
 
   testsMap.set(testId, newTest);
   submissionsMap.set(testId, []);
+  liveSessionsMap.set(testId, []);
   persistData();
 
   logActivity({
@@ -942,6 +1511,16 @@ app.put('/api/tests/:id', (req, res) => {
   if (body.timeLimitMinutes !== undefined) {
     existingTest.timeLimitMinutes = body.timeLimitMinutes ? Number(body.timeLimitMinutes) : null;
   }
+  if (body.enableCompetitiveScoring !== undefined) {
+    existingTest.enableCompetitiveScoring = Boolean(body.enableCompetitiveScoring);
+  }
+  if (body.linkDurationMinutes !== undefined) {
+    const mins = body.linkDurationMinutes && Number(body.linkDurationMinutes) > 0 ? Math.min(43200, Math.round(Number(body.linkDurationMinutes))) : null;
+    existingTest.linkDurationMinutes = mins;
+    existingTest.expiresAt = mins !== null
+      ? new Date(Date.parse(existingTest.createdAt) + mins * 60_000).toISOString()
+      : null;
+  }
 
   if (Array.isArray(body.questions) && body.questions.length > 0) {
     let calculatedTotal = 0;
@@ -970,6 +1549,7 @@ app.put('/api/tests/:id', (req, res) => {
 
   testsMap.set(existingTest.id, existingTest);
   persistData();
+  broadcastLiveUpdate(existingTest);
 
   logActivity({
     type: 'test_updated',
@@ -993,6 +1573,7 @@ app.delete('/api/tests/:id', (req, res) => {
 
   testsMap.delete(test.id);
   submissionsMap.delete(test.id);
+  liveSessionsMap.delete(test.id);
   persistData();
 
   res.json({ message: 'Test and associated submissions deleted successfully', deletedId: test.id });
@@ -1020,12 +1601,20 @@ app.post('/api/tests/import', (req, res) => {
   res.json({ message: 'Test imported successfully', test: testsMap.get(test.id) });
 });
 
-// 5. Check if student already attempted this test (one attempt rule)
+// 5. Check if student already attempted this test (one attempt rule + expiry check)
 app.get('/api/tests/:id/check-student', (req, res) => {
   const { id } = req.params;
   const test = findTestByIdOrSlug(id);
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
+  }
+
+  if (isTestExpired(test)) {
+    return res.status(410).json({
+      error: 'This test window has permanently closed.',
+      expired: true,
+      expiresAt: test.expiresAt,
+    });
   }
 
   const name = ((req.query.name as string) || '').trim().toLowerCase();
@@ -1047,6 +1636,362 @@ app.get('/api/tests/:id/check-student', (req, res) => {
   }
 
   res.json({ hasAttempted: false });
+});
+
+// LIVE PARTICIPANT MONITOR & REAL-TIME RANKING ENDPOINTS
+app.get('/api/tests/:id/live', (req, res) => {
+  const { id } = req.params;
+  const test = findTestByIdOrSlug(id);
+  if (!test) {
+    return res.status(404).json({ error: 'Test not found' });
+  }
+  const participants = getRankedLiveSnapshot(test);
+  res.json({
+    testId: test.id,
+    title: test.title,
+    questionCount: (test.questions || []).length,
+    enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+    expiresAt: test.expiresAt || null,
+    expired: isTestExpired(test),
+    participants,
+  });
+});
+
+app.get('/api/tests/:id/live/stream', (req, res) => {
+  const { id } = req.params;
+  const test = findTestByIdOrSlug(id);
+  const channelKey = test ? test.id : slugifyTitle(id);
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  let set = liveSseClients.get(channelKey);
+  if (!set) {
+    set = new Set();
+    liveSseClients.set(channelKey, set);
+  }
+  set.add(res);
+
+  if (test) {
+    const participants = getRankedLiveSnapshot(test);
+    res.write(
+      `event: snapshot\ndata: ${JSON.stringify({
+        testId: test.id,
+        title: test.title,
+        questionCount: (test.questions || []).length,
+        enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+        expiresAt: test.expiresAt || null,
+        expired: isTestExpired(test),
+        participants,
+      })}\n\n`
+    );
+  }
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+    }
+  }, 20000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    set?.delete(res);
+  });
+});
+
+app.post('/api/tests/:id/live/join', (req, res) => {
+  const { id } = req.params;
+  let test = findTestByIdOrSlug(id);
+
+  if (!test && req.body?.test?.questions) {
+    const imported: Test = req.body.test;
+    if (!imported.slug) imported.slug = slugifyTitle(imported.title || imported.id || id);
+    if (!imported.id) imported.id = imported.slug;
+    testsMap.set(imported.id, imported);
+    test = imported;
+  }
+
+  if (!test) {
+    return res.status(404).json({ error: 'Test not found' });
+  }
+
+  if (isTestExpired(test)) {
+    return res.status(410).json({
+      error: 'This test window has permanently closed.',
+      expired: true,
+      expiresAt: test.expiresAt,
+    });
+  }
+
+  const studentName = String(req.body?.studentName || '').trim().slice(0, 200);
+  const studentIdentifier = String(req.body?.studentIdentifier || '').trim().slice(0, 128);
+  if (!studentName) {
+    return res.status(400).json({ error: 'Student name is required' });
+  }
+
+  const fallbackGender = inferGenderHeuristic(studentName);
+  const studentGender: StudentGender =
+    req.body?.studentGender === 'boy' || req.body?.studentGender === 'girl' || req.body?.studentGender === 'neutral'
+      ? req.body.studentGender
+      : fallbackGender.gender;
+  const avatarEmoji =
+    typeof req.body?.avatarEmoji === 'string' && req.body.avatarEmoji.trim()
+      ? req.body.avatarEmoji.trim().slice(0, 8)
+      : getEmojiForGender(studentGender);
+
+  const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
+  const list = [...(liveSessionsMap.get(test.id) || [])];
+  const nowIso = new Date().toISOString();
+  let session = list.find(p => p.sessionId === sessionId);
+
+  if (!session) {
+    session = {
+      sessionId,
+      testId: test.id,
+      studentName,
+      studentIdentifier,
+      studentGender,
+      avatarEmoji,
+      status: 'active',
+      currentQuestionIndex: 0,
+      totalQuestions: (test.questions || []).length || 1,
+      answeredCount: 0,
+      answeredQuestionIds: [],
+      questionAnswerTimes: {},
+      accuracyScore: 0,
+      maxScore: test.totalMarks || 1,
+      accuracyPercentage: 0,
+      competitionScore: 0,
+      rankByAccuracy: 1,
+      rankByCompetition: 1,
+      tabSwitchCount: 0,
+      startedAt: nowIso,
+      lastUpdatedAt: nowIso,
+    };
+    list.push(session);
+  } else {
+    session.studentGender = studentGender;
+    session.avatarEmoji = avatarEmoji;
+    session.lastUpdatedAt = nowIso;
+  }
+
+  liveSessionsMap.set(test.id, rankLiveParticipants(list));
+  persistData();
+  broadcastLiveUpdate(test);
+
+  const ranked = getRankedLiveSnapshot(test);
+  const updated = ranked.find(p => p.sessionId === sessionId) || session;
+
+  return res.json({
+    participant: updated,
+    totalParticipants: ranked.length,
+    enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+    expiresAt: test.expiresAt || null,
+  });
+});
+
+app.post('/api/tests/:id/live/progress', (req, res) => {
+  const { id } = req.params;
+  const test = findTestByIdOrSlug(id);
+  if (!test) {
+    return res.status(404).json({ error: 'Test not found' });
+  }
+
+  const studentName = String(req.body?.studentName || '').trim();
+  const studentIdentifier = String(req.body?.studentIdentifier || '').trim();
+  if (!studentName) {
+    return res.status(400).json({ error: 'Student name is required' });
+  }
+
+  const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
+  const list = [...(liveSessionsMap.get(test.id) || [])];
+  const nowIso = new Date().toISOString();
+  let session = list.find(p => p.sessionId === sessionId);
+
+  if (!session) {
+    const heur = inferGenderHeuristic(studentName);
+    const gender: StudentGender =
+      req.body?.studentGender === 'boy' || req.body?.studentGender === 'girl' || req.body?.studentGender === 'neutral'
+        ? req.body.studentGender
+        : heur.gender;
+    session = {
+      sessionId,
+      testId: test.id,
+      studentName,
+      studentIdentifier,
+      studentGender: gender,
+      avatarEmoji: req.body?.avatarEmoji || getEmojiForGender(gender),
+      status: 'active',
+      currentQuestionIndex: 0,
+      totalQuestions: (test.questions || []).length || 1,
+      answeredCount: 0,
+      answeredQuestionIds: [],
+      questionAnswerTimes: {},
+      accuracyScore: 0,
+      maxScore: test.totalMarks || 1,
+      accuracyPercentage: 0,
+      competitionScore: 0,
+      rankByAccuracy: 1,
+      rankByCompetition: 1,
+      tabSwitchCount: 0,
+      startedAt: nowIso,
+      lastUpdatedAt: nowIso,
+    };
+    list.push(session);
+  }
+
+  // Build answer map cleanly without leaking answer keys back
+  const answersMap = new Map<string, any>();
+  const rawAnswers = req.body?.answers;
+  if (Array.isArray(rawAnswers)) {
+    rawAnswers.forEach((a: any) => {
+      if (a && a.questionId) answersMap.set(a.questionId, a);
+    });
+  } else if (rawAnswers && typeof rawAnswers === 'object') {
+    Object.entries(rawAnswers).forEach(([qId, val]) => {
+      answersMap.set(qId, val);
+    });
+  }
+
+  const answeredQuestionIds: string[] = [];
+  for (const q of test.questions || []) {
+    const a = answersMap.get(q.id);
+    const hasAns =
+      (Array.isArray(a?.selectedOptionIds) && a.selectedOptionIds.length > 0) ||
+      a?.selectedBoolean === true ||
+      a?.selectedBoolean === false ||
+      (typeof a?.theoryAnswer === 'string' && a.theoryAnswer.trim().length > 0);
+    if (hasAns) answeredQuestionIds.push(q.id);
+  }
+
+  const questionAnswerTimes: Record<string, number> = {
+    ...(session.questionAnswerTimes || {}),
+    ...(req.body?.questionAnswerTimes && typeof req.body.questionAnswerTimes === 'object'
+      ? req.body.questionAnswerTimes
+      : {}),
+  };
+
+  const snap = evaluateAnswersSnapshot(test, answersMap);
+  const compScore = computeCompetitionScore({
+    questions: test.questions || [],
+    evaluations: snap.evaluations.map(ev => ({
+      questionId: ev.questionId,
+      questionType: 'mcq',
+      questionText: '',
+      marksAwarded: ev.marksAwarded,
+      maxMarks: ev.maxMarks,
+      status: ev.marksAwarded >= ev.maxMarks ? 'correct' : ev.marksAwarded > 0 ? 'partial' : 'wrong',
+      studentAnswerDisplay: '',
+      correctAnswerDisplay: '',
+    })),
+    totalAccuracyScore: snap.accuracyScore,
+    maxScore: test.totalMarks || 1,
+    questionAnswerTimes,
+    timeSpentSeconds: Number(req.body?.elapsedSeconds) || 0,
+    timeLimitMinutes: test.timeLimitMinutes,
+  });
+
+  const qIdx = Math.max(
+    0,
+    Math.min((test.questions || []).length - 1, Number(req.body?.currentQuestionIndex ?? session.currentQuestionIndex) || 0)
+  );
+
+  session.currentQuestionIndex = qIdx;
+  session.answeredQuestionIds = answeredQuestionIds;
+  session.answeredCount = answeredQuestionIds.length;
+  session.questionAnswerTimes = questionAnswerTimes;
+  session.accuracyScore = snap.accuracyScore;
+  session.maxScore = test.totalMarks || 1;
+  session.accuracyPercentage =
+    session.maxScore > 0 ? Math.round((snap.accuracyScore / session.maxScore) * 100) : 0;
+  session.competitionScore = compScore;
+  session.lastUpdatedAt = nowIso;
+
+  liveSessionsMap.set(test.id, rankLiveParticipants(list));
+  persistData();
+  broadcastLiveUpdate(test);
+
+  const ranked = getRankedLiveSnapshot(test);
+  const updated = ranked.find(p => p.sessionId === sessionId) || session;
+
+  return res.json({
+    sessionId: updated.sessionId,
+    rankByAccuracy: updated.rankByAccuracy,
+    rankByCompetition: updated.rankByCompetition,
+    totalParticipants: ranked.length,
+    enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+    participant: updated,
+  });
+});
+
+app.post('/api/tests/:id/live/tab-switch', (req, res) => {
+  const { id } = req.params;
+  const test = findTestByIdOrSlug(id);
+  if (!test) {
+    return res.status(404).json({ error: 'Test not found' });
+  }
+
+  const studentName = String(req.body?.studentName || '').trim();
+  const studentIdentifier = String(req.body?.studentIdentifier || '').trim();
+  if (!studentName) {
+    return res.status(400).json({ error: 'Student name is required' });
+  }
+
+  const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
+  const list = [...(liveSessionsMap.get(test.id) || [])];
+  const nowIso = new Date().toISOString();
+  let session = list.find(p => p.sessionId === sessionId);
+
+  if (!session) {
+    const heur = inferGenderHeuristic(studentName);
+    session = {
+      sessionId,
+      testId: test.id,
+      studentName,
+      studentIdentifier,
+      studentGender: heur.gender,
+      avatarEmoji: heur.avatarEmoji,
+      status: 'active',
+      currentQuestionIndex: 0,
+      totalQuestions: (test.questions || []).length || 1,
+      answeredCount: 0,
+      answeredQuestionIds: [],
+      questionAnswerTimes: {},
+      accuracyScore: 0,
+      maxScore: test.totalMarks || 1,
+      accuracyPercentage: 0,
+      competitionScore: 0,
+      rankByAccuracy: 1,
+      rankByCompetition: 1,
+      tabSwitchCount: 1,
+      lastTabSwitchAt: nowIso,
+      startedAt: nowIso,
+      lastUpdatedAt: nowIso,
+    };
+    list.push(session);
+  } else {
+    const requestedCount = Number(req.body?.tabSwitchCount);
+    session.tabSwitchCount =
+      Number.isFinite(requestedCount) && requestedCount > session.tabSwitchCount
+        ? requestedCount
+        : (session.tabSwitchCount || 0) + 1;
+    session.lastTabSwitchAt = nowIso;
+    session.lastUpdatedAt = nowIso;
+  }
+
+  liveSessionsMap.set(test.id, rankLiveParticipants(list));
+  persistData();
+  broadcastLiveUpdate(test);
+
+  return res.json({
+    sessionId,
+    tabSwitchCount: session.tabSwitchCount,
+    lastTabSwitchAt: session.lastTabSwitchAt,
+  });
 });
 
 // 6. Submit student test and perform automatic + AI grading
@@ -1074,7 +2019,28 @@ app.post('/api/tests/:id/submit', async (req, res) => {
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  const { studentName, studentIdentifier, answers, timeSpentSeconds } = req.body;
+  // Enforce hard access window (with 90s grace strictly for in-flight auto-submits triggered at deadline)
+  if (test.expiresAt) {
+    const expiresMs = Date.parse(test.expiresAt);
+    if (!Number.isNaN(expiresMs) && Date.now() > expiresMs + 90_000) {
+      return res.status(410).json({
+        error: 'This test window has permanently closed and can no longer accept submissions.',
+        expired: true,
+        expiresAt: test.expiresAt,
+      });
+    }
+  }
+
+  const {
+    studentName,
+    studentIdentifier,
+    answers,
+    timeSpentSeconds,
+    studentGender,
+    studentAvatarEmoji,
+    tabSwitchCount,
+    questionAnswerTimes,
+  } = req.body;
 
   if (!studentName || !studentName.trim()) {
     return res.status(400).json({ error: 'Student name is required' });
@@ -1262,6 +2228,38 @@ app.post('/api/tests/:id/submit', async (req, res) => {
 
   const passed = percentage >= 50;
   const submissionId = 'sub-' + Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 6);
+  const roundedScore = Math.round(totalScore * 10) / 10;
+
+  const heur = inferGenderHeuristic(studentName);
+  const resolvedGender: StudentGender =
+    studentGender === 'boy' || studentGender === 'girl' || studentGender === 'neutral'
+      ? studentGender
+      : heur.gender;
+  const resolvedAvatarEmoji =
+    typeof studentAvatarEmoji === 'string' && studentAvatarEmoji.trim()
+      ? studentAvatarEmoji.trim().slice(0, 8)
+      : getEmojiForGender(resolvedGender);
+
+  const safeAnswerTimes: Record<string, number> =
+    questionAnswerTimes && typeof questionAnswerTimes === 'object' ? questionAnswerTimes : {};
+
+  const competitionScore = computeCompetitionScore({
+    questions: test.questions,
+    evaluations,
+    totalAccuracyScore: roundedScore,
+    maxScore: test.totalMarks,
+    questionAnswerTimes: safeAnswerTimes,
+    timeSpentSeconds: Number(timeSpentSeconds) || 0,
+    timeLimitMinutes: test.timeLimitMinutes,
+  });
+
+  const liveSessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
+  const liveList = [...(liveSessionsMap.get(test.id) || [])];
+  const matchedLive = liveList.find(p => p.sessionId === liveSessionId);
+  const finalTabSwitches = Math.max(
+    Number(tabSwitchCount) || 0,
+    matchedLive?.tabSwitchCount || 0
+  );
 
   const submission: TestSubmission = {
     id: submissionId,
@@ -1270,39 +2268,87 @@ app.post('/api/tests/:id/submit', async (req, res) => {
     subject: test.subject,
     studentName: studentName.trim(),
     studentIdentifier: (studentIdentifier || '').trim(),
+    studentGender: resolvedGender,
+    studentAvatarEmoji: resolvedAvatarEmoji,
     submittedAt: new Date().toISOString(),
     timeSpentSeconds: Number(timeSpentSeconds) || 0,
-    totalScore: Math.round(totalScore * 10) / 10,
+    totalScore: roundedScore,
     maxScore: test.totalMarks,
     percentage,
     grade,
     passed,
+    competitionScore,
+    tabSwitchCount: finalTabSwitches,
+    questionAnswerTimes: safeAnswerTimes,
     evaluations,
   };
 
   existingSubmissions.push(submission);
-  submissionsMap.set(test.id, existingSubmissions);
+  const rankedSubmissions = rankSubmissionsList(existingSubmissions);
+  submissionsMap.set(test.id, rankedSubmissions);
+  const finalSubmission = rankedSubmissions.find(s => s.id === submissionId) || submission;
+
+  // Update live session record to submitted with final official accuracy + competition scores
+  if (matchedLive) {
+    matchedLive.status = 'submitted';
+    matchedLive.accuracyScore = finalSubmission.totalScore;
+    matchedLive.accuracyPercentage = finalSubmission.percentage;
+    matchedLive.competitionScore = finalSubmission.competitionScore ?? competitionScore;
+    matchedLive.tabSwitchCount = finalTabSwitches;
+    matchedLive.submittedAt = finalSubmission.submittedAt;
+    matchedLive.lastUpdatedAt = finalSubmission.submittedAt;
+    matchedLive.currentQuestionIndex = Math.max(0, test.questions.length - 1);
+    matchedLive.answeredCount = test.questions.length;
+  } else {
+    liveList.push({
+      sessionId: liveSessionId,
+      testId: test.id,
+      studentName: finalSubmission.studentName,
+      studentIdentifier: finalSubmission.studentIdentifier,
+      studentGender: resolvedGender,
+      avatarEmoji: resolvedAvatarEmoji,
+      status: 'submitted',
+      currentQuestionIndex: Math.max(0, test.questions.length - 1),
+      totalQuestions: test.questions.length || 1,
+      answeredCount: test.questions.length,
+      answeredQuestionIds: test.questions.map(q => q.id),
+      questionAnswerTimes: safeAnswerTimes,
+      accuracyScore: finalSubmission.totalScore,
+      maxScore: finalSubmission.maxScore,
+      accuracyPercentage: finalSubmission.percentage,
+      competitionScore: finalSubmission.competitionScore ?? competitionScore,
+      rankByAccuracy: finalSubmission.accuracyRank || 1,
+      rankByCompetition: finalSubmission.competitionRank || 1,
+      tabSwitchCount: finalTabSwitches,
+      startedAt: finalSubmission.submittedAt,
+      lastUpdatedAt: finalSubmission.submittedAt,
+      submittedAt: finalSubmission.submittedAt,
+    });
+  }
+  liveSessionsMap.set(test.id, rankLiveParticipants(liveList));
+
   persistData();
+  broadcastLiveUpdate(test);
 
   logActivity({
     type: 'submission_received',
-    title: `Submission Graded: ${submission.studentName}`,
-    description: `Scored ${submission.totalScore}/${submission.maxScore} (${submission.percentage}% - Grade ${submission.grade}) on "${submission.testTitle}".`,
-    userName: submission.studentName,
+    title: `Submission Graded: ${finalSubmission.studentName}`,
+    description: `Scored ${finalSubmission.totalScore}/${finalSubmission.maxScore} (${finalSubmission.percentage}% - Grade ${finalSubmission.grade}) on "${finalSubmission.testTitle}".`,
+    userName: finalSubmission.studentName,
     testId: test.id,
     testTitle: test.title,
-    score: submission.totalScore,
-    maxScore: submission.maxScore,
-    grade: submission.grade,
+    score: finalSubmission.totalScore,
+    maxScore: finalSubmission.maxScore,
+    grade: finalSubmission.grade,
     metadata: {
-      passed: submission.passed,
-      rollNo: submission.studentIdentifier,
+      passed: finalSubmission.passed,
+      rollNo: finalSubmission.studentIdentifier,
     },
   });
 
   res.status(201).json({
     message: 'Test submitted and graded successfully',
-    submission,
+    submission: finalSubmission,
   });
 });
 
@@ -1338,7 +2384,8 @@ app.get('/api/tests/:id/submissions', (req, res) => {
     }
   }
 
-  res.json({ submissions: Array.from(combinedMap.values()) });
+  const list = Array.from(combinedMap.values());
+  res.json({ submissions: rankSubmissionsList(list) });
 });
 
 // Sync a client-graded or cloud-fetched submission to the server

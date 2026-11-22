@@ -56,7 +56,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
             onClick={() => setActiveTab('privacy')}
             className={`py-3 px-2 border-b-2 transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
               activeTab === 'privacy'
-                ? 'border-indigo-600 text-indigo-600'
+                ? 'border-blue-600 text-blue-600'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -67,7 +67,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
             onClick={() => setActiveTab('terms')}
             className={`py-3 px-2 border-b-2 transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
               activeTab === 'terms'
-                ? 'border-indigo-600 text-indigo-600'
+                ? 'border-blue-600 text-blue-600'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -78,7 +78,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
             onClick={() => setActiveTab('security')}
             className={`py-3 px-2 border-b-2 transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
               activeTab === 'security'
-                ? 'border-indigo-600 text-indigo-600'
+                ? 'border-blue-600 text-blue-600'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -89,7 +89,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
             onClick={() => setActiveTab('about')}
             className={`py-3 px-2 border-b-2 transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
               activeTab === 'about'
-                ? 'border-indigo-600 text-indigo-600'
+                ? 'border-blue-600 text-blue-600'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -118,7 +118,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                   <strong>Instructor Accounts:</strong> When signing in with Google or Email, we store your email address, display name, and unique user identifier (UID) provided by Google Firebase Authentication to associate test papers you create with your account.
                 </p>
                 <p>
-                  <strong>Student Test Takers:</strong> Students do NOT need to create an account. When taking a test link, students optionally input their candidate name and roll number so the teacher can grade their submission.
+                  <strong>Candidate Submissions:</strong> When opening a test link, candidates enter their name and optional roll number so the instructor can track progress, enforce single-attempt integrity, and grade their submission.
                 </p>
               </section>
 
@@ -140,7 +140,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                 <h4 className="font-bold text-slate-900 text-sm">4. Contact Information</h4>
                 <p>
                   For privacy inquiries or deletion requests, contact our developer team at{' '}
-                  <a href="mailto:byabdullahkhan@gmail.com" className="text-indigo-600 font-bold underline">
+                  <a href="mailto:byabdullahkhan@gmail.com" className="text-blue-600 font-bold underline">
                     byabdullahkhan@gmail.com
                   </a>.
                 </p>
@@ -209,17 +209,17 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
               <section className="space-y-1.5">
                 <h4 className="font-bold text-slate-900 text-sm">About TestCraft AI</h4>
                 <p>
-                  TestCraft AI was developed by educator and software engineer <strong>Abdullah Khan</strong> to solve a real educational problem: giving teachers an instant, effortless way to create online tests with automatic MCQ scoring and AI-assisted conceptual theory grading, without forcing students to sign up or download apps.
+                  TestCraft AI was developed by educator and software engineer <strong>Abdullah Khan</strong> to solve a real educational problem: giving teachers a streamlined workspace to build online tests from documents or scratch, monitor progress live, and evaluate theory answers conceptually with reliable accuracy.
                 </p>
               </section>
 
               <section className="space-y-1.5">
                 <h4 className="font-bold text-slate-900 text-sm">Developer &amp; Project Verification</h4>
                 <ul className="list-disc pl-4 space-y-1 text-slate-600">
-                  <li><strong>Website:</strong> <span className="font-mono text-indigo-700">https://testcraftai.online</span></li>
+                  <li><strong>Website:</strong> <span className="font-mono text-blue-700">https://testcraftai.online</span></li>
                   <li><strong>Developer:</strong> Abdullah Khan</li>
-                  <li><strong>Contact Email:</strong> <a href="mailto:byabdullahkhan@gmail.com" className="text-indigo-600 font-bold underline">byabdullahkhan@gmail.com</a></li>
-                  <li><strong>GitHub:</strong> <a href="https://github.com/byabdullahkhan" target="_blank" rel="noopener noreferrer" className="text-indigo-600 font-bold underline inline-flex items-center gap-1">github.com/byabdullahkhan <ExternalLink className="w-3 h-3" /></a></li>
+                  <li><strong>Contact Email:</strong> <a href="mailto:byabdullahkhan@gmail.com" className="text-blue-600 font-bold underline">byabdullahkhan@gmail.com</a></li>
+                  <li><strong>GitHub:</strong> <a href="https://github.com/byabdullahkhan" target="_blank" rel="noopener noreferrer" className="text-blue-600 font-bold underline inline-flex items-center gap-1">github.com/byabdullahkhan <ExternalLink className="w-3 h-3" /></a></li>
                 </ul>
               </section>
             </div>

@@ -132,6 +132,10 @@ export function encodeTestToUrlParam(test: Test): string {
       test.creatorUsername || '',
       compactQuestions,
       test.creatorUid || '',
+      test.linkDurationMinutes ?? null,
+      test.expiresAt ?? null,
+      test.enableCompetitiveScoring ? 1 : 0,
+      test.createdAt || '',
     ];
 
     return toBase64Url(JSON.stringify(compactPayload));
@@ -166,6 +170,10 @@ export function decodeTestFromUrlParam(encoded: string): Test | null {
       creatorUsername,
       rawQuestions,
       creatorUid,
+      linkDurationMinutes,
+      expiresAt,
+      enableCompetitiveBit,
+      createdAt,
     ] = data;
 
     if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) return null;
@@ -228,9 +236,12 @@ export function decodeTestFromUrlParam(encoded: string): Test | null {
       subject: String(subject || 'General'),
       instructions: rawInstructions === 0 ? DEFAULT_INSTRUCTIONS : String(rawInstructions || ''),
       timeLimitMinutes: timeLimitMinutes ? Number(timeLimitMinutes) : null,
+      linkDurationMinutes: linkDurationMinutes ? Number(linkDurationMinutes) : null,
+      expiresAt: expiresAt ? String(expiresAt) : null,
+      enableCompetitiveScoring: Boolean(enableCompetitiveBit),
       questions,
       totalMarks,
-      createdAt: new Date().toISOString(),
+      createdAt: createdAt ? String(createdAt) : new Date().toISOString(),
       creatorName: String(creatorName || 'Instructor'),
       creatorUsername: creatorUsername ? String(creatorUsername) : undefined,
       creatorUid: creatorUid ? String(creatorUid) : undefined,

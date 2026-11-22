@@ -163,11 +163,18 @@ export function downloadSubmissionAsImage(submission: TestSubmission): void {
   drawRoundedRect(ctx, padding + 28, curY + 130, 360, 76, 14, '#f8fafc', '#e2e8f0', 1);
   ctx.fillStyle = '#64748b';
   ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-  ctx.fillText('STUDENT NAME', padding + 44, curY + 152);
+  ctx.fillText(
+    `STUDENT NAME${submission.accuracyRank ? ` • POSITION #${submission.accuracyRank}` : ''}`,
+    padding + 44,
+    curY + 152
+  );
   ctx.fillStyle = '#0f172a';
   ctx.font = 'bold 19px system-ui, -apple-system, sans-serif';
+  const avatarPrefix = submission.studentAvatarEmoji ? `${submission.studentAvatarEmoji} ` : '';
   ctx.fillText(
-    submission.studentName + (submission.studentIdentifier ? ` (${submission.studentIdentifier})` : ''),
+    avatarPrefix +
+      submission.studentName +
+      (submission.studentIdentifier ? ` (${submission.studentIdentifier})` : ''),
     padding + 44,
     curY + 180
   );

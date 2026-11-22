@@ -10,7 +10,15 @@ import {
   onSnapshot,
 } from 'firebase/firestore';
 import { auth, db, OperationType, handleFirestoreError } from '../firebase';
-import { Test, Question, TestSubmission, QuestionEvaluation, TheoryFeedback } from '../types';
+import {
+  Test,
+  Question,
+  TestSubmission,
+  QuestionEvaluation,
+  TheoryFeedback,
+  LiveParticipant,
+  StudentGender,
+} from '../types';
 import { slugifyTitle } from './urlHelper';
 
 const NTFY_BASE_URL = 'https://ntfy.sh';
@@ -18,6 +26,7 @@ const GLOBAL_SUBS_TOPIC = 'tc_v7_sub_global_stream';
 const GLOBAL_TESTS_TOPIC = 'tc_v7_test_global_catalog';
 const SYNCED_TESTS_STORAGE_KEY = 'testcraft_v7_cloud_synced_tests_map';
 const BroadcastChannelName = 'testcraft_v7_realtime_submissions';
+const LiveBroadcastChannelName = 'testcraft_v7_realtime_live_monitor';
 
 function cleanTopicKey(str: string): string {
   if (!str) return 'default';
@@ -108,6 +117,12 @@ function sanitizeTestForFirestore(test: Test, uid: string): Record<string, any> 
       test.timeLimitMinutes !== null && test.timeLimitMinutes !== undefined
         ? Math.max(0, Math.min(1440, Number(test.timeLimitMinutes) || 0))
         : null,
+    linkDurationMinutes:
+      test.linkDurationMinutes !== null && test.linkDurationMinutes !== undefined
+        ? Math.max(0, Math.min(43200, Number(test.linkDurationMinutes) || 0))
+        : null,
+    expiresAt: test.expiresAt ? String(test.expiresAt).slice(0, 64) : null,
+    enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
     totalMarks: Math.max(0, Math.min(10000, Number(test.totalMarks) || 0)),
     createdAt: String(test.createdAt || new Date().toISOString()).slice(0, 64),
     creatorUid: String(uid).slice(0, 128),
@@ -157,6 +172,8 @@ function sanitizeSubmissionForFirestore(
     subject: String(sub.subject || '').slice(0, 200),
     studentName: String(sub.studentName || 'Student').slice(0, 200),
     studentIdentifier: String(sub.studentIdentifier || '').slice(0, 128),
+    studentGender: sub.studentGender ? String(sub.studentGender).slice(0, 24) : undefined,
+    studentAvatarEmoji: sub.studentAvatarEmoji ? String(sub.studentAvatarEmoji).slice(0, 16) : undefined,
     submittedAt: String(sub.submittedAt || new Date().toISOString()).slice(0, 64),
     timeSpentSeconds: Math.max(0, Math.min(86400, Number(sub.timeSpentSeconds) || 0)),
     totalScore: Math.max(0, Math.min(10000, Number(sub.totalScore) || 0)),
@@ -164,6 +181,13 @@ function sanitizeSubmissionForFirestore(
     percentage: Math.max(0, Math.min(100, Number(sub.percentage) || 0)),
     grade: String(sub.grade || 'F').slice(0, 16),
     passed: Boolean(sub.passed),
+    accuracyRank: typeof sub.accuracyRank === 'number' ? Math.max(1, Math.min(10000, sub.accuracyRank)) : undefined,
+    competitionScore:
+      typeof sub.competitionScore === 'number' ? Math.max(0, Math.min(10000000, sub.competitionScore)) : undefined,
+    competitionRank:
+      typeof sub.competitionRank === 'number' ? Math.max(1, Math.min(10000, sub.competitionRank)) : undefined,
+    tabSwitchCount:
+      typeof sub.tabSwitchCount === 'number' ? Math.max(0, Math.min(10000, sub.tabSwitchCount)) : 0,
     evaluations: cleanEvaluations,
   });
 }
@@ -205,6 +229,10 @@ function encodeSubmissionCompact(sub: TestSubmission): string {
             ]
           : null,
       ]),
+      sub.studentGender || 'neutral',
+      sub.studentAvatarEmoji || '🧑',
+      sub.competitionScore ?? null,
+      sub.tabSwitchCount ?? 0,
     ],
   };
   return JSON.stringify(compact);
@@ -232,6 +260,10 @@ function decodeSubmissionCompact(rawObj: any): TestSubmission | null {
         grade,
         passedBit,
         rawEvals,
+        studentGender,
+        studentAvatarEmoji,
+        competitionScore,
+        tabSwitchCount,
       ] = rawObj.s;
 
       const evaluations: QuestionEvaluation[] = Array.isArray(rawEvals)
@@ -271,6 +303,8 @@ function decodeSubmissionCompact(rawObj: any): TestSubmission | null {
         subject: String(subject || ''),
         studentName: String(studentName || 'Student'),
         studentIdentifier: String(studentIdentifier || ''),
+        studentGender: (studentGender as StudentGender) || 'neutral',
+        studentAvatarEmoji: String(studentAvatarEmoji || '🧑'),
         submittedAt: String(submittedAt || new Date().toISOString()),
         timeSpentSeconds: Number(timeSpentSeconds) || 0,
         totalScore: Number(totalScore) || 0,
@@ -278,6 +312,8 @@ function decodeSubmissionCompact(rawObj: any): TestSubmission | null {
         percentage: Number(percentage) || 0,
         grade: String(grade || 'F'),
         passed: Boolean(passedBit),
+        ...(typeof competitionScore === 'number' ? { competitionScore } : {}),
+        tabSwitchCount: Number(tabSwitchCount) || 0,
         evaluations,
       };
     }
@@ -643,6 +679,9 @@ function encodeTestCompact(test: Test): string {
         q.correctBoolean === false ? 0 : 1,
         q.modelAnswer || '',
       ]),
+      test.linkDurationMinutes ?? null,
+      test.expiresAt ?? null,
+      test.enableCompetitiveScoring ? 1 : 0,
     ],
   };
   return JSON.stringify(compact);
@@ -669,6 +708,9 @@ function decodeTestCompact(rawObj: any): Test | null {
         creatorUid,
         creatorEmail,
         rawQuestions,
+        linkDurationMinutes,
+        expiresAt,
+        enableCompetitiveBit,
       ] = rawObj.t;
 
       if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) return null;
@@ -718,6 +760,9 @@ function decodeTestCompact(rawObj: any): Test | null {
         subject: String(subject || 'General'),
         instructions: String(instructions || ''),
         timeLimitMinutes: timeLimitMinutes ? Number(timeLimitMinutes) : null,
+        linkDurationMinutes: linkDurationMinutes ? Number(linkDurationMinutes) : null,
+        expiresAt: expiresAt ? String(expiresAt) : null,
+        enableCompetitiveScoring: Boolean(enableCompetitiveBit),
         totalMarks: Number(totalMarks) || calcMarks,
         createdAt: String(createdAt || new Date().toISOString()),
         creatorName: String(creatorName || 'Instructor'),
@@ -986,3 +1031,155 @@ export async function fetchTestFromCloud(testIdOrSlug: string): Promise<Test | n
   if (candidates.length === 0) return null;
   return candidates[candidates.length - 1];
 }
+
+// ============================================================================
+// REAL-TIME LIVE PARTICIPANT MONITOR SYNC (Firestore + BroadcastChannel + SSE)
+// ============================================================================
+
+export function getLiveMonitorCloudTopic(testIdOrSlug: string): string {
+  return `tc_v7_live_${cleanTopicKey(testIdOrSlug)}`;
+}
+
+function sanitizeLiveSessionForFirestore(
+  participant: LiveParticipant,
+  testDocId: string,
+  sessionDocId: string
+): Record<string, any> {
+  return stripUndefined({
+    sessionId: sessionDocId,
+    testId: testDocId,
+    studentName: String(participant.studentName || 'Student').slice(0, 200),
+    studentIdentifier: participant.studentIdentifier
+      ? String(participant.studentIdentifier).slice(0, 128)
+      : undefined,
+    studentGender: String(participant.studentGender || 'neutral').slice(0, 24),
+    avatarEmoji: String(participant.avatarEmoji || '🧑').slice(0, 16),
+    status: participant.status === 'submitted' ? 'submitted' : 'active',
+    currentQuestionIndex: Math.max(0, Math.min(200, Number(participant.currentQuestionIndex) || 0)),
+    totalQuestions: Math.max(1, Math.min(200, Number(participant.totalQuestions) || 1)),
+    answeredCount: Math.max(0, Math.min(200, Number(participant.answeredCount) || 0)),
+    answeredQuestionIds: Array.isArray(participant.answeredQuestionIds)
+      ? participant.answeredQuestionIds.slice(0, 200).map(String)
+      : [],
+    accuracyScore: Math.max(0, Math.min(10000, Number(participant.accuracyScore) || 0)),
+    maxScore: Math.max(0, Math.min(10000, Number(participant.maxScore) || 1)),
+    accuracyPercentage: Math.max(0, Math.min(100, Number(participant.accuracyPercentage) || 0)),
+    competitionScore: Math.max(0, Math.min(10000000, Number(participant.competitionScore) || 0)),
+    rankByAccuracy: Math.max(0, Math.min(10000, Number(participant.rankByAccuracy) || 1)),
+    rankByCompetition: Math.max(0, Math.min(10000, Number(participant.rankByCompetition) || 1)),
+    tabSwitchCount: Math.max(0, Math.min(10000, Number(participant.tabSwitchCount) || 0)),
+    lastTabSwitchAt: participant.lastTabSwitchAt
+      ? String(participant.lastTabSwitchAt).slice(0, 64)
+      : undefined,
+    startedAt: String(participant.startedAt || new Date().toISOString()).slice(0, 64),
+    lastUpdatedAt: String(participant.lastUpdatedAt || new Date().toISOString()).slice(0, 64),
+    submittedAt: participant.submittedAt ? String(participant.submittedAt).slice(0, 64) : undefined,
+  });
+}
+
+export async function publishLiveSessionToCloud(participant: LiveParticipant): Promise<void> {
+  if (!participant || !participant.testId || !participant.sessionId) return;
+
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel(LiveBroadcastChannelName);
+      bc.postMessage({ type: 'LIVE_PARTICIPANT', participant });
+      bc.close();
+    }
+  } catch {}
+
+  const testDocId = toValidFirestoreId(participant.testId, 'test');
+  const sessionDocId = toValidFirestoreId(participant.sessionId, 'session');
+
+  try {
+    const cleanPayload = sanitizeLiveSessionForFirestore(participant, testDocId, sessionDocId);
+    await setDoc(doc(db, 'tests', testDocId, 'liveSessions', sessionDocId), cleanPayload, {
+      merge: true,
+    });
+  } catch {
+    // Fallback gracefully to ntfy topic if Firestore parent isn't synced yet
+  }
+
+  try {
+    const topic = getLiveMonitorCloudTopic(participant.testId);
+    await fetch(`${NTFY_BASE_URL}/${topic}`, {
+      method: 'POST',
+      body: JSON.stringify({ _tcLive: 1, p: participant }),
+    });
+  } catch {}
+}
+
+export function subscribeToLiveCloudSessions(
+  testId: string,
+  onParticipantUpdate: (participant: LiveParticipant) => void
+): () => void {
+  const cleanups: Array<() => void> = [];
+  const testDocId = toValidFirestoreId(testId, 'test');
+
+  if (auth.currentUser && testId) {
+    try {
+      const unsub = onSnapshot(
+        collection(db, 'tests', testDocId, 'liveSessions'),
+        snapshot => {
+          snapshot.docChanges().forEach(change => {
+            if (change.type === 'added' || change.type === 'modified') {
+              const data = change.doc.data() as LiveParticipant;
+              if (data && data.studentName) {
+                onParticipantUpdate(data);
+              }
+            }
+          });
+        },
+        error => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, `tests/${testDocId}/liveSessions`);
+          } catch {
+            // Logged structured Firestore error safely inside snapshot listener
+          }
+        }
+      );
+      cleanups.push(unsub);
+    } catch {}
+  }
+
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel(LiveBroadcastChannelName);
+      bc.onmessage = ev => {
+        const p = ev.data?.participant as LiveParticipant | undefined;
+        if (p && (p.testId === testId || toValidFirestoreId(p.testId) === testDocId)) {
+          onParticipantUpdate(p);
+        }
+      };
+      cleanups.push(() => bc.close());
+    }
+  } catch {}
+
+  try {
+    if (typeof EventSource !== 'undefined' && testId) {
+      const topic = getLiveMonitorCloudTopic(testId);
+      const es = new EventSource(`${NTFY_BASE_URL}/${topic}/sse`);
+      es.onmessage = ev => {
+        try {
+          const parsed = JSON.parse(ev.data);
+          if (parsed?.event === 'message' && typeof parsed.message === 'string') {
+            const inner = JSON.parse(parsed.message);
+            if (inner?._tcLive === 1 && inner.p?.studentName) {
+              onParticipantUpdate(inner.p as LiveParticipant);
+            }
+          }
+        } catch {}
+      };
+      cleanups.push(() => es.close());
+    }
+  } catch {}
+
+  return () => {
+    cleanups.forEach(fn => {
+      try {
+        fn();
+      } catch {}
+    });
+  };
+}
+
