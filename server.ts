@@ -41,7 +41,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '25mb' }));
+app.use(express.json({ limit: '35mb' }));
 
 // Lazily initialize Gemini SDK only when an API key is configured
 let cachedAi: GoogleGenAI | null = null;

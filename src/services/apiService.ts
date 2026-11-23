@@ -12,6 +12,7 @@ import {
 } from '../types';
 import { extractAndSyncTestFromUrl } from '../utils/urlHelper';
 import { evaluateTheoryConceptuallyFallback } from '../utils/theoryEvaluator';
+import { analyzeDocumentLocally } from '../utils/clientDocumentParser';
 import {
   getEmojiForGender,
   inferGenderHeuristic,
@@ -1334,27 +1335,47 @@ export const apiService = {
       ? 'https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/generate-test-from-document'
       : '/api/generate-test-from-document';
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), isStaticHost() ? 8000 : 45000);
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
 
-    const contentType = res.headers.get('content-type') || '';
-    const data = contentType.includes('application/json') ? await res.json() : null;
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json() : null;
 
-    if (!res.ok) {
+      if (res.ok && data && Array.isArray(data.questions) && data.questions.length > 0) {
+        return data as DocumentAnalysisResult;
+      }
+
+      // If endpoint is unavailable (404/502/503) or non-JSON proxy response, use client-side parser
+      if (res.status === 404 || res.status >= 500 || !contentType.includes('application/json')) {
+        return await analyzeDocumentLocally(payload);
+      }
+
       throw new Error(
         data?.error ||
           `Failed to analyze document (HTTP ${res.status}). Please verify the file is readable and try again.`
       );
-    }
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      const isNetworkOrAbort =
+        err?.name === 'TypeError' ||
+        err?.name === 'AbortError' ||
+        msg.toLowerCase().includes('failed to fetch') ||
+        msg.toLowerCase().includes('networkerror') ||
+        msg.toLowerCase().includes('load failed');
 
-    if (!data || !Array.isArray(data.questions) || data.questions.length === 0) {
-      throw new Error('AI could not find or build questions from this file. Please try another document or image.');
+      if (isNetworkOrAbort) {
+        return await analyzeDocumentLocally(payload);
+      }
+      throw err;
     }
-
-    return data as DocumentAnalysisResult;
   },
 
   // Analyze student name with AI to classify gender & assign avatar emoji
