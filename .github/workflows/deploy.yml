@@ -66,6 +66,10 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
       - name: Build static frontend
         run: |
           node -e '
@@ -91,20 +95,20 @@ jobs:
                   const bgAlpha = clamp(0.5 - sdRoundRect(sx, sy, 60, 60, 56, 56, 26) / aa, 0, 1);
                   if (bgAlpha <= 0) continue;
                   const tBg = clamp(((sx - 4) + (sy - 4)) / 224, 0, 1);
-                  let r = tBg < 0.5 ? lerp(0x4f, 0x63, tBg * 2) : lerp(0x63, 0x7c, (tBg - 0.5) * 2);
-                  let g = tBg < 0.5 ? lerp(0x46, 0x66, tBg * 2) : lerp(0x66, 0x3a, (tBg - 0.5) * 2);
-                  let b = tBg < 0.5 ? lerp(0xe5, 0xf1, tBg * 2) : lerp(0xf1, 0xed, (tBg - 0.5) * 2);
+                  let r = tBg < 0.5 ? lerp(0x1d, 0x25, tBg * 2) : lerp(0x25, 0x02, (tBg - 0.5) * 2);
+                  let g = tBg < 0.5 ? lerp(0x4e, 0x63, tBg * 2) : lerp(0x63, 0x84, (tBg - 0.5) * 2);
+                  let b = tBg < 0.5 ? lerp(0xd8, 0xeb, tBg * 2) : lerp(0xeb, 0xc7, (tBg - 0.5) * 2);
                   const tAlpha = clamp(0.5 - Math.min(sdRoundRect(sx, sy, 60, 38, 26, 8, 5), sdRoundRect(sx, sy, 57, 63, 10, 25, 6)) / aa, 0, 1);
                   if (tAlpha > 0) { r = lerp(r, 255, tAlpha); g = lerp(g, 255, tAlpha); b = lerp(b, 255, tAlpha); }
                   const cAlpha = clamp(0.5 - Math.min(sdSegment(sx, sy, 48, 64, 58, 74) - 3.8, sdSegment(sx, sy, 58, 74, 88, 44) - 3.8) / aa, 0, 1);
                   if (cAlpha > 0) {
                     const tAcc = clamp(((sx - 48) + (sy - 44)) / 70, 0, 1);
-                    r = lerp(r, lerp(0x38, 0x06, tAcc), cAlpha);
-                    g = lerp(g, lerp(0xbd, 0xb6, tAcc), cAlpha);
-                    b = lerp(b, lerp(0xf8, 0xd4, tAcc), cAlpha);
+                    r = lerp(r, lerp(0x34, 0x10, tAcc), cAlpha);
+                    g = lerp(g, lerp(0xd3, 0xb9, tAcc), cAlpha);
+                    b = lerp(b, lerp(0x99, 0x81, tAcc), cAlpha);
                   }
                   const sAlpha = clamp(0.5 - (Math.hypot(sx - 84, sy - 28) - 4.2) / aa, 0, 1);
-                  if (sAlpha > 0) { r = lerp(r, 0x38, sAlpha); g = lerp(g, 0xbd, sAlpha); b = lerp(b, 0xf8, sAlpha); }
+                  if (sAlpha > 0) { r = lerp(r, 0x93, sAlpha); g = lerp(g, 0xc5, sAlpha); b = lerp(b, 0xfd, sAlpha); }
                   const idx = (y * size + x) * 4;
                   buf[idx] = Math.round(r); buf[idx + 1] = Math.round(g); buf[idx + 2] = Math.round(b); buf[idx + 3] = Math.round(bgAlpha * 255);
                 }
@@ -182,13 +186,13 @@ jobs:
             }
             fs.writeFileSync("public/favicon.ico", createStandardICO([48, 96]));
           '
-          npx vite build --base=/
+          BASE_PATH="${{ steps.pages.outputs.base_path }}"
+          BASE_PATH="${BASE_PATH%/}/"
+          echo "Building Vite bundle with base=$BASE_PATH"
+          npx vite build --base="$BASE_PATH"
           cp dist/index.html dist/404.html
           touch dist/.nojekyll
           ls -la dist dist/assets
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

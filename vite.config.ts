@@ -22,20 +22,8 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
-            if (id.includes('node_modules')) {
-              if (id.includes('react') || id.includes('scheduler')) {
-                return 'vendor-react';
-              }
-              if (id.includes('firebase')) {
-                return 'vendor-firebase';
-              }
-              if (id.includes('lucide-react')) {
-                return 'vendor-icons';
-              }
-              if (id.includes('@google/genai')) {
-                return 'vendor-genai';
-              }
-              return 'vendor-libs';
+            if (id.includes('node_modules') && id.includes('firebase')) {
+              return 'vendor-firebase';
             }
           },
         },
