@@ -47,7 +47,8 @@ jobs:
                 "react-dom": "^19.0.0",
                 "lucide-react": "latest",
                 "motion": "latest",
-                "firebase": "^12.11.0"
+                "firebase": "^12.11.0",
+                "pdfjs-dist": "^6.5.438"
               },
               devDependencies: {
                 "@tailwindcss/vite": "^4.0.0",

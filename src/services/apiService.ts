@@ -1337,7 +1337,7 @@ export const apiService = {
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), isStaticHost() ? 8000 : 45000);
+      const timer = setTimeout(() => controller.abort(), isStaticHost() ? 90000 : 120000);
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

@@ -625,6 +625,8 @@ function normalizeAnalyzedQuestions(
 
         const rawIndices: number[] = Array.isArray(item.correctOptionIndices)
           ? item.correctOptionIndices.map((n: any) => Number(n)).filter((n: number) => Number.isInteger(n) && n >= 0 && n < options.length)
+          : typeof item.correctOptionIndex === 'number' && Number.isInteger(item.correctOptionIndex) && item.correctOptionIndex >= 0 && item.correctOptionIndex < options.length
+          ? [item.correctOptionIndex]
           : [];
 
         // Match verified correctAnswers / correctAnswerTexts against option strings first (prevents 0-based vs 1-based off-by-one bugs)
@@ -635,6 +637,8 @@ function normalizeAnalyzedQuestions(
           ? item.correctAnswerTexts
           : typeof item.correctAnswer === 'string'
           ? [item.correctAnswer]
+          : typeof item.answer === 'string'
+          ? [item.answer]
           : [];
 
         if (rawCorrectTexts.length > 0) {
@@ -646,7 +650,18 @@ function normalizeAnalyzedQuestions(
               .trim();
 
           for (const ansText of rawCorrectTexts) {
-            const target = norm(String(ansText || ''));
+            const rawStr = String(ansText || '').trim();
+            // Support single-letter markers like "B", "Option C", "(D)"
+            const letterOnly = rawStr.match(/^(?:option\s*)?[\(\[]?([A-Ha-h])[\)\]\.]?$/);
+            if (letterOnly) {
+              const letterIdx = letterOnly[1].toUpperCase().charCodeAt(0) - 65;
+              if (letterIdx >= 0 && letterIdx < options.length) {
+                matchedTextIndices.push(letterIdx);
+                continue;
+              }
+            }
+
+            const target = norm(rawStr);
             if (!target) continue;
             const exactIdx = options.findIndex((o: { id: string; text: string }) => norm(o.text) === target);
             if (exactIdx >= 0) {
@@ -767,8 +782,26 @@ app.post('/api/generate-test-from-document', async (req, res) => {
     } else if (isDocx && cleanBase64) {
       try {
         const buffer = Buffer.from(cleanBase64, 'base64');
-        const result = await mammoth.extractRawText({ buffer });
-        extractedText = [extractedText, (result.value || '').trim()].filter(Boolean).join('\n\n');
+        const htmlResult = await mammoth.convertToHtml({ buffer });
+        const htmlText = (htmlResult.value || '')
+          .replace(/<(strong|b|mark)[^>]*>([\s\S]*?)<\/\1>/gi, '**$2**')
+          .replace(/<\/(p|li|tr|h[1-6]|div)>/gi, '\n')
+          .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/g, ' ')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+
+        const rawFallback =
+          htmlText.length >= 10
+            ? htmlText
+            : ((await mammoth.extractRawText({ buffer })).value || '').trim();
+        extractedText = [extractedText, rawFallback].filter(Boolean).join('\n\n');
       } catch (docErr: any) {
         return res.status(400).json({
           error: `Could not read Word (.docx) file: ${docErr?.message || 'Invalid DOCX archive.'}`,
@@ -791,16 +824,16 @@ app.post('/api/generate-test-from-document', async (req, res) => {
         ? `MODE = EXTRACT EXISTING QUESTIONS & SOLVE ANSWERS:
 - Carefully examine every word, line, and question inside the document/image.
 - Extract EVERY existing question (numbered, bulleted, MCQ options A/B/C/D, True/False statements, short-answer/theory questions) accurately and completely.
-- Solve and determine the verified CORRECT answer for EVERY single question (populate correctOptionIndices for MCQs, correctBoolean for True/False, and a thorough modelAnswer for Theory) whether or not an answer key is included in the file. If an answer key is included, verify it and use it accurately.`
+- Solve and determine the verified CORRECT answer for EVERY single question (populate correctOptionIndices for MCQs, correctBoolean for True/False, and a thorough modelAnswer for Theory) whether or not an answer key is included in the file. If an answer key is included or bolded with **...**, verify it and use it accurately.`
         : mode === 'generate_from_content'
         ? `MODE = GENERATE COMPREHENSIVE TEST FROM DOCUMENT CONTENT:
 - Read and deeply understand EVERY SINGLE WORD, definition, formula, fact, table, diagram, and paragraph in this document/image.
 - Generate high-quality exam questions testing thorough comprehension across ALL sections of the material (do not focus only on the beginning — cover the entire document evenly).
 - Provide complete, verified CORRECT answers for every question.`
         : `MODE = SMART AUTO-DETECT (READ EVERY WORD -> EXTRACT OR GENERATE + SOLVE ALL CORRECT ANSWERS):
-- Deeply read EVERY SINGLE WORD, line, table, diagram, handwritten note, and paragraph in the uploaded file/image from top to bottom.
+- Deeply read EVERY SINGLE WORD, line, table, diagram, handwritten note, bold marker (**...**), and paragraph in the uploaded file/image from top to bottom.
 - Determine whether the document primarily contains:
-  (A) Existing test/quiz/exam/worksheet questions (with or without answer key): if so, set detectedSourceType="existing_exam", extract ALL questions accurately including their options, and accurately solve/verify EVERY correct answer!
+  (A) Existing test/quiz/exam/worksheet questions (with or without answer key): if so, set detectedSourceType="existing_exam", extract ALL questions accurately including their options (stripping formatting asterisks ** when outputting clean option text), and accurately solve/verify EVERY correct answer!
   (B) Study material, textbook pages, lecture notes, article, or reference sheet: if so, set detectedSourceType="study_material" and create a comprehensive, well-structured test covering EVERY key concept across the entire document, complete with verified correct answers!
   (C) Both explanations and practice questions: set detectedSourceType="mixed", extract existing questions AND add key questions from the concepts, filling in all verified correct answers.`;
 
@@ -852,9 +885,9 @@ OUTPUT SCHEMA RULES:
    }
 
 IMPORTANT ACCURACY RULES:
-- For every "mcq" question: provide clean option strings in "options", verify the true academic/mathematical answer step-by-step internally, put the EXACT verified correct option text(s) in "correctAnswers", and put the matching 0-based index in "correctOptionIndices".
-- For every "true_false" question: include "type": "true_false", "questionText", "marks", and verified "correctBoolean" (true or false). Do not put options.
-- For every "theory" question: include "type": "theory", "questionText", "marks", and a rich "modelAnswer". Do not put options.
+- For every "mcq" question: provide clean option strings in "options" (never include markdown asterisks ** or leading letters like "A)" inside option text unless part of the content), verify the true academic/mathematical answer step-by-step internally, put the EXACT verified correct option text(s) in "correctAnswers", and put the matching 0-based index in "correctOptionIndices".
+- For every "true_false" question: include "type": "true_false", "questionText", "marks", and verified "correctBoolean" (true or false).
+- For every "theory" question: include "type": "theory", "questionText", "marks", and a rich "modelAnswer".
 - Extract or cover ALL questions across the entire file — never stop after just the first question!
 
 ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extractedText.slice(0, 120000)}\n--- END DOCUMENT TEXT ---\n` : '\nAnalyze the attached visual document/PDF thoroughly word by word.\n'}`;
@@ -862,7 +895,7 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
     parts.push({ text: promptText });
 
     const systemPrompt =
-      'You are an academic exam parser and subject-matter expert. Return ONLY a single valid raw JSON object matching the user instructions. Never leak property names into option strings. Verify every correct answer with 100% academic accuracy and extract ALL questions present.';
+      'You are an academic exam parser and subject-matter expert. Return ONLY a single valid JSON object matching the schema. Verify every correct answer with 100% academic accuracy and extract ALL questions present.';
 
     const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
     let lastError = 'AI document analysis failed.';
@@ -875,9 +908,68 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
           config: {
             systemInstruction: systemPrompt,
             ...(modelName === 'gemini-4-hydrogen'
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
               : {}),
             responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING, description: 'Clean academic title for the test.' },
+                subject: { type: Type.STRING, description: 'Academic subject or course name.' },
+                instructions: { type: Type.STRING, description: 'Instructions for students.' },
+                detectedSourceType: {
+                  type: Type.STRING,
+                  description: 'One of existing_exam, study_material, or mixed.',
+                },
+                analysisSummary: { type: Type.STRING, description: 'Concise summary of what was read.' },
+                questions: {
+                  type: Type.ARRAY,
+                  description: 'Complete list of extracted or generated questions with verified answers.',
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      type: {
+                        type: Type.STRING,
+                        description: 'Must be one of mcq, true_false, or theory.',
+                      },
+                      questionText: {
+                        type: Type.STRING,
+                        description: 'Complete question statement.',
+                      },
+                      marks: {
+                        type: Type.NUMBER,
+                        description: 'Numeric marks for this question.',
+                      },
+                      options: {
+                        type: Type.ARRAY,
+                        description: 'For mcq questions, array of choice texts without A)/B) prefixes.',
+                        items: { type: Type.STRING },
+                      },
+                      correctAnswers: {
+                        type: Type.ARRAY,
+                        description: 'ALWAYS populate for mcq: exact verbatim string(s) of the correct option(s) from options (not just A/B/C/D). Use empty array [] for non-mcq.',
+                        items: { type: Type.STRING },
+                      },
+                      correctOptionIndices: {
+                        type: Type.ARRAY,
+                        description: 'ALWAYS populate for mcq: 0-based index/indices (0 for 1st option, 1 for 2nd, 2 for 3rd, 3 for 4th) of the correct option(s). Use [] for non-mcq.',
+                        items: { type: Type.INTEGER },
+                      },
+                      correctBoolean: {
+                        type: Type.BOOLEAN,
+                        description: 'Required for true_false: true or false.',
+                      },
+                      modelAnswer: {
+                        type: Type.STRING,
+                        description: 'Required for theory: thorough reference model answer.',
+                      },
+                    },
+                    required: ['type', 'questionText', 'marks', 'correctAnswers', 'correctOptionIndices'],
+                  },
+                },
+              },
+              required: ['title', 'subject', 'questions'],
+            },
           },
         });
 

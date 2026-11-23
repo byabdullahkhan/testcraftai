@@ -21,6 +21,7 @@
     "lucide-react": ">=0.300.0",
     "mammoth": "^1.13.0",
     "motion": ">=11.0.0",
+    "pdfjs-dist": "^6.5.438",
     "react": ">=18.3.0",
     "react-dom": ">=18.3.0",
     "vite": ">=5.0.0"

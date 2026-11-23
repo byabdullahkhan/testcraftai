@@ -1,4 +1,16 @@
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { DocumentAnalysisResult, McqOption, Question } from '../types';
+
+if (typeof (Promise as any).try !== 'function') {
+  (Promise as any).try = function (fn: (...args: any[]) => any, ...args: any[]) {
+    return new Promise(resolve => resolve(fn(...args)));
+  };
+}
+
+if (typeof window !== 'undefined' && pdfjsLib?.GlobalWorkerOptions) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+}
 
 interface ExtractedLine {
   text: string;
@@ -43,7 +55,6 @@ async function extractZipEntries(zipBytes: Uint8Array): Promise<Map<string, Uint
   const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
   const decoder = new TextDecoder('utf-8');
 
-  // Locate End of Central Directory (0x06054b50)
   let eocdOffset = -1;
   const minOffset = Math.max(0, zipBytes.length - 65557);
   for (let i = zipBytes.length - 22; i >= minOffset; i--) {
@@ -80,7 +91,10 @@ async function extractZipEntries(zipBytes: Uint8Array): Promise<Map<string, Uint
         continue;
       }
 
-      if (localHeaderOffset + 30 <= zipBytes.length && view.getUint32(localHeaderOffset, true) === 0x04034b50) {
+      if (
+        localHeaderOffset + 30 <= zipBytes.length &&
+        view.getUint32(localHeaderOffset, true) === 0x04034b50
+      ) {
         const lhNameLen = view.getUint16(localHeaderOffset + 26, true);
         const lhExtraLen = view.getUint16(localHeaderOffset + 28, true);
         const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
@@ -130,7 +144,6 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
     const paragraphs = Array.from(doc.getElementsByTagName('w:p'));
 
     for (const p of paragraphs) {
-      // Handle explicit line breaks inside a single Word paragraph
       let currentText = '';
       let highlightedChars = 0;
       let coloredChars = 0;
@@ -154,7 +167,6 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
         totalChars = 0;
       };
 
-      const runs = Array.from(p.childNodes);
       const processNode = (node: Node) => {
         if (node.nodeType !== 1) return;
         const el = node as Element;
@@ -184,7 +196,15 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
             const clr = rPr.getElementsByTagName('w:color')[0];
             if (clr) {
               const val = (clr.getAttribute('w:val') || '').toUpperCase();
-              if (val && val !== 'AUTO' && val !== '000000' && val !== '111111' && val !== '222222' && val !== '333333' && val !== 'FFFFFF') {
+              if (
+                val &&
+                val !== 'AUTO' &&
+                val !== '000000' &&
+                val !== '111111' &&
+                val !== '222222' &&
+                val !== '333333' &&
+                val !== 'FFFFFF'
+              ) {
                 runColored = true;
               }
             }
@@ -223,7 +243,7 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
         }
       };
 
-      for (const child of runs) {
+      for (const child of Array.from(p.childNodes)) {
         processNode(child);
       }
       flushSegment();
@@ -234,167 +254,102 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
 }
 
 /**
- * Decodes PDF literal strings (...) and hex strings <...> inside BT ... ET blocks.
+ * Extracts accurate Unicode text lines (with bold/font cues) from any selectable-text PDF using PDF.js.
  */
-function decodePdfLiteralString(raw: string): string {
-  let out = '';
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch === '\\' && i + 1 < raw.length) {
-      const next = raw[++i];
-      if (next === 'n') out += '\n';
-      else if (next === 'r') out += '\r';
-      else if (next === 't') out += '\t';
-      else if (next === 'b') out += '\b';
-      else if (next === 'f') out += '\f';
-      else if (next === '\\' || next === '(' || next === ')') out += next;
-      else if (/[0-7]/.test(next)) {
-        let oct = next;
-        for (let k = 0; k < 2 && i + 1 < raw.length && /[0-7]/.test(raw[i + 1]); k++) {
-          oct += raw[++i];
-        }
-        out += String.fromCharCode(parseInt(oct, 8));
-      } else {
-        out += next;
-      }
-    } else {
-      out += ch;
-    }
-  }
-  return out;
-}
-
-function decodePdfHexString(hexRaw: string): string {
-  const clean = hexRaw.replace(/[^0-9a-fA-F]/g, '');
-  if (!clean) return '';
-  const bytes: number[] = [];
-  for (let i = 0; i + 1 < clean.length; i += 2) {
-    bytes.push(parseInt(clean.slice(i, i + 2), 16));
-  }
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    let out = '';
-    for (let i = 2; i + 1 < bytes.length; i += 2) {
-      out += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
-    }
-    return out;
-  }
-  return bytes.map(b => (b >= 32 && b <= 126 ? String.fromCharCode(b) : ' ')).join('');
-}
-
-function extractTextFromPdfContentStream(content: string): string[] {
-  const lines: string[] = [];
-  let currentLine = '';
-
-  const flushLine = () => {
-    const clean = currentLine.replace(/\s+/g, ' ').trim();
-    if (clean) lines.push(clean);
-    currentLine = '';
-  };
-
-  // Match text-showing blocks & positioning tokens
-  const btRegex = /BT([\s\S]*?)ET/g;
-  let btMatch: RegExpExecArray | null;
-  while ((btMatch = btRegex.exec(content)) !== null) {
-    const block = btMatch[1];
-    let i = 0;
-    while (i < block.length) {
-      const ch = block[i];
-      if (ch === '(') {
-        // Parse balanced literal string
-        let depth = 1;
-        let raw = '';
-        i++;
-        while (i < block.length && depth > 0) {
-          const c = block[i];
-          if (c === '\\' && i + 1 < block.length) {
-            raw += c + block[i + 1];
-            i += 2;
-            continue;
-          }
-          if (c === '(') depth++;
-          else if (c === ')') {
-            depth--;
-            if (depth === 0) {
-              i++;
-              break;
-            }
-          }
-          raw += c;
-          i++;
-        }
-        currentLine += decodePdfLiteralString(raw);
-      } else if (ch === '<' && block[i + 1] !== '<') {
-        const closeIdx = block.indexOf('>', i + 1);
-        if (closeIdx > i) {
-          const hex = block.slice(i + 1, closeIdx);
-          currentLine += decodePdfHexString(hex);
-          i = closeIdx + 1;
-        } else {
-          i++;
-        }
-      } else if (
-        (block.startsWith('Td', i) ||
-          block.startsWith('TD', i) ||
-          block.startsWith('T*', i) ||
-          block.startsWith('Tm', i)) &&
-        (i === 0 || /\s|\d|\]|\)/.test(block[i - 1]))
-      ) {
-        flushLine();
-        i += 2;
-      } else {
-        i++;
-      }
-    }
-    flushLine();
-  }
-
-  return lines;
-}
-
-/**
- * Pure-browser PDF text extractor (supports FlateDecode compressed streams & plain PDF text).
- */
-async function extractLinesFromPdf(dataBase64: string): Promise<ExtractedLine[]> {
+async function extractLinesFromPdfWithPdfJs(dataBase64: string): Promise<ExtractedLine[]> {
   const bytes = base64ToUint8Array(dataBase64);
-  const latin1 = new TextDecoder('latin1').decode(bytes);
+  const loadingTask = pdfjsLib.getDocument({ data: bytes });
+  const pdfDoc = await loadingTask.promise;
   const allLines: ExtractedLine[] = [];
 
-  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  let match: RegExpExecArray | null;
-  while ((match = streamRegex.exec(latin1)) !== null) {
-    const headerSlice = latin1.slice(Math.max(0, match.index - 220), match.index);
-    const streamStr = match[1];
-    const startOffset = match.index + match[0].indexOf(streamStr);
-    const rawStreamBytes = bytes.subarray(startOffset, startOffset + streamStr.length);
+  for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+    const page = await pdfDoc.getPage(pageNum);
+    const textContent = await page.getTextContent();
+    const styles = (textContent.styles || {}) as Record<string, { fontFamily?: string }>;
 
-    let decodedContent = '';
-    if (headerSlice.includes('/FlateDecode')) {
-      try {
-        const inflated = await decompressBytes(rawStreamBytes, 'deflate');
-        decodedContent = new TextDecoder('latin1').decode(inflated);
-      } catch {
-        try {
-          const inflatedRaw = await decompressBytes(rawStreamBytes, 'deflate-raw');
-          decodedContent = new TextDecoder('latin1').decode(inflatedRaw);
-        } catch {
-          continue;
-        }
-      }
-    } else {
-      decodedContent = streamStr;
+    interface TextChunk {
+      str: string;
+      x: number;
+      y: number;
+      isBold: boolean;
     }
 
-    if (decodedContent.includes('BT') && decodedContent.includes('ET')) {
-      const extracted = extractTextFromPdfContentStream(decodedContent);
-      for (const l of extracted) {
-        if (l.trim()) {
-          allLines.push({ text: l.trim() });
+    const chunks: TextChunk[] = [];
+    for (const rawItem of textContent.items as any[]) {
+      if (!rawItem || typeof rawItem.str !== 'string') continue;
+      const str = rawItem.str;
+      if (!str.trim() && !rawItem.hasEOL) continue;
+
+      const x = Array.isArray(rawItem.transform) ? Number(rawItem.transform[4]) || 0 : 0;
+      const y = Array.isArray(rawItem.transform) ? Number(rawItem.transform[5]) || 0 : 0;
+      const fontMeta = styles[rawItem.fontName]?.fontFamily || rawItem.fontName || '';
+      const isBold = /bold|black|heavy|semibold|demi/i.test(String(fontMeta));
+
+      chunks.push({ str, x, y, isBold });
+      if (rawItem.hasEOL) {
+        chunks.push({ str: '\n', x: x + 1, y, isBold: false });
+      }
+    }
+
+    // Group chunks into visual lines by Y-coordinate tolerance (~3pt)
+    const rowBuckets: Array<{ y: number; items: TextChunk[] }> = [];
+    for (const c of chunks) {
+      if (c.str === '\n') continue;
+      const existing = rowBuckets.find(b => Math.abs(b.y - c.y) <= 3.5);
+      if (existing) {
+        existing.items.push(c);
+      } else {
+        rowBuckets.push({ y: c.y, items: [c] });
+      }
+    }
+
+    // Sort top-to-bottom (higher PDF Y = higher on page)
+    rowBuckets.sort((a, b) => b.y - a.y);
+
+    for (const bucket of rowBuckets) {
+      bucket.items.sort((a, b) => a.x - b.x);
+      let lineStr = '';
+      let boldChars = 0;
+      let totalChars = 0;
+      let prevEndX: number | null = null;
+
+      for (const item of bucket.items) {
+        const piece = item.str;
+        if (prevEndX !== null && item.x - prevEndX > 4 && !lineStr.endsWith(' ') && !piece.startsWith(' ')) {
+          lineStr += ' ';
         }
+        lineStr += piece;
+        const cleanLen = piece.trim().length;
+        if (cleanLen > 0) {
+          totalChars += cleanLen;
+          if (item.isBold) boldChars += cleanLen;
+        }
+        prevEndX = item.x + piece.length * 4;
+      }
+
+      const trimmed = lineStr.replace(/\s+/g, ' ').trim();
+      if (trimmed) {
+        allLines.push({
+          text: trimmed,
+          isBold: boldChars > 0 && boldChars >= totalChars * 0.7,
+        });
       }
     }
   }
 
   return allLines;
+}
+
+/**
+ * Verifies extracted text actually contains real words rather than garbled font glyph bytes.
+ */
+function hasReadableHumanText(lines: ExtractedLine[]): boolean {
+  const joined = lines.map(l => l.text).join(' ');
+  const words = joined.match(/[A-Za-z]{2,}/g) || [];
+  const totalNonSpace = joined.replace(/\s/g, '').length;
+  if (totalNonSpace === 0 || words.length < 3) return false;
+  const letterRatio = (joined.match(/[A-Za-z0-9\s.,?!:;'"()\-\/%]/g) || []).length / joined.length;
+  return letterRatio >= 0.7;
 }
 
 function cleanAnswerMarkers(text: string): { cleanText: string; isMarked: boolean } {
@@ -420,7 +375,6 @@ function cleanAnswerMarkers(text: string): { cleanText: string; isMarked: boolea
 }
 
 function splitInlineOptions(line: string): Array<{ letter: string; text: string }> | null {
-  // Detects multiple options on a single line like: "A) Foo  B) Bar  C) Baz  D) Qux"
   const inlineRegex =
     /(?:^|\s{2,}|\t)([A-Fa-f])[\.\)\]]\s+([\s\S]*?)(?=(?:\s{2,}|\t)[A-Fa-f][\.\)\]]\s+|$)/g;
   const matches: Array<{ letter: string; text: string }> = [];
@@ -461,8 +415,9 @@ function parseAnswerKeySection(lines: ExtractedLine[]): {
   const keyLines = lines.slice(keyHeaderIndex + 1);
 
   for (const l of keyLines) {
-    // Handle multiple entries on one line like "1. B   2. D   3. A"
-    const pairs = l.text.matchAll(/(?:Q\.?\s*)?(\d+)\s*[\.\):\-]\s*([A-Za-z0-9,\s\/]+?)(?=(?:\s{2,}|;|\|)\s*(?:Q\.?\s*)?\d+\s*[\.\):\-]|$)/gi);
+    const pairs = l.text.matchAll(
+      /(?:Q\.?\s*)?(\d+)\s*[\.\):\-]\s*([A-Za-z0-9,\s\/]+?)(?=(?:\s{2,}|;|\|)\s*(?:Q\.?\s*)?\d+\s*[\.\):\-]|$)/gi
+    );
     for (const p of pairs) {
       const qNum = Number(p[1]);
       const ans = p[2].trim();
@@ -485,7 +440,6 @@ function resolveOptionIndicesFromAnswerText(
   const cleanAns = ansText.trim();
   const indices: number[] = [];
 
-  // 1. Check letter-based answers: "B", "Option B", "A, C", "(D)"
   const letterTokens = cleanAns
     .replace(/^(?:option|choice)\s+/i, '')
     .split(/[,&\/]+|\band\b/i)
@@ -504,7 +458,6 @@ function resolveOptionIndicesFromAnswerText(
   }
   if (indices.length > 0) return indices;
 
-  // 2. Fallback: match by option text content
   const normAns = cleanAns.toLowerCase();
   options.forEach((o, idx) => {
     const normOpt = o.text.toLowerCase();
@@ -516,14 +469,16 @@ function resolveOptionIndicesFromAnswerText(
   return indices;
 }
 
-function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): DocumentAnalysisResult {
+function parseQuestionsFromLines(
+  rawLines: ExtractedLine[],
+  fileName: string
+): DocumentAnalysisResult {
   const { bodyLines, answerKeyMap } = parseAnswerKeySection(rawLines);
 
   const questionStartRegex =
     /^(?:Question\s+(\d+)|Q\.?\s*(\d+)|(\d+)\s*[\.\)\-:]|\((\d+)\)|#(\d+))\s+(.+)$/i;
   const optionStartRegex = /^[\(\[]?([A-Fa-f])[\)\]\.]\s+(.+)$/;
-  const answerLineRegex =
-    /^(?:Correct\s*Answer|Answer|Ans|Key|Solution)\s*[:\-–=]\s*(.+)$/i;
+  const answerLineRegex = /^(?:Correct\s*Answer|Answer|Ans|Key|Solution)\s*[:\-–=]\s*(.+)$/i;
   const explanationRegex = /^(?:Explanation|Rationale|Reason|Note)\s*[:\-–]\s*(.+)$/i;
 
   interface DraftOption {
@@ -553,11 +508,9 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
     const line = lineObj.text.trim();
     if (!line) continue;
 
-    // Ignore decorative page markers like "Page 1 of 3"
     if (/^page\s+\d+(?:\s+of\s+\d+)?$/i.test(line)) continue;
 
     const qMatch = line.match(questionStartRegex);
-    // Avoid mistaking "1) option" inside an already-started question if we already have options unless it clearly advances qNum
     const detectedNum = qMatch
       ? Number(qMatch[1] || qMatch[2] || qMatch[3] || qMatch[4] || qMatch[5])
       : 0;
@@ -603,7 +556,6 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
       continue;
     }
 
-    // Check inline multi-options on one line (e.g. "A) 10   B) 20   C) 30   D) 40")
     const inlineOpts = splitInlineOptions(line);
     if (inlineOpts) {
       for (const opt of inlineOpts) {
@@ -637,7 +589,6 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
       continue;
     }
 
-    // Check continuation line
     if (lastTarget === 'option' && current.options.length > 0) {
       const { cleanText, isMarked } = cleanAnswerMarkers(line);
       const lastOpt = current.options[current.options.length - 1];
@@ -656,16 +607,14 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
 
   if (current) drafts.push(current);
 
-  // Convert parsed draft questions into final Question objects
   const questions: Question[] = drafts
     .map((d, idx): Question | null => {
       const stem = d.stemLines.join(' ').replace(/\s+/g, ' ').trim();
-      if (!stem) return null;
+      if (!stem || (stem.match(/[A-Za-z]{2,}/g) || []).length < 2) return null;
 
       const ansKeyLookup = answerKeyMap.get(d.qNum) || answerKeyMap.get(idx + 1);
       const combinedAnsText = d.explicitAnswer || ansKeyLookup || '';
 
-      // True / False detection
       const isTfOptions =
         d.options.length === 2 &&
         d.options.some(o => /^true$/i.test(o.text)) &&
@@ -697,7 +646,6 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
         };
       }
 
-      // MCQ detection
       if (d.options.length >= 2) {
         const finalOptions: McqOption[] = d.options.map((o, oIdx) => ({
           id: `opt_${idx + 1}_${oIdx + 1}`,
@@ -706,19 +654,16 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
 
         let correctIndices: number[] = [];
 
-        // Priority 1: Explicit "Answer: ..." or Answer Key
         if (combinedAnsText) {
           correctIndices = resolveOptionIndicesFromAnswerText(combinedAnsText, d.options);
         }
 
-        // Priority 2: Inline text markers (*, [Correct], ✓, etc.)
         if (correctIndices.length === 0) {
           d.options.forEach((o, oIdx) => {
             if (o.markedText) correctIndices.push(oIdx);
           });
         }
 
-        // Priority 3: Word visual highlight / accent color / unique bolding
         if (correctIndices.length === 0) {
           const highlighted = d.options
             .map((o, i) => (o.isHighlighted ? i : -1))
@@ -754,7 +699,6 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
         };
       }
 
-      // Theory / Descriptive Question
       const modelAnswer =
         [combinedAnsText, ...d.explanationLines].filter(Boolean).join('\n').trim() ||
         'Provide a clear, conceptually accurate explanation covering the core definition, mechanism, and key supporting details.';
@@ -769,7 +713,6 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
     })
     .filter((q): q is Question => Boolean(q));
 
-  // Derive clean title & subject
   const cleanFileTitle = fileName
     .replace(/\.[^/.]+$/, '')
     .replace(/[_-]+/g, ' ')
@@ -800,15 +743,11 @@ function parseQuestionsFromLines(rawLines: ExtractedLine[], fileName: string): D
     subject,
     instructions: 'Read every question carefully and select or write the most accurate answer.',
     detectedSourceType: questions.length > 0 ? 'existing_exam' : 'study_material',
-    analysisSummary: `Analyzed "${fileName}" directly and extracted ${questions.length} question${questions.length === 1 ? '' : 's'} with detected answer markers ready for review.`,
+    analysisSummary: `Parsed "${fileName}" locally in browser (remote AI backend was unreachable) and extracted ${questions.length} question${questions.length === 1 ? '' : 's'} with detected answer markers ready for review.`,
     questions,
   };
 }
 
-/**
- * Fallback study-material generator when an uploaded text/DOCX/PDF contains prose notes
- * rather than numbered exam questions.
- */
 function buildQuestionsFromStudyMaterial(
   lines: ExtractedLine[],
   fileName: string
@@ -817,13 +756,19 @@ function buildQuestionsFromStudyMaterial(
   const sentences = fullText
     .split(/(?<=[.!?])\s+/)
     .map(s => s.trim())
-    .filter(s => s.length >= 35 && s.length <= 320);
+    .filter(s => {
+      if (s.length < 35 || s.length > 320) return false;
+      const realWords = s.match(/[A-Za-z]{2,}/g) || [];
+      return realWords.length >= 6;
+    });
 
   const questions: Question[] = [];
   const selected = sentences.slice(0, 8);
 
   selected.forEach((sentence, idx) => {
-    const defMatch = sentence.match(/^([A-Z][A-Za-z0-9\s\-]{2,45}?)\s+(?:is|are|refers to|means)\s+(.+)$/);
+    const defMatch = sentence.match(
+      /^([A-Z][A-Za-z0-9\s\-]{2,45}?)\s+(?:is|are|refers to|means)\s+(.+)$/
+    );
     if (defMatch && idx % 2 === 0) {
       const term = defMatch[1].trim();
       const explanation = defMatch[2].trim();
@@ -856,7 +801,7 @@ function buildQuestionsFromStudyMaterial(
     subject: 'General Studies',
     instructions: 'Read every question carefully and select or write the most accurate answer.',
     detectedSourceType: 'study_material',
-    analysisSummary: `Read "${fileName}" word-for-word and built ${questions.length} review questions from key concepts in the material.`,
+    analysisSummary: `Read "${fileName}" locally (remote AI backend unreachable) and built ${questions.length} study questions from key concepts in the material.`,
     questions,
   };
 }
@@ -892,15 +837,15 @@ export async function analyzeDocumentLocally(payload: {
     if (!payload.dataBase64) {
       throw new Error('Missing file payload for PDF document.');
     }
-    lines = await extractLinesFromPdf(payload.dataBase64);
-    if (lines.length === 0) {
+    lines = await extractLinesFromPdfWithPdfJs(payload.dataBase64);
+    if (lines.length === 0 || !hasReadableHumanText(lines)) {
       throw new Error(
-        'This PDF appears to be a scanned image without selectable text, and the live OCR server is unreachable from this static host. Please upload a .docx, selectable-text .pdf, or .txt file.'
+        'This PDF appears to be scanned/image-only or uses non-standard font encoding, and the live Gemini AI backend is unreachable from this static site. Please open the live AI Studio App URL (where Gemini Vision AI is active) or upload a .docx / .txt version.'
       );
     }
   } else if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
     throw new Error(
-      'Image OCR requires the live AI backend server, which is currently unreachable from this static host. Please upload a .docx, selectable-text .pdf, or .txt/.md file, or open the live AI Studio app URL.'
+      'Image reading requires the live Gemini AI backend server, which is currently unreachable from this static GitHub Pages URL. Please use the live AI Studio App URL or upload a .docx, selectable-text .pdf, or .txt file.'
     );
   } else if (payload.dataBase64) {
     const bytes = base64ToUint8Array(payload.dataBase64);
@@ -912,8 +857,10 @@ export async function analyzeDocumentLocally(payload: {
       .map(text => ({ text }));
   }
 
-  if (lines.length === 0) {
-    throw new Error('Could not find readable text in this file. Please try a .docx, .pdf, or .txt file.');
+  if (lines.length === 0 || !hasReadableHumanText(lines)) {
+    throw new Error(
+      'Could not extract readable questions from this file locally, and the live Gemini AI backend was unreachable. Please open the live AI Studio App URL or try a .docx / .txt file.'
+    );
   }
 
   const parsedExam = parseQuestionsFromLines(lines, payload.fileName);
@@ -926,5 +873,7 @@ export async function analyzeDocumentLocally(payload: {
     return fromStudy;
   }
 
-  throw new Error('No questions could be extracted from this document. Please check the file contents and try again.');
+  throw new Error(
+    'No clear questions could be detected locally in this file. Please try the live AI Studio App URL so Gemini AI can analyze every word directly.'
+  );
 }

@@ -16,7 +16,7 @@ export default defineConfig(() => {
     build: {
       minify: true,
       cssMinify: true,
-      target: 'es2020',
+      target: 'es2022',
       sourcemap: false,
       chunkSizeWarningLimit: 1000,
       rollupOptions: {
