@@ -17,6 +17,7 @@ interface ExtractedLine {
   isHighlighted?: boolean;
   isColored?: boolean;
   isBold?: boolean;
+  isUnderlined?: boolean;
 }
 
 function base64ToUint8Array(dataBase64: string): Uint8Array {
@@ -48,7 +49,7 @@ async function decompressBytes(
 }
 
 /**
- * Pure-browser ZIP reader for .docx archives (reads Local File Headers & Central Directory).
+ * Pure-browser ZIP reader for .docx archives (reads Central Directory & Local File Headers).
  */
 async function extractZipEntries(zipBytes: Uint8Array): Promise<Map<string, Uint8Array>> {
   const entries = new Map<string, Uint8Array>();
@@ -118,7 +119,7 @@ async function extractZipEntries(zipBytes: Uint8Array): Promise<Map<string, Uint
 }
 
 /**
- * Extracts paragraphs and formatting cues (highlight, accent color, bold) from DOCX XML.
+ * Extracts paragraphs and visual answer cues (highlight, shading, font color, underline, bold) from DOCX XML.
  */
 async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]> {
   const bytes = base64ToUint8Array(dataBase64);
@@ -129,7 +130,7 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
   }
 
   const xmlStrings = [new TextDecoder('utf-8').decode(docXmlBytes)];
-  for (const extraName of ['word/footnotes.xml', 'word/endnotes.xml']) {
+  for (const extraName of ['word/footnotes.xml', 'word/endnotes.xml', 'word/comments.xml']) {
     const extraBytes = entries.get(extraName);
     if (extraBytes) {
       xmlStrings.push(new TextDecoder('utf-8').decode(extraBytes));
@@ -147,22 +148,34 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
       let currentText = '';
       let highlightedChars = 0;
       let coloredChars = 0;
+      let underlinedChars = 0;
       let boldChars = 0;
       let totalChars = 0;
 
       const flushSegment = () => {
         const trimmed = currentText.replace(/\u00a0/g, ' ').trim();
         if (trimmed) {
+          const isHl = highlightedChars > 0 && highlightedChars >= totalChars * 0.4;
+          const isClr = coloredChars > 0 && coloredChars >= totalChars * 0.4;
+          const isUl = underlinedChars > 0 && underlinedChars >= totalChars * 0.45;
+          const isB = boldChars > 0 && boldChars >= totalChars * 0.65;
+          // If whole line is formatted, strip inline [[MARKED]] tokens since the line flags already carry it
+          const finalLineText =
+            isHl || isClr || isUl
+              ? trimmed.replace(/\[\[\/?MARKED\]\]/g, '')
+              : trimmed;
           lines.push({
-            text: trimmed,
-            isHighlighted: highlightedChars > 0 && highlightedChars >= totalChars * 0.4,
-            isColored: coloredChars > 0 && coloredChars >= totalChars * 0.4,
-            isBold: boldChars > 0 && boldChars >= totalChars * 0.65,
+            text: finalLineText,
+            isHighlighted: isHl,
+            isColored: isClr,
+            isUnderlined: isUl,
+            isBold: isB,
           });
         }
         currentText = '';
         highlightedChars = 0;
         coloredChars = 0;
+        underlinedChars = 0;
         boldChars = 0;
         totalChars = 0;
       };
@@ -176,6 +189,7 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
           const rPr = el.getElementsByTagName('w:rPr')[0];
           let runHighlighted = false;
           let runColored = false;
+          let runUnderlined = false;
           let runBold = false;
 
           if (rPr) {
@@ -208,6 +222,13 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
                 runColored = true;
               }
             }
+            const uEl = rPr.getElementsByTagName('w:u')[0];
+            if (uEl) {
+              const val = (uEl.getAttribute('w:val') || 'single').toLowerCase();
+              if (val !== 'none' && val !== 'false' && val !== '0') {
+                runUnderlined = true;
+              }
+            }
             const bEl = rPr.getElementsByTagName('w:b')[0];
             if (bEl) {
               const val = (bEl.getAttribute('w:val') || 'true').toLowerCase();
@@ -222,16 +243,18 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
             const cEl = child as Element;
             if (cEl.tagName === 'w:t' || cEl.tagName === 'w:delText') {
               const piece = cEl.textContent || '';
-              currentText += piece;
-              const len = piece.trim().length;
+              const hasCue = (runHighlighted || runColored || runUnderlined) && piece.trim().length > 0;
+              currentText += hasCue ? `[[MARKED]]${piece}[[/MARKED]]` : piece;
+              const len = piece.replace(/\s/g, '').length;
               if (len > 0) {
                 totalChars += len;
                 if (runHighlighted) highlightedChars += len;
                 if (runColored) coloredChars += len;
+                if (runUnderlined) underlinedChars += len;
                 if (runBold) boldChars += len;
               }
             } else if (cEl.tagName === 'w:tab') {
-              currentText += ' ';
+              currentText += '  ';
             } else if (cEl.tagName === 'w:br' || cEl.tagName === 'w:cr') {
               flushSegment();
             }
@@ -254,7 +277,7 @@ async function extractLinesFromDocx(dataBase64: string): Promise<ExtractedLine[]
 }
 
 /**
- * Extracts accurate Unicode text lines (with bold/font cues) from any selectable-text PDF using PDF.js.
+ * Extracts accurate Unicode text lines (plus bold & highlight/underline annotation cues) from selectable PDFs.
  */
 async function extractLinesFromPdfWithPdfJs(dataBase64: string): Promise<ExtractedLine[]> {
   const bytes = base64ToUint8Array(dataBase64);
@@ -267,11 +290,38 @@ async function extractLinesFromPdfWithPdfJs(dataBase64: string): Promise<Extract
     const textContent = await page.getTextContent();
     const styles = (textContent.styles || {}) as Record<string, { fontFamily?: string }>;
 
+    // Detect Highlight / Underline PDF annotations intersecting lines
+    const highlightRects: Array<[number, number, number, number]> = [];
+    const underlineRects: Array<[number, number, number, number]> = [];
+    try {
+      const annotations = await page.getAnnotations();
+      for (const ann of annotations as any[]) {
+        if (!ann || !Array.isArray(ann.rect) || ann.rect.length < 4) continue;
+        const subtype = String(ann.subtype || '');
+        const rect: [number, number, number, number] = [
+          Math.min(ann.rect[0], ann.rect[2]),
+          Math.min(ann.rect[1], ann.rect[3]),
+          Math.max(ann.rect[0], ann.rect[2]),
+          Math.max(ann.rect[1], ann.rect[3]),
+        ];
+        if (subtype === 'Highlight' || subtype === 'Squiggly') {
+          highlightRects.push(rect);
+        } else if (subtype === 'Underline') {
+          underlineRects.push(rect);
+        }
+      }
+    } catch {
+      // Optional annotation metadata unavailable
+    }
+
     interface TextChunk {
       str: string;
       x: number;
       y: number;
+      width: number;
       isBold: boolean;
+      isHighlighted: boolean;
+      isUnderlined: boolean;
     }
 
     const chunks: TextChunk[] = [];
@@ -282,16 +332,39 @@ async function extractLinesFromPdfWithPdfJs(dataBase64: string): Promise<Extract
 
       const x = Array.isArray(rawItem.transform) ? Number(rawItem.transform[4]) || 0 : 0;
       const y = Array.isArray(rawItem.transform) ? Number(rawItem.transform[5]) || 0 : 0;
+      const width =
+        typeof rawItem.width === 'number' && rawItem.width > 0
+          ? rawItem.width
+          : str.length * 4.8;
       const fontMeta = styles[rawItem.fontName]?.fontFamily || rawItem.fontName || '';
       const isBold = /bold|black|heavy|semibold|demi/i.test(String(fontMeta));
 
-      chunks.push({ str, x, y, isBold });
+      const itemMidX = x + width * 0.5;
+      const itemMidY = y + 4;
+      const isHighlighted = highlightRects.some(
+        ([rx1, ry1, rx2, ry2]) =>
+          itemMidX >= rx1 - 4 && itemMidX <= rx2 + 4 && itemMidY >= ry1 - 4 && itemMidY <= ry2 + 6
+      );
+      const isUnderlined = underlineRects.some(
+        ([rx1, ry1, rx2, ry2]) =>
+          itemMidX >= rx1 - 4 && itemMidX <= rx2 + 4 && itemMidY >= ry1 - 6 && itemMidY <= ry2 + 8
+      );
+
+      chunks.push({ str, x, y, width, isBold, isHighlighted, isUnderlined });
       if (rawItem.hasEOL) {
-        chunks.push({ str: '\n', x: x + 1, y, isBold: false });
+        chunks.push({
+          str: '\n',
+          x: x + width,
+          y,
+          width: 0,
+          isBold: false,
+          isHighlighted: false,
+          isUnderlined: false,
+        });
       }
     }
 
-    // Group chunks into visual lines by Y-coordinate tolerance (~3pt)
+    // Group chunks into visual lines by Y-coordinate tolerance (~3.5pt)
     const rowBuckets: Array<{ y: number; items: TextChunk[] }> = [];
     for (const c of chunks) {
       if (c.str === '\n') continue;
@@ -310,28 +383,39 @@ async function extractLinesFromPdfWithPdfJs(dataBase64: string): Promise<Extract
       bucket.items.sort((a, b) => a.x - b.x);
       let lineStr = '';
       let boldChars = 0;
+      let hlChars = 0;
+      let ulChars = 0;
       let totalChars = 0;
       let prevEndX: number | null = null;
 
       for (const item of bucket.items) {
         const piece = item.str;
-        if (prevEndX !== null && item.x - prevEndX > 4 && !lineStr.endsWith(' ') && !piece.startsWith(' ')) {
+        if (
+          prevEndX !== null &&
+          item.x - prevEndX > 2.2 &&
+          !lineStr.endsWith(' ') &&
+          !piece.startsWith(' ')
+        ) {
           lineStr += ' ';
         }
         lineStr += piece;
-        const cleanLen = piece.trim().length;
+        const cleanLen = piece.replace(/\s/g, '').length;
         if (cleanLen > 0) {
           totalChars += cleanLen;
           if (item.isBold) boldChars += cleanLen;
+          if (item.isHighlighted) hlChars += cleanLen;
+          if (item.isUnderlined) ulChars += cleanLen;
         }
-        prevEndX = item.x + piece.length * 4;
+        prevEndX = item.x + item.width;
       }
 
       const trimmed = lineStr.replace(/\s+/g, ' ').trim();
       if (trimmed) {
         allLines.push({
           text: trimmed,
-          isBold: boldChars > 0 && boldChars >= totalChars * 0.7,
+          isBold: boldChars > 0 && boldChars >= totalChars * 0.65,
+          isHighlighted: hlChars > 0 && hlChars >= totalChars * 0.4,
+          isUnderlined: ulChars > 0 && ulChars >= totalChars * 0.4,
         });
       }
     }
@@ -356,8 +440,13 @@ function cleanAnswerMarkers(text: string): { cleanText: string; isMarked: boolea
   let t = text.trim();
   let isMarked = false;
 
+  if (/\[\[\/?MARKED\]\]/.test(t)) {
+    isMarked = true;
+    t = t.replace(/\[\[\/?MARKED\]\]/g, '');
+  }
+
   const markerPatterns = [
-    /\s*[\(\[]\s*(?:correct|ans(?:wer)?|right|✓|✔|✅|\*)\s*[\)\]]\s*/gi,
+    /\s*[\(\[]\s*(?:correct(?:\s+answer)?|ans(?:wer)?|right|✓|✔|✅|\*)\s*[\)\]]\s*/gi,
     /\s*(?:✓|✔|✅)\s*/g,
     /^\s*\*\s+/,
     /\s+\*\s*$/,
@@ -376,7 +465,7 @@ function cleanAnswerMarkers(text: string): { cleanText: string; isMarked: boolea
 
 function splitInlineOptions(line: string): Array<{ letter: string; text: string }> | null {
   const inlineRegex =
-    /(?:^|\s{2,}|\t)([A-Fa-f])[\.\)\]]\s+([\s\S]*?)(?=(?:\s{2,}|\t)[A-Fa-f][\.\)\]]\s+|$)/g;
+    /(?:^|\s{2,}|\t)[\(\[]?([A-Fa-f])[\.\)\]]\s+([\s\S]*?)(?=(?:\s{2,}|\t)[\(\[]?[A-Fa-f][\.\)\]]\s+|$)/g;
   const matches: Array<{ letter: string; text: string }> = [];
   let m: RegExpExecArray | null;
   while ((m = inlineRegex.exec(line)) !== null) {
@@ -404,7 +493,9 @@ function parseAnswerKeySection(lines: ExtractedLine[]): {
   answerKeyMap: Map<number, string>;
 } {
   const keyHeaderIndex = lines.findIndex(l =>
-    /^(?:answer\s*key|answers?\s*:?|key\s*:?|solutions?\s*:?)$/i.test(l.text.trim())
+    /^(?:answer\s*key(?:\s*&\s*explanations?)?|verified\s*answers?|answers?\s*:?|key\s*:?|solutions?\s*:?)(?:\s*[:\-–]\s*.+)?$/i.test(
+      l.text.replace(/\[\[\/?MARKED\]\]/g, '').trim()
+    )
   );
 
   if (keyHeaderIndex < 0) {
@@ -412,11 +503,19 @@ function parseAnswerKeySection(lines: ExtractedLine[]): {
   }
 
   const answerKeyMap = new Map<number, string>();
-  const keyLines = lines.slice(keyHeaderIndex + 1);
+  const headerRest = lines[keyHeaderIndex].text
+    .replace(/\[\[\/?MARKED\]\]/g, '')
+    .replace(/^(?:answer\s*key(?:\s*&\s*explanations?)?|verified\s*answers?|answers?|key|solutions?)\s*[:\-–]?\s*/i, '')
+    .trim();
+  const keyLines = [
+    ...(headerRest ? [{ text: headerRest }] : []),
+    ...lines.slice(keyHeaderIndex + 1),
+  ];
 
   for (const l of keyLines) {
-    const pairs = l.text.matchAll(
-      /(?:Q\.?\s*)?(\d+)\s*[\.\):\-]\s*([A-Za-z0-9,\s\/]+?)(?=(?:\s{2,}|;|\|)\s*(?:Q\.?\s*)?\d+\s*[\.\):\-]|$)/gi
+    const cleanKeyText = l.text.replace(/\[\[\/?MARKED\]\]/g, '');
+    const pairs = cleanKeyText.matchAll(
+      /(?:Q\.?\s*|\()?(\d+)\)?\s*[\.\):\-]\s*([A-Za-z0-9,\s\/&]+?)(?=(?:\s{2,}|,|;|\|)\s*(?:Q\.?\s*|\()?\d+\)?\s*[\.\):\-]|$)/gi
     );
     for (const p of pairs) {
       const qNum = Number(p[1]);
@@ -442,7 +541,7 @@ function resolveOptionIndicesFromAnswerText(
 
   const letterTokens = cleanAns
     .replace(/^(?:option|choice)\s+/i, '')
-    .split(/[,&\/]+|\band\b/i)
+    .split(/[,;&\/]+|\band\b/i)
     .map(s => s.trim())
     .filter(Boolean);
 
@@ -460,8 +559,15 @@ function resolveOptionIndicesFromAnswerText(
 
   const normAns = cleanAns.toLowerCase();
   options.forEach((o, idx) => {
-    const normOpt = o.text.toLowerCase();
-    if (normOpt && (normAns === normOpt || normAns.includes(normOpt) || normOpt.includes(normAns))) {
+    const normOpt = o.text.toLowerCase().trim();
+    if (!normOpt) return;
+    if (normAns === normOpt) {
+      if (!indices.includes(idx)) indices.push(idx);
+    } else if (
+      normAns.length >= 4 &&
+      normOpt.length >= 4 &&
+      (normAns.includes(normOpt) || normOpt.includes(normAns))
+    ) {
       if (!indices.includes(idx)) indices.push(idx);
     }
   });
@@ -469,17 +575,46 @@ function resolveOptionIndicesFromAnswerText(
   return indices;
 }
 
+const QUESTION_COMMAND_VERB_REGEX =
+  /^(?:what|which|who|whom|whose|when|where|why|how|explain|describe|define|discuss|calculate|compute|determine|find|solve|prove|compare|contrast|differentiate|distinguish|state|list|name|identify|evaluate|analyze|write|derive|draw|outline|summarize|justify|illustrate|verify)\b/i;
+
+function isGenuineExamDraft(d: {
+  stemLines: string[];
+  options: Array<any>;
+  explicitAnswer?: string;
+  explicitMarks?: number;
+}): boolean {
+  if (d.options.length >= 2 || Boolean(d.explicitAnswer) || Boolean(d.explicitMarks)) {
+    return true;
+  }
+  const stem = d.stemLines.join(' ').replace(/\s+/g, ' ').trim();
+  if (stem.includes('?') || /_{3,}/.test(stem)) {
+    return true;
+  }
+  if (/\(\s*(?:true\s*\/\s*false|t\s*\/\s*f)\s*\)/i.test(stem)) {
+    return true;
+  }
+  // If first line has an imperative/interrogative exam starter and isn't a multi-sentence study paragraph
+  if (QUESTION_COMMAND_VERB_REGEX.test(stem) && stem.length <= 280) {
+    return true;
+  }
+  return false;
+}
+
 function parseQuestionsFromLines(
   rawLines: ExtractedLine[],
   fileName: string
-): DocumentAnalysisResult {
+): DocumentAnalysisResult | null {
   const { bodyLines, answerKeyMap } = parseAnswerKeySection(rawLines);
 
   const questionStartRegex =
     /^(?:Question\s+(\d+)|Q\.?\s*(\d+)|(\d+)\s*[\.\)\-:]|\((\d+)\)|#(\d+))\s+(.+)$/i;
-  const optionStartRegex = /^[\(\[]?([A-Fa-f])[\)\]\.]\s+(.+)$/;
-  const answerLineRegex = /^(?:Correct\s*Answer|Answer|Ans|Key|Solution)\s*[:\-–=]\s*(.+)$/i;
+  const optionStartRegex = /^(?:[•\-]\s*)?[\(\[]?([A-Fa-f])[\)\]\.]\s+(.+)$/;
+  const answerLineRegex =
+    /^(?:Correct\s*Answer|Correct|Answer|Ans|Key|Solution)\.?\s*(?:[:\-–=]|->)\s*(.+)$/i;
   const explanationRegex = /^(?:Explanation|Rationale|Reason|Note)\s*[:\-–]\s*(.+)$/i;
+  const inlineStemAnswerRegex =
+    /\s*[\(\[]\s*(?:correct\s*(?:answer|option)?|ans(?:wer)?)\s*[:\-=]\s*([^\)\]]+?)\s*[\)\]]\s*$/i;
 
   interface DraftOption {
     letter: string;
@@ -487,6 +622,7 @@ function parseQuestionsFromLines(
     markedText: boolean;
     isHighlighted?: boolean;
     isColored?: boolean;
+    isUnderlined?: boolean;
     isBold?: boolean;
   }
 
@@ -525,11 +661,19 @@ function parseQuestionsFromLines(
 
     if (isLikelyNewQuestion && qMatch) {
       if (current) drafts.push(current);
-      const { clean, marks } = extractMarksFromText(qMatch[6].trim());
+      const { clean: cleanNoMarks, marks } = extractMarksFromText(qMatch[6].trim());
+      let clean = cleanNoMarks;
+      let explicitAnswer: string | undefined;
+      const inlineAns = clean.match(inlineStemAnswerRegex);
+      if (inlineAns) {
+        explicitAnswer = inlineAns[1].trim();
+        clean = clean.slice(0, inlineAns.index).trim();
+      }
       current = {
         qNum: detectedNum || drafts.length + 1,
         stemLines: [clean],
         options: [],
+        explicitAnswer,
         explanationLines: [],
         explicitMarks: marks,
       };
@@ -566,6 +710,7 @@ function parseQuestionsFromLines(
           markedText: isMarked,
           isHighlighted: lineObj.isHighlighted,
           isColored: lineObj.isColored,
+          isUnderlined: lineObj.isUnderlined,
           isBold: lineObj.isBold,
         });
       }
@@ -583,6 +728,7 @@ function parseQuestionsFromLines(
         markedText: isMarked,
         isHighlighted: lineObj.isHighlighted,
         isColored: lineObj.isColored,
+        isUnderlined: lineObj.isUnderlined,
         isBold: lineObj.isBold,
       });
       lastTarget = 'option';
@@ -594,20 +740,38 @@ function parseQuestionsFromLines(
       const lastOpt = current.options[current.options.length - 1];
       lastOpt.text = `${lastOpt.text} ${cleanText}`.trim();
       if (isMarked) lastOpt.markedText = true;
+      if (lineObj.isHighlighted) lastOpt.isHighlighted = true;
+      if (lineObj.isColored) lastOpt.isColored = true;
+      if (lineObj.isUnderlined) lastOpt.isUnderlined = true;
+      if (lineObj.isBold) lastOpt.isBold = true;
     } else if (lastTarget === 'explanation') {
       current.explanationLines.push(line);
     } else {
-      const { clean, marks } = extractMarksFromText(line);
+      const { clean: cleanNoMarks, marks } = extractMarksFromText(line);
       if (marks && !current.explicitMarks) {
         current.explicitMarks = marks;
       }
-      current.stemLines.push(clean);
+      let clean = cleanNoMarks;
+      const inlineAns = clean.match(inlineStemAnswerRegex);
+      if (inlineAns && !current.explicitAnswer) {
+        current.explicitAnswer = inlineAns[1].trim();
+        clean = clean.slice(0, inlineAns.index).trim();
+      }
+      if (clean) current.stemLines.push(clean);
     }
   }
 
   if (current) drafts.push(current);
 
-  const questions: Question[] = drafts
+  // Reject numbered prose headings/notes (e.g. "1. Glycolysis Overview\nGlycolysis occurs in...") from being falsely treated as an exam paper!
+  const genuineDrafts = drafts.filter(isGenuineExamDraft);
+  if (genuineDrafts.length === 0) {
+    return null;
+  }
+
+  let unmarkedMcqCount = 0;
+
+  const questions: Question[] = genuineDrafts
     .map((d, idx): Question | null => {
       const stem = d.stemLines.join(' ').replace(/\s+/g, ' ').trim();
       if (!stem || (stem.match(/[A-Za-z]{2,}/g) || []).length < 2) return null;
@@ -630,10 +794,10 @@ function parseQuestionsFromLines(
           correctBoolean = !/^(?:false|f|b)\b/i.test(combinedAnsText.trim());
         } else if (isTfOptions) {
           const markedTrue = d.options.find(
-            o => /^true$/i.test(o.text) && (o.markedText || o.isHighlighted || o.isColored)
+            o => /^true$/i.test(o.text) && (o.markedText || o.isHighlighted || o.isColored || o.isUnderlined)
           );
           const markedFalse = d.options.find(
-            o => /^false$/i.test(o.text) && (o.markedText || o.isHighlighted || o.isColored)
+            o => /^false$/i.test(o.text) && (o.markedText || o.isHighlighted || o.isColored || o.isUnderlined)
           );
           if (markedFalse && !markedTrue) correctBoolean = false;
         }
@@ -671,6 +835,9 @@ function parseQuestionsFromLines(
           const colored = d.options
             .map((o, i) => (o.isColored ? i : -1))
             .filter(i => i >= 0);
+          const underlined = d.options
+            .map((o, i) => (o.isUnderlined ? i : -1))
+            .filter(i => i >= 0);
           const bolded = d.options
             .map((o, i) => (o.isBold ? i : -1))
             .filter(i => i >= 0);
@@ -679,12 +846,15 @@ function parseQuestionsFromLines(
             correctIndices = highlighted;
           } else if (colored.length > 0 && colored.length < d.options.length) {
             correctIndices = colored;
+          } else if (underlined.length > 0 && underlined.length < d.options.length) {
+            correctIndices = underlined;
           } else if (bolded.length > 0 && bolded.length < d.options.length) {
             correctIndices = bolded;
           }
         }
 
         if (correctIndices.length === 0) {
+          unmarkedMcqCount++;
           correctIndices = [0];
         }
 
@@ -713,6 +883,10 @@ function parseQuestionsFromLines(
     })
     .filter((q): q is Question => Boolean(q));
 
+  if (questions.length === 0) {
+    return null;
+  }
+
   const cleanFileTitle = fileName
     .replace(/\.[^/.]+$/, '')
     .replace(/[_-]+/g, ' ')
@@ -738,57 +912,190 @@ function parseQuestionsFromLines(
     }
   }
 
+  const unmarkedWarning =
+    unmarkedMcqCount > 0
+      ? ` Note: ${unmarkedMcqCount} MCQ${unmarkedMcqCount === 1 ? '' : 's'} had no visual or text answer marker in the document, so please confirm those selected choices below.`
+      : '';
+
   return {
     title,
     subject,
     instructions: 'Read every question carefully and select or write the most accurate answer.',
-    detectedSourceType: questions.length > 0 ? 'existing_exam' : 'study_material',
-    analysisSummary: `Parsed "${fileName}" locally in browser (remote AI backend was unreachable) and extracted ${questions.length} question${questions.length === 1 ? '' : 's'} with detected answer markers ready for review.`,
+    detectedSourceType: 'existing_exam',
+    usedAiBackend: false,
+    analysisSummary: `Parsed "${fileName}" locally in browser and extracted ${questions.length} question${questions.length === 1 ? '' : 's'} with detected answer markers.${unmarkedWarning}`,
     questions,
   };
 }
 
+/**
+ * Generates genuinely varied MCQs, balanced True/False (both TRUE and FALSE), and Theory questions
+ * when parsing study notes/textbook material offline without hallucinating all-true statements.
+ */
 function buildQuestionsFromStudyMaterial(
   lines: ExtractedLine[],
   fileName: string
 ): DocumentAnalysisResult {
-  const fullText = lines.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim();
+  const fullText = lines
+    .map(l => l.text.trim())
+    .filter(Boolean)
+    .map(t => {
+      const cleaned = t.replace(/^\d+[\.\)]\s+/, '');
+      return /[.!?:]$/.test(cleaned) ? cleaned : `${cleaned}.`;
+    })
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const sentences = fullText
     .split(/(?<=[.!?])\s+/)
     .map(s => s.trim())
     .filter(s => {
-      if (s.length < 35 || s.length > 320) return false;
+      if (s.length < 35 || s.length > 340) return false;
       const realWords = s.match(/[A-Za-z]{2,}/g) || [];
       return realWords.length >= 6;
     });
 
-  const questions: Question[] = [];
-  const selected = sentences.slice(0, 8);
+  interface FactItem {
+    subject: string;
+    verb: string;
+    predicate: string;
+    fullSentence: string;
+  }
 
-  selected.forEach((sentence, idx) => {
-    const defMatch = sentence.match(
-      /^([A-Z][A-Za-z0-9\s\-]{2,45}?)\s+(?:is|are|refers to|means)\s+(.+)$/
+  const facts: FactItem[] = [];
+  for (const s of sentences) {
+    const m = s.match(
+      /^([A-Z][A-Za-z0-9\s\-\(\)]{2,48}?)\s+(is|are|was|were|occurs in|takes place in|takes place inside|produces|generates|uses|contains|inhibits|acts as|refers to|means|breaks|converts)\s+([^.!?]{8,140})[.!?]?$/i
     );
-    if (defMatch && idx % 2 === 0) {
-      const term = defMatch[1].trim();
-      const explanation = defMatch[2].trim();
-      questions.push({
-        id: `q_study_${idx + 1}`,
-        type: 'theory',
-        questionText: `Explain "${term}" based on the uploaded material.`,
-        marks: 5,
-        modelAnswer: `${term} ${explanation}`,
+    if (m) {
+      facts.push({
+        subject: m[1].trim(),
+        verb: m[2].trim().toLowerCase(),
+        predicate: m[3].trim().replace(/^[a-z]+:/i, '').trim(),
+        fullSentence: s,
       });
-    } else {
+    }
+  }
+
+  const questions: Question[] = [];
+  const distractorPool = Array.from(
+    new Set(facts.map(f => f.predicate).filter(p => p.length >= 4 && p.length <= 85))
+  );
+
+  let mcqIdx = 0;
+  for (const fact of facts) {
+    if (questions.length >= 10) break;
+    const cleanPred = fact.predicate.split(',')[0].trim();
+    const candidates = distractorPool.filter(
+      d =>
+        d.toLowerCase() !== cleanPred.toLowerCase() &&
+        !d.toLowerCase().includes(cleanPred.toLowerCase()) &&
+        !cleanPred.toLowerCase().includes(d.toLowerCase())
+    );
+    const uniqueDistractors = candidates.slice(0, 3);
+    if (uniqueDistractors.length >= 2 && cleanPred.length <= 85 && mcqIdx % 2 === 0) {
+      const choices = [...uniqueDistractors];
+      while (choices.length < 3) {
+        choices.push(`None of the stated ${fact.subject.toLowerCase()} properties`);
+      }
+      const correctPos = (mcqIdx + 1) % 4;
+      choices.splice(correctPos, 0, cleanPred);
+      const qId = `q_study_${questions.length + 1}`;
+      const options: McqOption[] = choices.slice(0, 4).map((text, oIdx) => ({
+        id: `opt_study_${questions.length + 1}_${oIdx + 1}`,
+        text,
+      }));
       questions.push({
-        id: `q_study_${idx + 1}`,
+        id: qId,
+        type: 'mcq',
+        questionText: `According to the uploaded document, ${fact.subject} ${fact.verb}:`,
+        marks: 1,
+        options,
+        correctOptionIds: [options[correctPos].id],
+        partialMarkingRule: 'half',
+      });
+      mcqIdx++;
+      continue;
+    }
+    mcqIdx++;
+  }
+
+  // Add balanced True/False (both TRUE and FALSE by swapping or negating verbs/predicates) + Theory
+  const usedSentences = new Set(questions.map(q => q.questionText));
+  let tfCount = 0;
+
+  for (let i = 0; i < sentences.length && questions.length < 10; i++) {
+    const s = sentences[i];
+    if (usedSentences.has(s)) continue;
+
+    if (tfCount < 4) {
+      const makeFalse = tfCount % 2 === 1;
+      if (makeFalse) {
+        let mutated = s;
+        if (/\b(?:does not|do not|cannot|never)\b/i.test(mutated)) {
+          mutated = mutated.replace(/\b(?:does not|do not)\s+/i, '').replace(/\bcannot\b/i, 'always can');
+        } else if (
+          /\b(?:requires|uses|produces|occurs in|takes place inside|takes place in|increases|decreases|breaks|converts|inhibits)\b/i.test(
+            mutated
+          )
+        ) {
+          mutated = mutated
+            .replace(/\bincreases\b/i, 'decreases')
+            .replace(/\bdecreases\b/i, 'increases')
+            .replace(/\brequires\b/i, 'does not require')
+            .replace(/\bproduces\b/i, 'never produces')
+            .replace(/\boccurs in\b/i, 'never occurs in')
+            .replace(/\btakes place inside\b/i, 'never takes place inside')
+            .replace(/\btakes place in\b/i, 'never takes place in')
+            .replace(/\bbreaks\b/i, 'never breaks')
+            .replace(/\bconverts\b/i, 'never converts')
+            .replace(/\binhibits\b/i, 'accelerates');
+        } else if (/\b(?:is|are)\b/i.test(mutated)) {
+          mutated = mutated.replace(/\b(is|are)\b/i, '$1 not');
+        }
+        if (mutated !== s) {
+          questions.push({
+            id: `q_study_${questions.length + 1}`,
+            type: 'true_false',
+            questionText: mutated,
+            marks: 1,
+            correctBoolean: false,
+          });
+          tfCount++;
+          continue;
+        }
+      }
+
+      questions.push({
+        id: `q_study_${questions.length + 1}`,
         type: 'true_false',
-        questionText: sentence,
+        questionText: s,
         marks: 1,
         correctBoolean: true,
       });
+      tfCount++;
+      continue;
     }
-  });
+
+    const factMatch = facts.find(f => f.fullSentence === s);
+    if (factMatch) {
+      questions.push({
+        id: `q_study_${questions.length + 1}`,
+        type: 'theory',
+        questionText: `Explain the role and key details of "${factMatch.subject}" based on the uploaded material.`,
+        marks: 5,
+        modelAnswer: factMatch.fullSentence,
+      });
+    } else {
+      questions.push({
+        id: `q_study_${questions.length + 1}`,
+        type: 'theory',
+        questionText: `Summarize and explain the key concept: "${s.slice(0, 90)}${s.length > 90 ? '...' : ''}"`,
+        marks: 5,
+        modelAnswer: s,
+      });
+    }
+  }
 
   const cleanFileTitle = fileName
     .replace(/\.[^/.]+$/, '')
@@ -801,7 +1108,8 @@ function buildQuestionsFromStudyMaterial(
     subject: 'General Studies',
     instructions: 'Read every question carefully and select or write the most accurate answer.',
     detectedSourceType: 'study_material',
-    analysisSummary: `Read "${fileName}" locally (remote AI backend unreachable) and built ${questions.length} study questions from key concepts in the material.`,
+    usedAiBackend: false,
+    analysisSummary: `Analyzed "${fileName}" locally in browser (remote Gemini AI server was unreachable) and constructed ${questions.length} balanced study questions for review.`,
     questions,
   };
 }
@@ -840,12 +1148,12 @@ export async function analyzeDocumentLocally(payload: {
     lines = await extractLinesFromPdfWithPdfJs(payload.dataBase64);
     if (lines.length === 0 || !hasReadableHumanText(lines)) {
       throw new Error(
-        'This PDF appears to be scanned/image-only or uses non-standard font encoding, and the live Gemini AI backend is unreachable from this static site. Please open the live AI Studio App URL (where Gemini Vision AI is active) or upload a .docx / .txt version.'
+        'This PDF appears to be scanned/image-only or uses non-standard font encoding, and the live Gemini AI backend is unreachable from this host. Please publish/open the live AI Studio App URL or upload a .docx / .txt version.'
       );
     }
   } else if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
     throw new Error(
-      'Image reading requires the live Gemini AI backend server, which is currently unreachable from this static GitHub Pages URL. Please use the live AI Studio App URL or upload a .docx, selectable-text .pdf, or .txt file.'
+      'Image reading requires the live Gemini AI backend server, which is currently unreachable from this static host. Please publish/open the live AI Studio App URL or upload a .docx, selectable-text .pdf, or .txt file.'
     );
   } else if (payload.dataBase64) {
     const bytes = base64ToUint8Array(payload.dataBase64);
@@ -859,12 +1167,12 @@ export async function analyzeDocumentLocally(payload: {
 
   if (lines.length === 0 || !hasReadableHumanText(lines)) {
     throw new Error(
-      'Could not extract readable questions from this file locally, and the live Gemini AI backend was unreachable. Please open the live AI Studio App URL or try a .docx / .txt file.'
+      'Could not extract readable text from this file locally, and the live Gemini AI backend was unreachable.'
     );
   }
 
   const parsedExam = parseQuestionsFromLines(lines, payload.fileName);
-  if (parsedExam.questions.length > 0) {
+  if (parsedExam && parsedExam.questions.length > 0) {
     return parsedExam;
   }
 
@@ -874,6 +1182,6 @@ export async function analyzeDocumentLocally(payload: {
   }
 
   throw new Error(
-    'No clear questions could be detected locally in this file. Please try the live AI Studio App URL so Gemini AI can analyze every word directly.'
+    'No clear questions could be detected locally in this file. Please open the live AI Studio App URL so Gemini AI can analyze every word directly.'
   );
 }

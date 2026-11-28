@@ -1,0 +1,643 @@
+import fs from 'fs';
+import path from 'path';
+import type express from 'express';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import type {
+  Test,
+  TestSubmission,
+  LiveParticipant,
+} from '../src/types';
+
+interface FirebaseConfigFile {
+  projectId: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+}
+
+function loadFirebaseConfig(): FirebaseConfigFile {
+  try {
+    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+      if (parsed && parsed.projectId) {
+        return parsed;
+      }
+    }
+  } catch (err) {
+    console.warn('Could not read firebase-applet-config.json:', err);
+  }
+
+  return {
+    projectId: process.env.FIREBASE_PROJECT_ID || 'testcraftai-online',
+    firestoreDatabaseId:
+      process.env.FIREBASE_DATABASE_ID ||
+      'ai-studio-testcraftai-f70b3c24-a993-48a1-a288-3aed1c6b3ab5',
+    storageBucket: process.env.FIREBASE_STORAGE_BUCKET || 'testcraftai-online.firebasestorage.app',
+  };
+}
+
+const fbConfig = loadFirebaseConfig();
+export const FIREBASE_PROJECT_ID = fbConfig.projectId;
+export const FIRESTORE_DATABASE_ID = fbConfig.firestoreDatabaseId || '(default)';
+export const FIREBASE_STORAGE_BUCKET =
+  fbConfig.storageBucket || `${FIREBASE_PROJECT_ID}.firebasestorage.app`;
+
+const FIRESTORE_DOCUMENTS_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+  FIREBASE_PROJECT_ID
+)}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents`;
+
+// Initialize Firebase Admin Auth ONLY for token verification (works without IAM / service-account keys)
+function ensureAdminAuth() {
+  if (getApps().length === 0) {
+    initializeApp({ projectId: FIREBASE_PROJECT_ID });
+  }
+  return getAuth();
+}
+
+export function extractBearerToken(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || typeof header !== 'string') return null;
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
+export async function verifyFirebaseToken(idToken: string | null | undefined): Promise<DecodedIdToken | null> {
+  if (!idToken) return null;
+  try {
+    const auth = ensureAdminAuth();
+    return await auth.verifyIdToken(idToken);
+  } catch {
+    return null;
+  }
+}
+
+export function slugifyTitle(title: string): string {
+  if (!title) return 'test';
+  return (
+    title
+      .toLowerCase()
+      .trim()
+      .replace(/['’]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'test'
+  );
+}
+
+export function toValidFirestoreId(raw: string, fallback = 'item'): string {
+  if (!raw) return fallback;
+  const cleaned = slugifyTitle(raw)
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+  return cleaned || fallback;
+}
+
+export function getDeterministicAttemptId(
+  testId: string,
+  studentName: string,
+  rollNo?: string
+): string {
+  const testPart = toValidFirestoreId(testId, 'test').slice(0, 45);
+  const studentKey = rollNo && rollNo.trim() ? rollNo.trim() : studentName.trim();
+  const studentPart = toValidFirestoreId(studentKey, 'student').slice(0, 55);
+  return `att_${testPart}_${studentPart}`;
+}
+
+export function makeParticipantSessionId(
+  testId: string,
+  studentName: string,
+  studentIdentifier?: string
+): string {
+  const cleanTest = toValidFirestoreId(testId, 'test').slice(0, 40);
+  const rawStudent =
+    studentIdentifier && studentIdentifier.trim() ? studentIdentifier.trim() : studentName.trim();
+  const cleanStudent = toValidFirestoreId(rawStudent, 'student').slice(0, 60);
+  return `sess_${cleanTest}_${cleanStudent}`;
+}
+
+// ============================================================================
+// Firestore REST Value Encoding / Decoding
+// ============================================================================
+
+export function toFirestoreValue(value: any): any {
+  if (value === null || value === undefined) {
+    return { nullValue: null };
+  }
+  if (typeof value === 'boolean') {
+    return { booleanValue: value };
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return { doubleValue: 0 };
+    if (Number.isInteger(value)) {
+      return { integerValue: String(value) };
+    }
+    return { doubleValue: value };
+  }
+  if (typeof value === 'string') {
+    return { stringValue: value };
+  }
+  if (Array.isArray(value)) {
+    return {
+      arrayValue: {
+        values: value.filter(v => v !== undefined).map(v => toFirestoreValue(v)),
+      },
+    };
+  }
+  if (typeof value === 'object') {
+    const fields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) {
+        fields[k] = toFirestoreValue(v);
+      }
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(value) };
+}
+
+export function fromFirestoreValue(val: any): any {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('stringValue' in val) return String(val.stringValue);
+  if ('timestampValue' in val) return String(val.timestampValue);
+  if ('arrayValue' in val) {
+    const vals = Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : [];
+    return vals.map((item: any) => fromFirestoreValue(item));
+  }
+  if ('mapValue' in val) {
+    const fields = val.mapValue?.fields || {};
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = fromFirestoreValue(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export function plainObjectToFields(obj: Record<string, any>): Record<string, any> {
+  const fields: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      fields[k] = toFirestoreValue(v);
+    }
+  }
+  return fields;
+}
+
+export function docToPlainObject<T = Record<string, any>>(doc: any): T | null {
+  if (!doc || typeof doc !== 'object' || !doc.fields) return null;
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(doc.fields)) {
+    out[k] = fromFirestoreValue(v);
+  }
+  return out as T;
+}
+
+function stripUndefined<T>(val: T): T {
+  if (Array.isArray(val)) {
+    return val.map(item => stripUndefined(item)) as unknown as T;
+  }
+  if (val !== null && typeof val === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val as Record<string, any>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return val;
+}
+
+export class FirestoreHttpError extends Error {
+  status: number;
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'FirestoreHttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function encodeDocPath(docPath: string): string {
+  return docPath
+    .split('/')
+    .filter(Boolean)
+    .map(seg => encodeURIComponent(seg))
+    .join('/');
+}
+
+async function firestoreFetch(
+  url: string,
+  options: RequestInit = {},
+  idToken?: string | null
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) || {}),
+  };
+  if (idToken) {
+    headers.Authorization = `Bearer ${idToken}`;
+  }
+  return fetch(url, {
+    ...options,
+    headers,
+  });
+}
+
+async function parseFirestoreError(res: Response): Promise<FirestoreHttpError> {
+  let msg = `Firestore request failed (${res.status})`;
+  let code: string | undefined;
+  try {
+    const body = await res.json();
+    const errObj = Array.isArray(body) ? body[0]?.error : body?.error;
+    if (errObj?.message) msg = String(errObj.message);
+    if (errObj?.status) code = String(errObj.status);
+  } catch {}
+  return new FirestoreHttpError(res.status, msg, code);
+}
+
+export async function fsGetDoc<T = Record<string, any>>(
+  docPath: string,
+  idToken?: string | null
+): Promise<T | null> {
+  const url = `${FIRESTORE_DOCUMENTS_BASE}/${encodeDocPath(docPath)}`;
+  const res = await firestoreFetch(url, { method: 'GET' }, idToken);
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw await parseFirestoreError(res);
+  }
+  const doc = await res.json();
+  return docToPlainObject<T>(doc);
+}
+
+export async function fsCreateDoc<T = Record<string, any>>(
+  collectionPath: string,
+  docId: string,
+  data: Record<string, any>,
+  idToken?: string | null
+): Promise<T> {
+  const url = `${FIRESTORE_DOCUMENTS_BASE}/${encodeDocPath(
+    collectionPath
+  )}?documentId=${encodeURIComponent(docId)}`;
+  const res = await firestoreFetch(
+    url,
+    {
+      method: 'POST',
+      body: JSON.stringify({ fields: plainObjectToFields(stripUndefined(data)) }),
+    },
+    idToken
+  );
+  if (!res.ok) {
+    throw await parseFirestoreError(res);
+  }
+  const doc = await res.json();
+  return (docToPlainObject<T>(doc) || data) as T;
+}
+
+export async function fsPatchDoc<T = Record<string, any>>(
+  docPath: string,
+  data: Record<string, any>,
+  idToken?: string | null,
+  updateMaskFields?: string[]
+): Promise<T> {
+  const params = new URLSearchParams();
+  if (updateMaskFields && updateMaskFields.length > 0) {
+    updateMaskFields.forEach(f => params.append('updateMask.fieldPaths', f));
+  }
+  const qs = params.toString();
+  const url = `${FIRESTORE_DOCUMENTS_BASE}/${encodeDocPath(docPath)}${qs ? `?${qs}` : ''}`;
+  const res = await firestoreFetch(
+    url,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ fields: plainObjectToFields(stripUndefined(data)) }),
+    },
+    idToken
+  );
+  if (!res.ok) {
+    throw await parseFirestoreError(res);
+  }
+  const doc = await res.json();
+  return (docToPlainObject<T>(doc) || data) as T;
+}
+
+export async function fsDeleteDoc(
+  docPath: string,
+  idToken?: string | null
+): Promise<boolean> {
+  const url = `${FIRESTORE_DOCUMENTS_BASE}/${encodeDocPath(docPath)}`;
+  const res = await firestoreFetch(url, { method: 'DELETE' }, idToken);
+  if (res.status === 404) return false;
+  if (!res.ok) {
+    throw await parseFirestoreError(res);
+  }
+  return true;
+}
+
+export async function fsListCollection<T = Record<string, any>>(
+  collectionPath: string,
+  idToken?: string | null,
+  pageSize = 200
+): Promise<T[]> {
+  const segments = collectionPath.split('/').filter(Boolean);
+  if (segments.length === 0) return [];
+  const collectionId = segments[segments.length - 1];
+  const parentDocPath = segments.length > 1 ? segments.slice(0, -1).join('/') : undefined;
+  return fsRunQuery<T>(
+    {
+      from: [{ collectionId }],
+      limit: pageSize,
+    },
+    idToken,
+    parentDocPath
+  );
+}
+
+export async function fsRunQuery<T = Record<string, any>>(
+  structuredQuery: Record<string, any>,
+  idToken?: string | null,
+  parentDocPath?: string
+): Promise<T[]> {
+  const parentSuffix = parentDocPath ? `/${encodeDocPath(parentDocPath)}` : '';
+  const url = `${FIRESTORE_DOCUMENTS_BASE}${parentSuffix}:runQuery`;
+  const res = await firestoreFetch(
+    url,
+    {
+      method: 'POST',
+      body: JSON.stringify({ structuredQuery }),
+    },
+    idToken
+  );
+  if (!res.ok) {
+    throw await parseFirestoreError(res);
+  }
+  const rows = await res.json();
+  if (!Array.isArray(rows)) return [];
+  const results: T[] = [];
+  for (const row of rows) {
+    if (row?.document) {
+      const plain = docToPlainObject<T>(row.document);
+      if (plain) results.push(plain);
+    }
+  }
+  return results;
+}
+
+// ============================================================================
+// Domain Sanitizers Matching firestore.rules Schemas Strictly
+// ============================================================================
+
+export function sanitizeTestDocForRules(test: Test): Record<string, any> {
+  const validId = toValidFirestoreId(test.slug || test.id || test.title, 'test');
+  const cleanQuestions = (test.questions || []).slice(0, 200).map((q, idx) => {
+    const base: Record<string, any> = {
+      id: String(q.id || `q_${idx + 1}`).slice(0, 120),
+      type: q.type === 'mcq' || q.type === 'true_false' || q.type === 'theory' ? q.type : 'mcq',
+      questionText: String(q.questionText || `Question ${idx + 1}`).slice(0, 4000),
+      marks: Math.max(0, Math.min(1000, Number(q.marks) || 1)),
+    };
+    if (q.type === 'mcq') {
+      base.options = Array.isArray(q.options)
+        ? q.options.map((o, oIdx) => ({
+            id: String(o.id || `opt_${oIdx + 1}`),
+            text: String(o.text || ''),
+          }))
+        : [];
+      base.correctOptionIds = Array.isArray(q.correctOptionIds)
+        ? q.correctOptionIds.map(String)
+        : [];
+      base.partialMarkingRule = q.partialMarkingRule === 'zero' ? 'zero' : 'half';
+    } else if (q.type === 'true_false') {
+      base.correctBoolean = q.correctBoolean !== false;
+    } else {
+      base.modelAnswer = String(q.modelAnswer || '').slice(0, 5000);
+    }
+    return base;
+  });
+
+  return stripUndefined({
+    id: validId,
+    slug: validId,
+    title: String(test.title || 'Untitled Test').slice(0, 300),
+    subject: String(test.subject || 'General').slice(0, 200),
+    instructions: String(test.instructions || '').slice(0, 5000),
+    timeLimitMinutes:
+      test.timeLimitMinutes !== null && test.timeLimitMinutes !== undefined
+        ? Math.max(0, Math.min(1440, Number(test.timeLimitMinutes) || 0))
+        : null,
+    linkDurationMinutes:
+      test.linkDurationMinutes !== null && test.linkDurationMinutes !== undefined
+        ? Math.max(0, Math.min(43200, Number(test.linkDurationMinutes) || 0))
+        : null,
+    expiresAt: test.expiresAt ? String(test.expiresAt).slice(0, 64) : null,
+    enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+    totalMarks: Math.max(0, Math.min(10000, Number(test.totalMarks) || 0)),
+    createdAt: String(test.createdAt || new Date().toISOString()).slice(0, 64),
+    creatorUid: String(test.creatorUid || 'instructor').slice(0, 128),
+    creatorName: String(test.creatorName || 'Instructor').slice(0, 200),
+    creatorUsername: String(test.creatorUsername || '').slice(0, 128),
+    creatorEmail: String(test.creatorEmail || '').slice(0, 200),
+    questions: cleanQuestions,
+  });
+}
+
+export function sanitizeSubmissionDocForRules(
+  sub: TestSubmission,
+  testDocId: string,
+  subDocId: string,
+  creatorUid?: string
+): Record<string, any> {
+  const cleanEvaluations = (sub.evaluations || []).slice(0, 200).map((ev, idx) => {
+    const item: Record<string, any> = {
+      questionId: String(ev.questionId || `q_${idx + 1}`),
+      questionType: ev.questionType || 'mcq',
+      questionText: String(ev.questionText || ''),
+      marksAwarded: Number(ev.marksAwarded) || 0,
+      maxMarks: Number(ev.maxMarks) || 1,
+      status: ev.status || 'wrong',
+      studentAnswerDisplay: String(ev.studentAnswerDisplay || ''),
+      correctAnswerDisplay: String(ev.correctAnswerDisplay || ''),
+    };
+    if (ev.theoryFeedback) {
+      item.theoryFeedback = {
+        conceptMatchPercentage: Number(ev.theoryFeedback.conceptMatchPercentage) || 0,
+        accuracyScore: Number(ev.theoryFeedback.accuracyScore) || 0,
+        conceptualVerdict: String(ev.theoryFeedback.conceptualVerdict || ''),
+        strengths: String(ev.theoryFeedback.strengths || ''),
+        missingPoints: String(ev.theoryFeedback.missingPoints || ''),
+        rubricNotes: String(ev.theoryFeedback.rubricNotes || ''),
+      };
+    }
+    return item;
+  });
+
+  const payload: Record<string, any> = {
+    id: toValidFirestoreId(subDocId, 'sub'),
+    testId: testDocId,
+    testTitle: String(sub.testTitle || '').slice(0, 300),
+    subject: String(sub.subject || '').slice(0, 200),
+    studentName: String(sub.studentName || 'Student').slice(0, 200),
+    studentIdentifier: String(sub.studentIdentifier || '').slice(0, 128),
+    studentGender: sub.studentGender ? String(sub.studentGender).slice(0, 24) : undefined,
+    studentAvatarEmoji: sub.studentAvatarEmoji ? String(sub.studentAvatarEmoji).slice(0, 16) : undefined,
+    submittedAt: String(sub.submittedAt || new Date().toISOString()).slice(0, 64),
+    timeSpentSeconds: Math.max(0, Math.min(86400, Number(sub.timeSpentSeconds) || 0)),
+    totalScore: Math.max(0, Math.min(10000, Number(sub.totalScore) || 0)),
+    maxScore: Math.max(0, Math.min(10000, Number(sub.maxScore) || 0)),
+    percentage: Math.max(0, Math.min(100, Number(sub.percentage) || 0)),
+    grade: String(sub.grade || 'F').slice(0, 16),
+    passed: Boolean(sub.passed),
+    accuracyRank:
+      typeof sub.accuracyRank === 'number' && sub.accuracyRank >= 1
+        ? Math.min(10000, Math.round(sub.accuracyRank))
+        : undefined,
+    competitionScore:
+      typeof sub.competitionScore === 'number'
+        ? Math.max(0, Math.min(10000000, sub.competitionScore))
+        : undefined,
+    competitionRank:
+      typeof sub.competitionRank === 'number' && sub.competitionRank >= 1
+        ? Math.min(10000, Math.round(sub.competitionRank))
+        : undefined,
+    tabSwitchCount: Math.max(0, Math.min(10000, Number(sub.tabSwitchCount) || 0)),
+    questionAnswerTimes:
+      sub.questionAnswerTimes && typeof sub.questionAnswerTimes === 'object'
+        ? sub.questionAnswerTimes
+        : {},
+    creatorUid: creatorUid ? String(creatorUid).slice(0, 128) : undefined,
+    evaluations: cleanEvaluations,
+  };
+
+  return stripUndefined(payload);
+}
+
+export function sanitizeLiveSessionDocForRules(
+  participant: LiveParticipant,
+  testDocId: string,
+  sessionDocId: string
+): Record<string, any> {
+  return stripUndefined({
+    sessionId: sessionDocId,
+    testId: testDocId,
+    studentName: String(participant.studentName || 'Student').slice(0, 200),
+    studentIdentifier: participant.studentIdentifier
+      ? String(participant.studentIdentifier).slice(0, 128)
+      : undefined,
+    studentGender: String(participant.studentGender || 'neutral').slice(0, 24),
+    avatarEmoji: String(participant.avatarEmoji || '🧑').slice(0, 16),
+    status: participant.status === 'submitted' ? 'submitted' : 'active',
+    currentQuestionIndex: Math.max(0, Math.min(200, Number(participant.currentQuestionIndex) || 0)),
+    totalQuestions: Math.max(1, Math.min(200, Number(participant.totalQuestions) || 1)),
+    answeredCount: Math.max(0, Math.min(200, Number(participant.answeredCount) || 0)),
+    answeredQuestionIds: Array.isArray(participant.answeredQuestionIds)
+      ? participant.answeredQuestionIds.slice(0, 200).map(String)
+      : [],
+    questionAnswerTimes:
+      participant.questionAnswerTimes && typeof participant.questionAnswerTimes === 'object'
+        ? participant.questionAnswerTimes
+        : {},
+    accuracyScore: Math.max(0, Math.min(10000, Number(participant.accuracyScore) || 0)),
+    maxScore: Math.max(0, Math.min(10000, Number(participant.maxScore) || 1)),
+    accuracyPercentage: Math.max(0, Math.min(100, Number(participant.accuracyPercentage) || 0)),
+    competitionScore: Math.max(0, Math.min(10000000, Number(participant.competitionScore) || 0)),
+    rankByAccuracy: Math.max(0, Math.min(10000, Number(participant.rankByAccuracy) || 1)),
+    rankByCompetition: Math.max(0, Math.min(10000, Number(participant.rankByCompetition) || 1)),
+    tabSwitchCount: Math.max(0, Math.min(10000, Number(participant.tabSwitchCount) || 0)),
+    lastTabSwitchAt: participant.lastTabSwitchAt
+      ? String(participant.lastTabSwitchAt).slice(0, 64)
+      : undefined,
+    startedAt: String(participant.startedAt || new Date().toISOString()).slice(0, 64),
+    lastUpdatedAt: String(participant.lastUpdatedAt || new Date().toISOString()).slice(0, 64),
+    submittedAt: participant.submittedAt
+      ? String(participant.submittedAt).slice(0, 64)
+      : undefined,
+  });
+}
+
+export async function findTestInFirestore(
+  idOrSlug: string,
+  idToken?: string | null
+): Promise<Test | null> {
+  if (!idOrSlug || !idOrSlug.trim()) return null;
+  const decoded = decodeURIComponent(idOrSlug).trim();
+  const candidates = Array.from(
+    new Set([toValidFirestoreId(decoded, 'test'), decoded.replace(/[^a-zA-Z0-9_-]/g, '')].filter(Boolean))
+  );
+
+  for (const docId of candidates) {
+    try {
+      const found = await fsGetDoc<Test>(`tests/${docId}`, idToken);
+      if (found && Array.isArray(found.questions)) {
+        return found;
+      }
+    } catch {
+      // Ignore permission/invalid lookup and try next candidate
+    }
+  }
+  return null;
+}
+
+export async function logActivityToFirestore(
+  activity: {
+    type:
+      | 'user_login'
+      | 'user_register'
+      | 'test_created'
+      | 'test_updated'
+      | 'test_deleted'
+      | 'submission_received'
+      | 'email_sent';
+    title: string;
+    description?: string;
+    actorUid?: string;
+    userEmail?: string;
+    userName?: string;
+    username?: string;
+    userPhoto?: string;
+    testId?: string;
+    testTitle?: string;
+    score?: number;
+    maxScore?: number;
+    grade?: string;
+  },
+  idToken?: string | null
+): Promise<void> {
+  const actId = `act_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const docPayload = stripUndefined({
+    id: actId,
+    type: activity.type,
+    title: String(activity.title || 'Activity').slice(0, 300),
+    description: activity.description ? String(activity.description).slice(0, 1000) : undefined,
+    timestamp: new Date().toISOString(),
+    actorUid: activity.actorUid ? String(activity.actorUid).slice(0, 128) : undefined,
+    userEmail: activity.userEmail ? String(activity.userEmail).slice(0, 200) : undefined,
+    userName: activity.userName ? String(activity.userName).slice(0, 200) : undefined,
+    username: activity.username ? String(activity.username).slice(0, 128) : undefined,
+    userPhoto: activity.userPhoto ? String(activity.userPhoto).slice(0, 1000) : undefined,
+    testId: activity.testId ? toValidFirestoreId(activity.testId, 'test') : undefined,
+    testTitle: activity.testTitle ? String(activity.testTitle).slice(0, 300) : undefined,
+    score:
+      typeof activity.score === 'number' && Number.isFinite(activity.score)
+        ? Math.max(0, Math.min(10000, activity.score))
+        : undefined,
+    maxScore:
+      typeof activity.maxScore === 'number' && Number.isFinite(activity.maxScore)
+        ? Math.max(0, Math.min(10000, activity.maxScore))
+        : undefined,
+    grade: activity.grade ? String(activity.grade).slice(0, 16) : undefined,
+  });
+
+  try {
+    await fsCreateDoc('activities', actId, docPayload, idToken);
+  } catch (err) {
+    // Non-blocking activity logging
+    console.warn('Firestore activity log skipped:', (err as any)?.message || err);
+  }
+}

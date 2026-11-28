@@ -39,7 +39,7 @@ export const UserProfileModal: React.FC = () => {
 
   if (!editProfileModalOpen || !user || !userProfile) return null;
 
-  const isAdmin = isSuperAdmin(user.email);
+  const isAdmin = isSuperAdmin(userProfile);
   const cleanedPreview = cleanUsername(username || displayName || user.email?.split('@')[0] || 'user');
 
   const handleSave = async (e: React.FormEvent) => {

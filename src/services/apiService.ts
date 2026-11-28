@@ -34,6 +34,7 @@ import {
   publishLiveSessionToCloud,
   subscribeToLiveCloudSessions,
 } from '../utils/cloudSync';
+import { auth } from '../firebase';
 
 export class TestExpiredError extends Error {
   expiresAt?: string | null;
@@ -48,13 +49,48 @@ export class TestExpiredError extends Error {
 
 const LOCAL_TESTS_KEY = 'testcraft_local_tests_v7_clean';
 const LOCAL_SUBMISSIONS_KEY_PREFIX = 'testcraft_local_submissions_v7_';
-const LOCAL_USERS_KEY = 'testcraft_local_users_v7_clean';
 const LOCAL_LIVE_KEY_PREFIX = 'testcraft_local_live_v7_';
 
 const isStaticHost = (): boolean =>
-  typeof window !== 'undefined' &&
-  (window.location.hostname.includes('github.io') ||
-    window.location.hostname.includes('testcraftai.online'));
+  typeof window !== 'undefined' && window.location.hostname.includes('github.io');
+
+const CUSTOM_API_BASE = (
+  ((import.meta as any)?.env?.VITE_API_BASE_URL as string | undefined) || ''
+)
+  .trim()
+  .replace(/\/+$/, '');
+
+const PRODUCTION_API_ORIGIN = 'https://testcraftai.online';
+
+const getRemoteBackendUrl = (apiPath: string): string => {
+  const base = CUSTOM_API_BASE || PRODUCTION_API_ORIGIN;
+  return `${base}${apiPath}`;
+};
+
+const getPreferredEndpoint = (apiPath: string): string => {
+  if (CUSTOM_API_BASE) return `${CUSTOM_API_BASE}${apiPath}`;
+  if (isStaticHost()) return `${PRODUCTION_API_ORIGIN}${apiPath}`;
+  return apiPath;
+};
+
+async function getAuthHeaders(includeJsonContentType = true): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {};
+  if (includeJsonContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+  try {
+    const user = auth.currentUser;
+    if (user) {
+      const token = await user.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+  } catch {
+    // Proceed unauthenticated if token fetch is unavailable
+  }
+  return headers;
+}
 
 function slugifyTitle(title: string): string {
   if (!title) return 'test';
@@ -258,14 +294,15 @@ export const apiService = {
     const normUname = username ? username.toLowerCase().trim().replace(/^@/, '') : '';
     let serverTests: any[] = [];
 
-    if (!isStaticHost()) {
+    if (!isStaticHost() && auth.currentUser) {
       try {
+        const headers = await getAuthHeaders(false);
         const url = normUname
-          ? `/api/tests?creatorUsername=${encodeURIComponent(normUname)}`
+          ? getPreferredEndpoint(`/api/tests?creatorUsername=${encodeURIComponent(normUname)}`)
           : userUid
-          ? `/api/tests?creatorUid=${encodeURIComponent(userUid)}`
-          : '/api/tests';
-        const res = await fetch(url);
+          ? getPreferredEndpoint(`/api/tests?creatorUid=${encodeURIComponent(userUid)}`)
+          : getPreferredEndpoint('/api/tests');
+        const res = await fetch(url, { headers });
         if (res.ok) {
           const data = await res.json();
           if (data && Array.isArray(data.tests)) {
@@ -282,7 +319,7 @@ export const apiService = {
       }
     }
 
-    // Fetch tests permanently stored in Cloud Firestore for this Google account
+    // Fetch tests permanently stored in Cloud Firestore for this signed-in account
     let firestoreTests: Test[] = [];
     if (userUid) {
       firestoreTests = await fetchUserTestsFromFirestore(userUid).catch(() => []);
@@ -307,18 +344,22 @@ export const apiService = {
       localTests = [];
     }
 
-    // Ensure any locally stored tests created by this user are also synced to the backend server
-    if (!isStaticHost() && localTests.length > 0) {
+    // Ensure any locally stored tests created by this user are synced to backend Firestore
+    if (!isStaticHost() && auth.currentUser && localTests.length > 0) {
       const serverIds = new Set(serverTests.map(st => st.id));
-      localTests.forEach(lt => {
-        if (!serverIds.has(lt.id) && Array.isArray(lt.questions) && lt.questions.length > 0) {
-          fetch('/api/tests/import', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ test: lt }),
-          }).catch(() => {});
-        }
-      });
+      getAuthHeaders(true)
+        .then(headers => {
+          localTests.forEach(lt => {
+            if (!serverIds.has(lt.id) && Array.isArray(lt.questions) && lt.questions.length > 0) {
+              fetch(getPreferredEndpoint('/api/tests/import'), {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ test: lt }),
+              }).catch(() => {});
+            }
+          });
+        })
+        .catch(() => {});
     }
 
     const combinedMap = new Map<string, any>();
@@ -387,9 +428,13 @@ export const apiService = {
       saveLocalTest(decodedTest);
     }
 
-    if (!isStaticHost()) {
+    if (!isStaticHost() && auth.currentUser) {
       try {
-        const res = await fetch(`/api/tests/${encodeURIComponent(cleanId)}`);
+        const headers = await getAuthHeaders(false);
+        const res = await fetch(
+          getPreferredEndpoint(`/api/tests/${encodeURIComponent(cleanId)}`),
+          { headers }
+        );
         if (res.ok) {
           const data = await res.json();
           if (data.test) {
@@ -448,7 +493,7 @@ export const apiService = {
 
     if (!isStaticHost()) {
       try {
-        const res = await fetch(`/api/tests/${encodeURIComponent(cleanId)}/take`);
+        const res = await fetch(getPreferredEndpoint(`/api/tests/${encodeURIComponent(cleanId)}/take`));
         if (res.ok) {
           const data = await res.json();
           if (data.test) {
@@ -476,11 +521,14 @@ export const apiService = {
               localMatch.title
             );
           }
-          await fetch('/api/tests/import', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ test: localMatch }),
-          }).catch(() => {});
+          if (auth.currentUser) {
+            const headers = await getAuthHeaders(true);
+            await fetch(getPreferredEndpoint('/api/tests/import'), {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ test: localMatch }),
+            }).catch(() => {});
+          }
           return formatTestForStudent(localMatch);
         }
       } catch (err) {
@@ -563,21 +611,21 @@ export const apiService = {
 
     if (!isStaticHost()) {
       try {
-        const res = await fetch('/api/tests', {
+        const headers = await getAuthHeaders(true);
+        const res = await fetch(getPreferredEndpoint('/api/tests'), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify(newTest),
         });
         if (res.ok) {
           const data = await res.json();
           if (data.test) {
             saveLocalTest(data.test);
-            await publishTestToCloud(data.test);
             return data.test;
           }
         }
       } catch {
-        // Offline fallback
+        // Offline / Firestore direct fallback
       }
     }
 
@@ -598,9 +646,11 @@ export const apiService = {
     if (!isStaticHost()) {
       try {
         const res = await fetch(
-          `/api/tests/${encodeURIComponent(testId)}/check-student?name=${encodeURIComponent(
-            name
-          )}&rollNo=${encodeURIComponent(rollNo)}`
+          getPreferredEndpoint(
+            `/api/tests/${encodeURIComponent(testId)}/check-student?name=${encodeURIComponent(
+              name
+            )}&rollNo=${encodeURIComponent(rollNo)}`
+          )
         );
         if (res.status === 410) {
           const errData = await res.json().catch(() => ({}));
@@ -682,28 +732,28 @@ export const apiService = {
 
     if (!isStaticHost()) {
       try {
-        if (localOrDecodedTest) {
-          await fetch('/api/tests/import', {
+        const res = await fetch(
+          getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/submit`),
+          {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ test: localOrDecodedTest }),
-          }).catch(() => {});
-        }
-
-        const res = await fetch(`/api/tests/${encodeURIComponent(testId)}/submit`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...payload,
-            test: localOrDecodedTest || undefined,
-          }),
-        });
+            body: JSON.stringify({
+              ...payload,
+            }),
+          }
+        );
 
         if (res.ok) {
           const data = await res.json();
           if (data.submission) {
             saveLocalSubmission(testId, data.submission);
-            await publishSubmissionToCloud(data.submission);
+            try {
+              if (typeof BroadcastChannel !== 'undefined') {
+                const bc = new BroadcastChannel('testcraft_v7_realtime_submissions');
+                bc.postMessage({ type: 'NEW_SUBMISSION', submission: data.submission });
+                bc.close();
+              }
+            } catch {}
             return data.submission;
           }
         } else if (res.status === 409) {
@@ -769,9 +819,11 @@ export const apiService = {
     let totalScore = 0;
     const evaluations: QuestionEvaluation[] = [];
 
-    const AI_EVAL_ENDPOINT = isStaticHost()
-      ? 'https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/evaluate-theory'
-      : '/api/evaluate-theory';
+    const aiEvalEndpoints = CUSTOM_API_BASE
+      ? [getRemoteBackendUrl('/api/evaluate-theory')]
+      : isStaticHost()
+      ? ['/api/evaluate-theory', getRemoteBackendUrl('/api/evaluate-theory')]
+      : ['/api/evaluate-theory'];
 
     for (let qIndex = 0; qIndex < test.questions.length; qIndex++) {
       const q = test.questions[qIndex];
@@ -915,34 +967,38 @@ export const apiService = {
 
         if (studentText) {
           let gradedByLiveAI = false;
-          try {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 7000);
-            const aiRes = await fetch(AI_EVAL_ENDPOINT, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                questionText: q.questionText,
-                modelAnswer: modelText,
-                studentAnswer: studentText,
-                maxMarks,
-              }),
-              signal: controller.signal,
-            });
-            clearTimeout(timer);
-            if (aiRes.ok) {
-              const aiData = await aiRes.json();
-              if (aiData && typeof aiData.marks === 'number' && aiData.feedback) {
-                marksAwarded = aiData.marks;
-                theoryFeedback = aiData.feedback;
-                if (marksAwarded >= maxMarks * 0.8) status = 'correct';
-                else if (marksAwarded > 0) status = 'partial';
-                else status = 'wrong';
-                gradedByLiveAI = true;
+          for (const aiEndpoint of aiEvalEndpoints) {
+            if (gradedByLiveAI) break;
+            try {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 12000);
+              const aiRes = await fetch(aiEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  questionText: q.questionText,
+                  modelAnswer: modelText,
+                  studentAnswer: studentText,
+                  maxMarks,
+                }),
+                signal: controller.signal,
+              });
+              clearTimeout(timer);
+              const ct = aiRes.headers.get('content-type') || '';
+              if (aiRes.ok && ct.includes('application/json')) {
+                const aiData = await aiRes.json();
+                if (aiData && typeof aiData.marks === 'number' && aiData.feedback) {
+                  marksAwarded = aiData.marks;
+                  theoryFeedback = aiData.feedback;
+                  if (marksAwarded >= maxMarks * 0.8) status = 'correct';
+                  else if (marksAwarded > 0) status = 'partial';
+                  else status = 'wrong';
+                  gradedByLiveAI = true;
+                }
               }
+            } catch {
+              // Try next endpoint or conceptual fallback below
             }
-          } catch {
-            // Fall back to semantic conceptual evaluator below
           }
 
           if (!gradedByLiveAI) {
@@ -1050,19 +1106,25 @@ export const apiService = {
     );
     const resolvedTitle = testTitle || matchedTest?.title;
 
-    const serverPromise = !isStaticHost()
-      ? fetch(`/api/tests/${encodeURIComponent(testId)}/submissions`)
-          .then(async res => {
-            if (res.ok) {
-              const data = await res.json();
-              if (data && Array.isArray(data.submissions)) {
-                return data.submissions as TestSubmission[];
+    const serverPromise =
+      !isStaticHost() && auth.currentUser
+        ? getAuthHeaders(false)
+            .then(headers =>
+              fetch(getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/submissions`), {
+                headers,
+              })
+            )
+            .then(async res => {
+              if (res.ok) {
+                const data = await res.json();
+                if (data && Array.isArray(data.submissions)) {
+                  return data.submissions as TestSubmission[];
+                }
               }
-            }
-            return [] as TestSubmission[];
-          })
-          .catch(() => [] as TestSubmission[])
-      : Promise.resolve([] as TestSubmission[]);
+              return [] as TestSubmission[];
+            })
+            .catch(() => [] as TestSubmission[])
+        : Promise.resolve([] as TestSubmission[]);
 
     const cloudPromise = fetchSubmissionsFromCloud(testId, resolvedTitle).catch(
       () => [] as TestSubmission[]
@@ -1078,10 +1140,10 @@ export const apiService = {
       merged.forEach(sub => {
         saveLocalSubmission(testId, sub);
         if (!isStaticHost() && !serverSubs.some(s => s.id === sub.id)) {
-          fetch('/api/submissions/sync', {
+          fetch(getPreferredEndpoint('/api/submissions/sync'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ testId, submission: sub, test: matchedTest }),
+            body: JSON.stringify({ testId, submission: sub }),
           }).catch(() => {});
         }
       });
@@ -1113,188 +1175,23 @@ export const apiService = {
     return null;
   },
 
-  // Custom Auth: Register with Username & Password (Get Started)
-  async registerUser(payload: {
+  // Legacy fallback helpers disabled cleanly in favor of Firebase Auth
+  async registerUser(_payload: {
     username: string;
     password: string;
     displayName?: string;
   }): Promise<UserProfile> {
-    const uname = cleanUsername(payload.username || '');
-    const pwd = (payload.password || '').trim();
-    if (!uname || uname.length < 3) {
-      throw new Error('Username must be at least 3 characters (letters, numbers, or underscores).');
-    }
-    if (!pwd || pwd.length < 3) {
-      throw new Error('Password must be at least 3 characters.');
-    }
-
-    // Check local registry first
-    let localUsers: Record<string, UserProfile & { password?: string }> = {};
-    try {
-      const raw = localStorage.getItem(LOCAL_USERS_KEY);
-      if (raw) localUsers = JSON.parse(raw);
-    } catch {}
-
-    if (localUsers[uname]) {
-      throw new Error(`Username "@${uname}" is already taken. Please choose a different username.`);
-    }
-
-    // Try backend server first if available
-    if (!isStaticHost()) {
-      try {
-        const res = await fetch('/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error(data.error || 'Failed to register account.');
-          }
-          if (data.user) {
-            localUsers[uname] = { ...data.user, password: pwd };
-            try {
-              localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(localUsers));
-            } catch {}
-            return data.user;
-          }
-        }
-      } catch (err: any) {
-        if (
-          err.message &&
-          (err.message.includes('already taken') || err.message.includes('must be'))
-        ) {
-          throw err;
-        }
-      }
-    }
-
-    // Fallback for static hosting (GitHub Pages)
-    const now = new Date().toISOString();
-    const newUser: UserProfile & { password?: string } = {
-      uid: `usr_${uname}`,
-      username: uname,
-      password: pwd,
-      displayName: (payload.displayName || '').trim() || uname,
-      email: `${uname}@testcraft.local`,
-      role: 'instructor',
-      createdAt: now,
-      lastLoginAt: now,
-    };
-    localUsers[uname] = newUser;
-    try {
-      localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(localUsers));
-    } catch {}
-
-    const { password: _, ...safeUser } = newUser;
-    return safeUser;
+    throw new Error('Please sign in with Google or Email & Password via Firebase Auth.');
   },
 
-  // Custom Auth: Sign In with Username & Password
-  async signInUser(payload: { username: string; password: string }): Promise<UserProfile> {
-    const uname = cleanUsername(payload.username || '');
-    const pwd = (payload.password || '').trim();
-    if (!uname || !pwd) {
-      throw new Error('Please enter both username and password.');
-    }
-
-    let localUsers: Record<string, UserProfile & { password?: string }> = {};
-    try {
-      const raw = localStorage.getItem(LOCAL_USERS_KEY);
-      if (raw) localUsers = JSON.parse(raw);
-    } catch {}
-
-    // Try backend server first if available
-    if (!isStaticHost()) {
-      try {
-        const res = await fetch('/api/auth/signin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          const data = await res.json();
-          if (res.ok && data.user) {
-            localUsers[uname] = { ...data.user, password: pwd };
-            try {
-              localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(localUsers));
-            } catch {}
-            return data.user;
-          }
-          if (res.status === 401) {
-            throw new Error(data.error || 'Incorrect password for this username. Please try again.');
-          }
-          if (!localUsers[uname]) {
-            throw new Error(
-              data.error ||
-                `Username "@${uname}" was not found. If you are visiting for the first time, please click "Get Started" to create your account.`
-            );
-          }
-        }
-      } catch (err: any) {
-        if (
-          err.message &&
-          (err.message.includes('Incorrect password') || err.message.includes('was not found'))
-        ) {
-          throw err;
-        }
-      }
-    }
-
-    // Fallback for static hosting (GitHub Pages)
-    const existing = localUsers[uname];
-    if (!existing) {
-      throw new Error(
-        `Username "@${uname}" was not found. If you are visiting for the first time, please click "Get Started" to create your account.`
-      );
-    }
-    if (existing.password !== pwd) {
-      throw new Error('Incorrect password for this username. Please try again.');
-    }
-
-    existing.lastLoginAt = new Date().toISOString();
-    localUsers[uname] = existing;
-    try {
-      localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(localUsers));
-    } catch {}
-
-    const { password: _, ...safeUser } = existing;
-    return safeUser;
+  async signInUser(_payload: { username: string; password: string }): Promise<UserProfile> {
+    throw new Error('Please sign in with Google or Email & Password via Firebase Auth.');
   },
 
-  // Custom Auth: Check Username availability
   async checkUsername(username: string): Promise<{ available: boolean; message: string }> {
     const uname = cleanUsername(username || '');
     if (!uname || uname.length < 3) {
       return { available: false, message: 'Username must be at least 3 characters.' };
-    }
-
-    try {
-      const raw = localStorage.getItem(LOCAL_USERS_KEY);
-      if (raw) {
-        const localUsers = JSON.parse(raw);
-        if (localUsers && localUsers[uname]) {
-          return {
-            available: false,
-            message: `Username "@${uname}" is already taken. Please choose a different username.`,
-          };
-        }
-      }
-    } catch {}
-
-    if (!isStaticHost()) {
-      try {
-        const res = await fetch(
-          `/api/auth/check-username?username=${encodeURIComponent(uname)}`
-        );
-        const contentType = res.headers.get('content-type') || '';
-        if (res.ok && contentType.includes('application/json')) {
-          return await res.json();
-        }
-      } catch {}
     }
     return { available: true, message: `Username "@${uname}" is available!` };
   },
@@ -1309,9 +1206,14 @@ export const apiService = {
 
     if (!isStaticHost()) {
       try {
-        const res = await fetch(`/api/tests/${encodeURIComponent(testId)}`, {
-          method: 'DELETE',
-        });
+        const headers = await getAuthHeaders(false);
+        const res = await fetch(
+          getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}`),
+          {
+            method: 'DELETE',
+            headers,
+          }
+        );
         return res.ok;
       } catch {
         return true;
@@ -1326,56 +1228,105 @@ export const apiService = {
     mimeType: string;
     dataBase64?: string;
     textContent?: string;
+    storagePath?: string;
+    storageUrl?: string;
     mode: DocumentAnalysisMode;
     questionTypes: DocumentQuestionTypePreference;
     questionCount: number;
     focusNotes?: string;
   }): Promise<DocumentAnalysisResult> {
-    const endpoint = isStaticHost()
-      ? 'https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/generate-test-from-document'
-      : '/api/generate-test-from-document';
+    const staticHost = isStaticHost();
+    const candidateEndpoints = CUSTOM_API_BASE
+      ? [getRemoteBackendUrl('/api/generate-test-from-document')]
+      : staticHost
+      ? [
+          '/api/generate-test-from-document',
+          getRemoteBackendUrl('/api/generate-test-from-document'),
+        ]
+      : ['/api/generate-test-from-document'];
 
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), isStaticHost() ? 90000 : 120000);
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+    let lastStatus = 0;
+    let lastErrorMessage = '';
+    let encounteredNetworkFailure = false;
 
-      const contentType = res.headers.get('content-type') || '';
-      const data = contentType.includes('application/json') ? await res.json() : null;
+    for (const endpoint of candidateEndpoints) {
+      const isRemote = endpoint.startsWith('http');
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), isRemote ? 90000 : 120000);
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
 
-      if (res.ok && data && Array.isArray(data.questions) && data.questions.length > 0) {
-        return data as DocumentAnalysisResult;
+        const contentType = res.headers.get('content-type') || '';
+        const data = contentType.includes('application/json') ? await res.json() : null;
+
+        if (res.ok && data && Array.isArray(data.questions) && data.questions.length > 0) {
+          return {
+            ...(data as DocumentAnalysisResult),
+            usedAiBackend: true,
+          };
+        }
+
+        lastStatus = res.status;
+        if (data?.error) {
+          lastErrorMessage = String(data.error);
+        }
+
+        // On GitHub Pages same-origin (/api/...), POST yields 404/405/non-JSON: continue to next candidate endpoint
+        const shouldTryNextEndpoint =
+          res.status === 404 ||
+          res.status === 405 ||
+          !contentType.includes('application/json');
+        if (shouldTryNextEndpoint) {
+          continue;
+        }
+
+        // Explicit backend validation/processing error (400, 413, 502, 503) when JSON came from real server
+        if (!staticHost || res.status < 500) {
+          throw new Error(
+            lastErrorMessage ||
+              `Failed to analyze document (HTTP ${res.status}). Please verify the file is readable and try again.`
+          );
+        }
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        const isNetworkOrAbort =
+          err?.name === 'TypeError' ||
+          err?.name === 'AbortError' ||
+          msg.toLowerCase().includes('failed to fetch') ||
+          msg.toLowerCase().includes('networkerror') ||
+          msg.toLowerCase().includes('load failed');
+
+        if (!isNetworkOrAbort) {
+          throw err;
+        }
+        encounteredNetworkFailure = true;
       }
-
-      // If endpoint is unavailable (404/502/503) or non-JSON proxy response, use client-side parser
-      if (res.status === 404 || res.status >= 500 || !contentType.includes('application/json')) {
-        return await analyzeDocumentLocally(payload);
-      }
-
-      throw new Error(
-        data?.error ||
-          `Failed to analyze document (HTTP ${res.status}). Please verify the file is readable and try again.`
-      );
-    } catch (err: any) {
-      const msg = String(err?.message || '');
-      const isNetworkOrAbort =
-        err?.name === 'TypeError' ||
-        err?.name === 'AbortError' ||
-        msg.toLowerCase().includes('failed to fetch') ||
-        msg.toLowerCase().includes('networkerror') ||
-        msg.toLowerCase().includes('load failed');
-
-      if (isNetworkOrAbort) {
-        return await analyzeDocumentLocally(payload);
-      }
-      throw err;
     }
+
+    const localResult = await analyzeDocumentLocally(payload);
+    const reason = staticHost
+      ? `GitHub Pages hosts only static frontend files and cannot run the server Gemini AI route (${
+          lastStatus
+            ? `remote AI backend returned HTTP ${lastStatus}`
+            : encounteredNetworkFailure
+            ? 'remote AI backend is unreachable or blocked'
+            : 'no live backend configured'
+        }). Used browser offline parser instead.`
+      : lastStatus
+      ? `AI endpoint unavailable (HTTP ${lastStatus}). Used browser offline parser instead.`
+      : 'Request to AI server timed out or lost connection. Used browser offline parser instead.';
+
+    return {
+      ...localResult,
+      usedAiBackend: false,
+      fallbackReason: reason,
+    };
   },
 
   // Analyze student name with AI to classify gender & assign avatar emoji
@@ -1385,9 +1336,7 @@ export const apiService = {
     if (!clean) return fallback;
     if (fallback.gender !== 'neutral') return fallback;
 
-    const endpoint = isStaticHost()
-      ? 'https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/analyze-student-name'
-      : '/api/analyze-student-name';
+    const endpoint = getPreferredEndpoint('/api/analyze-student-name');
 
     try {
       const controller = new AbortController();
@@ -1456,9 +1405,7 @@ export const apiService = {
       lastUpdatedAt: new Date().toISOString(),
     };
 
-    const endpoint = isStaticHost()
-      ? `https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/tests/${encodeURIComponent(testId)}/live/join`
-      : `/api/tests/${encodeURIComponent(testId)}/live/join`;
+    const endpoint = getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/live/join`);
 
     try {
       const res = await fetch(endpoint, {
@@ -1516,9 +1463,7 @@ export const apiService = {
     enableCompetitiveScoring: boolean;
     participant?: LiveParticipant;
   } | null> {
-    const endpoint = isStaticHost()
-      ? `https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/tests/${encodeURIComponent(testId)}/live/progress`
-      : `/api/tests/${encodeURIComponent(testId)}/live/progress`;
+    const endpoint = getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/live/progress`);
 
     try {
       const res = await fetch(endpoint, {
@@ -1547,9 +1492,7 @@ export const apiService = {
       participantSnapshot?: Partial<LiveParticipant>;
     }
   ): Promise<void> {
-    const endpoint = isStaticHost()
-      ? `https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/tests/${encodeURIComponent(testId)}/live/tab-switch`
-      : `/api/tests/${encodeURIComponent(testId)}/live/tab-switch`;
+    const endpoint = getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/live/tab-switch`);
 
     try {
       await fetch(endpoint, {
@@ -1576,12 +1519,11 @@ export const apiService = {
     expiresAt: string | null;
     expired: boolean;
   }> {
-    const endpoint = isStaticHost()
-      ? `https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/tests/${encodeURIComponent(testId)}/live`
-      : `/api/tests/${encodeURIComponent(testId)}/live`;
+    const endpoint = getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/live`);
 
     try {
-      const res = await fetch(endpoint, { cache: 'no-store' });
+      const headers = await getAuthHeaders(false);
+      const res = await fetch(endpoint, { cache: 'no-store', headers });
       if (res.ok) {
         const data = await res.json();
         return {
@@ -1625,9 +1567,7 @@ export const apiService = {
       });
     };
 
-    const streamUrl = isStaticHost()
-      ? `https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/tests/${encodeURIComponent(testId)}/live/stream`
-      : `/api/tests/${encodeURIComponent(testId)}/live/stream`;
+    const streamUrl = getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/live/stream`);
 
     try {
       if (typeof EventSource !== 'undefined') {
@@ -1692,14 +1632,13 @@ export const apiService = {
       publishTestToCloud(target).catch(() => {});
     }
 
-    const endpoint = isStaticHost()
-      ? `https://ais-pre-q66nfgjf7gsqim6h6u6rbi-912419625088.asia-southeast1.run.app/api/tests/${encodeURIComponent(testId)}`
-      : `/api/tests/${encodeURIComponent(testId)}`;
+    const endpoint = getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}`);
 
     try {
+      const headers = await getAuthHeaders(true);
       const res = await fetch(endpoint, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           enableCompetitiveScoring,
           requesterEmail: requesterEmail || target?.creatorEmail,

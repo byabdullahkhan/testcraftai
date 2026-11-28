@@ -2,8 +2,9 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { GoogleGenAI, Type } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
+import zlib from 'zlib';
+import crypto from 'crypto';
+import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import mammoth from 'mammoth';
 import {
   Test,
@@ -13,6 +14,8 @@ import {
   Question,
   LiveParticipant,
   StudentGender,
+  UserProfile,
+  cleanUsername,
 } from './src/types';
 import { evaluateTheoryConceptuallyFallback } from './src/utils/theoryEvaluator';
 import {
@@ -24,16 +27,164 @@ import {
   rankLiveParticipants,
   rankSubmissionsList,
 } from './src/utils/scoringUtils';
+import {
+  FIREBASE_PROJECT_ID,
+  FIRESTORE_DATABASE_ID,
+  extractBearerToken,
+  verifyFirebaseToken,
+  slugifyTitle,
+  toValidFirestoreId,
+  getDeterministicAttemptId,
+  makeParticipantSessionId,
+  FirestoreHttpError,
+  fsGetDoc,
+  fsCreateDoc,
+  fsPatchDoc,
+  fsDeleteDoc,
+  fsListCollection,
+  fsRunQuery,
+  sanitizeTestDocForRules,
+  sanitizeSubmissionDocForRules,
+  sanitizeLiveSessionDocForRules,
+  findTestInFirestore,
+  logActivityToFirestore,
+} from './server/firestoreRest';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const RAW_GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim().replace(/^models\//i, '');
+const CONFIGURED_GEMINI_MODEL =
+  RAW_GEMINI_MODEL && RAW_GEMINI_MODEL.length <= 64 && /^gemini-[a-z0-9._-]+$/i.test(RAW_GEMINI_MODEL)
+    ? RAW_GEMINI_MODEL
+    : 'gemini-3.5-flash-lite';
+
+function getCandidateGeminiModels(): string[] {
+  return Array.from(
+    new Set([CONFIGURED_GEMINI_MODEL, 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'])
+  );
+}
+
+interface SuperAdminConfig {
+  username: string;
+  password: string;
+  email: string;
+}
+
+function getSuperAdminConfig(): SuperAdminConfig | null {
+  const username = (process.env.SUPER_ADMIN_USERNAME || '').trim();
+  const password = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+  const email = (process.env.SUPER_ADMIN_EMAIL || '').trim();
+  if (!username || !password || !email) {
+    return null;
+  }
+  return { username, password, email };
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function isEmailMatchingAdmin(
+  email: string | undefined,
+  emailVerified: boolean | undefined,
+  adminCfg: SuperAdminConfig | null
+): boolean {
+  if (!adminCfg || !email || !emailVerified) return false;
+  return timingSafeStringEqual(email.trim().toLowerCase(), adminCfg.email.toLowerCase());
+}
+
+async function authorizeSuperAdmin(
+  req: express.Request,
+  res: express.Response
+): Promise<{ ok: true; idToken?: string; email: string } | { ok: false }> {
+  const adminCfg = getSuperAdminConfig();
+  if (!adminCfg) {
+    res.status(503).json({
+      error:
+        'Super-admin access is disabled until SUPER_ADMIN_USERNAME, SUPER_ADMIN_PASSWORD, and SUPER_ADMIN_EMAIL environment variables are configured.',
+    });
+    return { ok: false };
+  }
+
+  // 1. Check verified Firebase ID Token matching SUPER_ADMIN_EMAIL
+  const idToken = extractBearerToken(req);
+  if (idToken) {
+    const decoded = await verifyFirebaseToken(idToken);
+    if (decoded && isEmailMatchingAdmin(decoded.email, decoded.email_verified, adminCfg)) {
+      return { ok: true, idToken, email: decoded.email! };
+    }
+  }
+
+  // 2. Check explicit super-admin credentials from headers or request body
+  const providedUser = String(
+    req.headers['x-admin-username'] ||
+      req.headers['x-admin-email'] ||
+      req.body?.adminUsername ||
+      req.body?.adminEmail ||
+      ''
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '');
+  const providedPass = String(
+    req.headers['x-admin-password'] || req.body?.adminPassword || req.body?.password || ''
+  ).trim();
+
+  if (providedUser && providedPass) {
+    const userMatches =
+      timingSafeStringEqual(providedUser, adminCfg.username.toLowerCase()) ||
+      timingSafeStringEqual(providedUser, adminCfg.email.toLowerCase());
+    const passMatches = timingSafeStringEqual(providedPass, adminCfg.password);
+
+    if (userMatches && passMatches) {
+      return { ok: true, idToken: idToken || undefined, email: adminCfg.email };
+    }
+    res.status(401).json({ error: 'Invalid super-admin credentials.' });
+    return { ok: false };
+  }
+
+  res.status(403).json({ error: 'Unauthorized: Super-admin authentication required.' });
+  return { ok: false };
+}
+
+async function requireAuthenticatedUser(req: express.Request, res: express.Response) {
+  const idToken = extractBearerToken(req);
+  if (!idToken) {
+    res.status(401).json({ error: 'Authentication required. Please sign in and retry.' });
+    return null;
+  }
+  const decoded = await verifyFirebaseToken(idToken);
+  if (!decoded) {
+    res.status(401).json({ error: 'Invalid or expired authentication session. Please sign in again.' });
+    return null;
+  }
+  const adminCfg = getSuperAdminConfig();
+  const isAdmin = isEmailMatchingAdmin(decoded.email, decoded.email_verified, adminCfg);
+  return { idToken, decoded, isAdmin };
+}
+
+// Allowed CORS origins (supports production domain, GitHub Pages, Cloud Run & localhost)
+const ALLOWED_ORIGIN_PATTERNS = [
+  /^https?:\/\/(www\.)?testcraftai\.online$/i,
+  /^https:\/\/byabdullahkhan\.github\.io$/i,
+  /^https:\/\/[a-z0-9-]+\.run\.app$/i,
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i,
+];
 
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_ORIGIN_PATTERNS.some(re => re.test(origin))) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+  } else {
+    res.header('Access-Control-Allow-Origin', '*');
+  }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.header(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, x-user-email, x-admin-username, x-admin-email'
+    'Content-Type, Authorization, x-user-email, x-admin-username, x-admin-email, x-admin-password'
   );
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
@@ -42,6 +193,19 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json({ limit: '35mb' }));
+
+app.get('/api/health', (_req, res) => {
+  const adminCfg = getSuperAdminConfig();
+  res.json({
+    ok: true,
+    aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    geminiModel: CONFIGURED_GEMINI_MODEL,
+    adminConfigured: Boolean(adminCfg),
+    storageBackend: 'firestore',
+    firebaseProject: FIREBASE_PROJECT_ID,
+    firestoreDatabase: FIRESTORE_DATABASE_ID,
+  });
+});
 
 // Lazily initialize Gemini SDK only when an API key is configured
 let cachedAi: GoogleGenAI | null = null;
@@ -61,237 +225,35 @@ function getGeminiClient(): GoogleGenAI | null {
   return cachedAi;
 }
 
-function getGeminiCandidateModels(): string[] {
-  const primary = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
-  const fallback = (process.env.GEMINI_FALLBACK_MODEL || '').trim();
-  return Array.from(new Set([primary, fallback].filter(Boolean)));
-}
-
-// In-memory database with persistent storage
-const testsMap = new Map<string, Test>();
-const submissionsMap = new Map<string, TestSubmission[]>();
-const liveSessionsMap = new Map<string, LiveParticipant[]>();
+// Ephemeral in-memory SSE state ONLY (persistent state lives strictly in Cloud Firestore)
+const liveBroadcastCache = new Map<string, LiveParticipant[]>();
 const liveSseClients = new Map<string, Set<express.Response>>();
 
-function slugifyTitle(title: string): string {
-  if (!title) return 'test';
-  return (
-    title
-      .toLowerCase()
-      .trim()
-      .replace(/['’]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'test'
-  );
-}
-
-function findTestByIdOrSlug(idOrSlug: string): Test | undefined {
-  if (!idOrSlug) return undefined;
-  const decoded = decodeURIComponent(idOrSlug).trim().toLowerCase();
-
-  // 1. Direct ID match
-  const direct = testsMap.get(decoded) || testsMap.get(idOrSlug.trim());
-  if (direct) return direct;
-
-  // 2. Direct Slug match or ID match in values
-  const bySlug = Array.from(testsMap.values()).find(
-    t => (t.slug && t.slug.toLowerCase() === decoded) || 
-         (t.id && t.id.toLowerCase() === decoded)
-  );
-  if (bySlug) return bySlug;
-
-  // 3. Normalized slug comparison with title
-  const targetSlug = slugifyTitle(decoded);
-  return Array.from(testsMap.values()).find(
-    t => (t.slug && t.slug.toLowerCase() === targetSlug) ||
-         slugifyTitle(t.title) === targetSlug
-  );
-}
-
-// File-based persistence directory
-const DATA_DIR = path.join(process.cwd(), 'data');
-const TESTS_FILE = path.join(DATA_DIR, 'tests.json');
-const SUBMISSIONS_FILE = path.join(DATA_DIR, 'submissions.json');
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
-const ACTIVITIES_FILE = path.join(DATA_DIR, 'activities.json');
-const LIVE_SESSIONS_FILE = path.join(DATA_DIR, 'live-sessions.json');
-
-const SUPER_ADMIN_USERNAME = 'byabdullahkhan';
-const SUPER_ADMIN_PASSWORD = 'gemini';
-const SUPER_ADMIN_EMAIL = 'byabdullahkhan@gmail.com';
-
-export interface UserRecord {
-  uid: string;
-  username: string; // unique lowercase key
-  password: string; // user password
-  displayName: string;
-  email?: string;
-  photoURL?: string;
-  role: 'admin' | 'instructor';
-  createdAt: string;
-  lastLoginAt: string;
-}
-
-export interface SiteActivity {
-  id: string;
-  type: 'user_login' | 'user_register' | 'test_created' | 'test_updated' | 'test_deleted' | 'submission_received' | 'email_sent';
-  title: string;
-  description: string;
-  timestamp: string;
-  userEmail?: string;
-  userName?: string;
-  username?: string;
-  userPhoto?: string;
-  testId?: string;
-  testTitle?: string;
-  score?: number;
-  maxScore?: number;
-  grade?: string;
-  metadata?: Record<string, any>;
-}
-
-function cleanUsername(input: string): string {
-  if (!input) return 'user_' + Math.random().toString(36).substring(2, 7);
-  let cleaned = input.toLowerCase().trim()
-    .replace(/^@+/, '')
-    .replace(/[^a-z0-9_]/g, '')
-    .replace(/_+/g, '_');
-  if (cleaned.length < 3) {
-    cleaned = (cleaned + '_' + Math.random().toString(36).substring(2, 6)).slice(0, 20);
-  }
-  return cleaned.slice(0, 24);
-}
-
-// Map keyed by unique lowercase username
-const usersMap = new Map<string, UserRecord>();
-const activitiesList: SiteActivity[] = [];
-
-function logActivity(activity: Omit<SiteActivity, 'id' | 'timestamp'>): SiteActivity {
-  const item: SiteActivity = {
-    id: `act_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-    timestamp: new Date().toISOString(),
-    ...activity,
-  };
-  activitiesList.unshift(item);
-  if (activitiesList.length > 200) {
-    activitiesList.length = 200;
-  }
-  try {
-    fs.writeFileSync(ACTIVITIES_FILE, JSON.stringify(activitiesList, null, 2));
-  } catch (e) {
-    console.warn('Failed to persist activities:', e);
-  }
-  return item;
-}
-
-function initPersistence() {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    if (fs.existsSync(TESTS_FILE)) {
-      const testsArr: Test[] = JSON.parse(fs.readFileSync(TESTS_FILE, 'utf-8'));
-      testsArr.forEach(t => {
-        if (!t.slug) {
-          t.slug = slugifyTitle(t.title);
-        }
-        testsMap.set(t.id, t);
-      });
-    }
-    if (fs.existsSync(SUBMISSIONS_FILE)) {
-      const subsObj: Record<string, TestSubmission[]> = JSON.parse(fs.readFileSync(SUBMISSIONS_FILE, 'utf-8'));
-      Object.entries(subsObj).forEach(([id, subs]) => submissionsMap.set(id, subs));
-    }
-    if (fs.existsSync(USERS_FILE)) {
-      const usersArr: any[] = JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8'));
-      usersArr.forEach(u => {
-        const rawUname = u.username || (u.email ? u.email.split('@')[0] : '');
-        if (rawUname) {
-          const uname = cleanUsername(rawUname).toLowerCase();
-          // Purge legacy mock email accounts (usr_ or mock_)
-          if (u.authProvider === 'email' || (u.uid && (u.uid.startsWith('mock_')))) {
-            return;
-          }
-          usersMap.set(uname, {
-            uid: u.uid || `usr_${uname}`,
-            username: uname,
-            password: u.password || (uname === 'byabdullahkhan' ? 'gemini' : '1234'),
-            displayName: u.displayName || uname,
-            email: u.email || (uname === 'byabdullahkhan' ? 'byabdullahkhan@gmail.com' : `${uname}@testcraft.ai`),
-            role: (uname === 'byabdullahkhan' || u.role === 'admin') ? 'admin' : 'instructor',
-            photoURL: u.photoURL,
-            createdAt: u.createdAt || new Date().toISOString(),
-            lastLoginAt: u.lastLoginAt || new Date().toISOString(),
-          });
-        }
-      });
-    }
-
-    if (fs.existsSync(ACTIVITIES_FILE)) {
-      const actsArr: SiteActivity[] = JSON.parse(fs.readFileSync(ACTIVITIES_FILE, 'utf-8'));
-      if (Array.isArray(actsArr)) {
-        activitiesList.push(...actsArr);
-      }
-    }
-
-    if (fs.existsSync(LIVE_SESSIONS_FILE)) {
-      const liveObj: Record<string, LiveParticipant[]> = JSON.parse(
-        fs.readFileSync(LIVE_SESSIONS_FILE, 'utf-8')
-      );
-      Object.entries(liveObj).forEach(([id, list]) => {
-        if (Array.isArray(list)) {
-          liveSessionsMap.set(id, list);
-        }
-      });
-    }
-
-    persistData();
-  } catch (err) {
-    console.error('Error initializing file persistence:', err);
-  }
-}
-
-function persistData() {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(TESTS_FILE, JSON.stringify(Array.from(testsMap.values()), null, 2));
-    const subsObj: Record<string, TestSubmission[]> = {};
-    submissionsMap.forEach((subs, id) => {
-      subsObj[id] = subs;
-    });
-    fs.writeFileSync(SUBMISSIONS_FILE, JSON.stringify(subsObj, null, 2));
-    fs.writeFileSync(USERS_FILE, JSON.stringify(Array.from(usersMap.values()), null, 2));
-    fs.writeFileSync(ACTIVITIES_FILE, JSON.stringify(activitiesList, null, 2));
-    const liveObj: Record<string, LiveParticipant[]> = {};
-    liveSessionsMap.forEach((list, id) => {
-      liveObj[id] = list;
-    });
-    fs.writeFileSync(LIVE_SESSIONS_FILE, JSON.stringify(liveObj, null, 2));
-  } catch (err) {
-    console.error('Error persisting data:', err);
-  }
-}
-
-function makeParticipantSessionId(testId: string, studentName: string, studentIdentifier?: string): string {
-  const cleanTest = slugifyTitle(testId).slice(0, 40);
-  const rawStudent = (studentIdentifier && studentIdentifier.trim()) ? studentIdentifier.trim() : studentName.trim();
-  const cleanStudent = slugifyTitle(rawStudent).slice(0, 60);
-  return `sess_${cleanTest}_${cleanStudent}`;
-}
-
-function getRankedLiveSnapshot(test: Test): LiveParticipant[] {
-  const rawSessions = liveSessionsMap.get(test.id) || [];
-  const subs = submissionsMap.get(test.id) || [];
-
-  // Reconcile any submissions missing a liveSession entry
+function mergeRankedLiveSnapshot(
+  test: Test,
+  firestoreSessions: LiveParticipant[],
+  submissions: TestSubmission[]
+): LiveParticipant[] {
   const mapBySession = new Map<string, LiveParticipant>();
-  rawSessions.forEach(p => {
-    mapBySession.set(p.sessionId, { ...p });
+
+  (liveBroadcastCache.get(test.id) || []).forEach(p => {
+    if (p?.sessionId) mapBySession.set(p.sessionId, { ...p });
   });
 
-  subs.forEach(sub => {
+  firestoreSessions.forEach(p => {
+    if (p?.sessionId) {
+      const existing = mapBySession.get(p.sessionId);
+      if (
+        !existing ||
+        Date.parse(p.lastUpdatedAt) >= Date.parse(existing.lastUpdatedAt) ||
+        p.status === 'submitted'
+      ) {
+        mapBySession.set(p.sessionId, { ...p });
+      }
+    }
+  });
+
+  submissions.forEach(sub => {
     const sid = makeParticipantSessionId(test.id, sub.studentName, sub.studentIdentifier);
     const existing = mapBySession.get(sid);
     if (!existing) {
@@ -340,12 +302,22 @@ function getRankedLiveSnapshot(test: Test): LiveParticipant[] {
   });
 
   const ranked = rankLiveParticipants(Array.from(mapBySession.values()));
-  liveSessionsMap.set(test.id, ranked);
+  liveBroadcastCache.set(test.id, ranked);
+  return ranked;
+}
+
+function upsertEphemeralLiveSession(test: Test, participant: LiveParticipant): LiveParticipant[] {
+  const list = [...(liveBroadcastCache.get(test.id) || [])].filter(
+    p => p.sessionId !== participant.sessionId
+  );
+  list.push(participant);
+  const ranked = rankLiveParticipants(list);
+  liveBroadcastCache.set(test.id, ranked);
   return ranked;
 }
 
 function broadcastLiveUpdate(test: Test) {
-  const ranked = getRankedLiveSnapshot(test);
+  const ranked = liveBroadcastCache.get(test.id) || [];
   const payload = JSON.stringify({
     testId: test.id,
     title: test.title,
@@ -370,8 +342,57 @@ function broadcastLiveUpdate(test: Test) {
   });
 }
 
-// Initialize persistence on startup
-initPersistence();
+async function persistLiveSessionToFirestore(
+  test: Test,
+  participant: LiveParticipant
+): Promise<void> {
+  const testDocId = toValidFirestoreId(test.slug || test.id || test.title, 'test');
+  const sessionDocId = participant.sessionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
+  const payload = sanitizeLiveSessionDocForRules(participant, testDocId, sessionDocId);
+
+  try {
+    await fsCreateDoc(`tests/${testDocId}/liveSessions`, sessionDocId, payload);
+  } catch (err: any) {
+    if (err instanceof FirestoreHttpError && err.status === 409) {
+      // Document already exists -> update only mutable fields allowed by firestore.rules
+      const updateMask = [
+        'studentName',
+        'studentIdentifier',
+        'studentGender',
+        'avatarEmoji',
+        'status',
+        'currentQuestionIndex',
+        'totalQuestions',
+        'answeredCount',
+        'answeredQuestionIds',
+        'questionAnswerTimes',
+        'accuracyScore',
+        'maxScore',
+        'accuracyPercentage',
+        'competitionScore',
+        'rankByAccuracy',
+        'rankByCompetition',
+        'tabSwitchCount',
+        'lastTabSwitchAt',
+        'lastUpdatedAt',
+        'submittedAt',
+      ].filter(field => payload[field] !== undefined);
+
+      const patchBody: Record<string, any> = {};
+      updateMask.forEach(k => {
+        patchBody[k] = payload[k];
+      });
+      await fsPatchDoc(
+        `tests/${testDocId}/liveSessions/${sessionDocId}`,
+        patchBody,
+        undefined,
+        updateMask
+      );
+      return;
+    }
+    throw err;
+  }
+}
 
 // Helper to evaluate theory question using Gemini AI
 async function evaluateTheoryWithAI(
@@ -379,12 +400,13 @@ async function evaluateTheoryWithAI(
   modelAnswer: string,
   studentAnswer: string,
   maxMarks: number
-): Promise<{ marks: number; feedback: TheoryFeedback }> {
+): Promise<{ marks: number; feedback: TheoryFeedback; modelUsed?: string; usedAi?: boolean }> {
   const trimmedAnswer = (studentAnswer || '').trim();
 
   if (!trimmedAnswer) {
     return {
       marks: 0,
+      usedAi: false,
       feedback: {
         conceptMatchPercentage: 0,
         accuracyScore: 0,
@@ -396,7 +418,6 @@ async function evaluateTheoryWithAI(
     };
   }
 
-  // If Gemini API Key is available, perform deep conceptual evaluation
   const aiClient = getGeminiClient();
   if (aiClient) {
     const prompt = `You are an expert, fair, and encouraging academic evaluator.
@@ -417,7 +438,7 @@ Important Instructions:
 
 Respond strictly in valid JSON format matching the schema.`;
 
-    const candidateModels = getGeminiCandidateModels();
+    const candidateModels = getCandidateGeminiModels();
 
     for (const modelName of candidateModels) {
       try {
@@ -425,22 +446,16 @@ Respond strictly in valid JSON format matching the schema.`;
           model: modelName,
           contents: prompt,
           config: {
+            systemInstruction:
+              'You are an expert academic grader. Compare conceptual accuracy fairly without penalizing valid paraphrasing or synonyms. Return strict JSON matching the schema.',
+            abortSignal: AbortSignal.timeout(12000),
+            ...(modelName.startsWith('gemini-4')
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : {}),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
               properties: {
-                marksAwarded: {
-                  type: Type.NUMBER,
-                  description: `Marks awarded to student, between 0 and ${maxMarks}. Can have 1 decimal place.`,
-                },
-                conceptMatchPercentage: {
-                  type: Type.NUMBER,
-                  description: 'Percentage match of conceptual coverage (0 to 100).',
-                },
-                accuracyScore: {
-                  type: Type.NUMBER,
-                  description: 'Score out of 10 for conceptual correctness and clarity.',
-                },
                 conceptualVerdict: {
                   type: Type.STRING,
                   description:
@@ -459,15 +474,36 @@ Respond strictly in valid JSON format matching the schema.`;
                   type: Type.STRING,
                   description: 'Friendly constructive explanation of how the score was calculated.',
                 },
+                conceptMatchPercentage: {
+                  type: Type.NUMBER,
+                  description: 'Percentage match of conceptual coverage (0 to 100).',
+                },
+                accuracyScore: {
+                  type: Type.NUMBER,
+                  description: 'Score out of 10 for conceptual correctness and clarity.',
+                },
+                marksAwarded: {
+                  type: Type.NUMBER,
+                  description: `Marks awarded to student, between 0 and ${maxMarks}. Can have 1 decimal place.`,
+                },
               },
-              required: [
-                'marksAwarded',
-                'conceptMatchPercentage',
-                'accuracyScore',
+              propertyOrdering: [
                 'conceptualVerdict',
                 'strengths',
                 'missingPoints',
                 'rubricNotes',
+                'conceptMatchPercentage',
+                'accuracyScore',
+                'marksAwarded',
+              ],
+              required: [
+                'conceptualVerdict',
+                'strengths',
+                'missingPoints',
+                'rubricNotes',
+                'conceptMatchPercentage',
+                'accuracyScore',
+                'marksAwarded',
               ],
             },
           },
@@ -481,6 +517,8 @@ Respond strictly in valid JSON format matching the schema.`;
 
         return {
           marks: Math.round(awarded * 10) / 10,
+          usedAi: true,
+          modelUsed: modelName,
           feedback: {
             conceptMatchPercentage: Math.min(
               100,
@@ -499,8 +537,8 @@ Respond strictly in valid JSON format matching the schema.`;
               'Graded by AI on conceptual alignment with the teacher model answer.',
           },
         };
-      } catch (err) {
-        // Try next Gemini model in candidateModels
+      } catch (err: any) {
+        console.warn(`Theory evaluation failed on ${modelName}:`, err?.message || err);
       }
     }
   }
@@ -514,11 +552,12 @@ Respond strictly in valid JSON format matching the schema.`;
   );
   return {
     marks: fallback.marks,
+    usedAi: false,
     feedback: fallback.feedback,
   };
 }
 
-// Public CORS endpoint for evaluating theory questions via Gemini AI (used by testcraftai.online)
+// Public endpoint for evaluating theory questions via Gemini AI
 app.post('/api/evaluate-theory', async (req, res) => {
   try {
     const { questionText, modelAnswer, studentAnswer, maxMarks } = req.body || {};
@@ -534,7 +573,7 @@ app.post('/api/evaluate-theory', async (req, res) => {
   }
 });
 
-// Public CORS endpoint: Analyze student name via Gemini AI to determine gender & avatar emoji (boy / girl / neutral)
+// Public endpoint: Analyze student name via Gemini AI to determine gender & avatar emoji
 app.post('/api/analyze-student-name', async (req, res) => {
   const rawName = String(req.body?.name || '').trim().slice(0, 120);
   if (!rawName) {
@@ -551,13 +590,17 @@ app.post('/api/analyze-student-name', async (req, res) => {
     return res.json(heuristic);
   }
 
-  const candidateModels = getGeminiCandidateModels();
+  const candidateModels = getCandidateGeminiModels();
   for (const modelName of candidateModels) {
     try {
       const response = await aiClient.models.generateContent({
         model: modelName,
         contents: `Classify the typical gender association of this person's first name across any culture (South Asian, Arabic, Western, East Asian, African, etc.): "${rawName}". Return strictly JSON with {"gender":"boy"|"girl"|"neutral"}.`,
         config: {
+          abortSignal: AbortSignal.timeout(8000),
+          ...(modelName.startsWith('gemini-4')
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -577,6 +620,7 @@ app.post('/api/analyze-student-name', async (req, res) => {
       return res.json({
         gender: g,
         avatarEmoji: getEmojiForGender(g),
+        modelUsed: modelName,
       });
     } catch {
       // Try next fallback model
@@ -586,7 +630,224 @@ app.post('/api/analyze-student-name', async (req, res) => {
   return res.json(heuristic);
 });
 
-// Helper to normalize AI-extracted/generated questions into TestCraft Question objects
+function stripFormattingTags(text: string): string {
+  return String(text || '')
+    .replace(/\[(HIGHLIGHTED|COLORED|UNDERLINED|MARKED)\s*:\s*([^\]]+)\]/gi, '$2')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function decodeXmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/**
+ * Pure-Node ZIP XML extractor for .docx archives preserving highlights, shading, color,
+ * underline, bold, and footnote cues.
+ */
+function extractDocxXmlWithCues(buffer: Buffer): string {
+  const entries = new Map<string, Buffer>();
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, buffer.length - 65557);
+  for (let i = buffer.length - 22; i >= minOffset; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) return '';
+
+  const centralDirSize = buffer.readUInt32LE(eocdOffset + 12);
+  const centralDirOffset = buffer.readUInt32LE(eocdOffset + 16);
+  let ptr = centralDirOffset;
+  const end = Math.min(buffer.length, centralDirOffset + centralDirSize);
+
+  while (ptr + 46 <= end) {
+    if (buffer.readUInt32LE(ptr) !== 0x02014b50) break;
+    const compressionMethod = buffer.readUInt16LE(ptr + 10);
+    const compressedSize = buffer.readUInt32LE(ptr + 20);
+    const nameLen = buffer.readUInt16LE(ptr + 28);
+    const extraLen = buffer.readUInt16LE(ptr + 30);
+    const commentLen = buffer.readUInt16LE(ptr + 32);
+    const localHeaderOffset = buffer.readUInt32LE(ptr + 42);
+    const entryName = buffer.toString('utf-8', ptr + 46, ptr + 46 + nameLen);
+    ptr += 46 + nameLen + extraLen + commentLen;
+
+    if (
+      !entryName.endsWith('.xml') ||
+      (!entryName.startsWith('word/document') &&
+        !entryName.startsWith('word/footnotes') &&
+        !entryName.startsWith('word/endnotes') &&
+        !entryName.startsWith('word/comments'))
+    ) {
+      continue;
+    }
+
+    if (
+      localHeaderOffset + 30 <= buffer.length &&
+      buffer.readUInt32LE(localHeaderOffset) === 0x04034b50
+    ) {
+      const lhNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+      const lhExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+      const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
+      const slice = buffer.subarray(dataStart, dataStart + compressedSize);
+      try {
+        if (compressionMethod === 0) entries.set(entryName, slice);
+        else if (compressionMethod === 8) entries.set(entryName, zlib.inflateRawSync(slice));
+      } catch {
+        // Ignore corrupt XML entry
+      }
+    }
+  }
+
+  const orderedNames = ['word/document.xml', 'word/footnotes.xml', 'word/endnotes.xml', 'word/comments.xml'];
+  const allParagraphs: string[] = [];
+
+  for (const name of orderedNames) {
+    const xmlBuf = entries.get(name);
+    if (!xmlBuf) continue;
+    const xml = xmlBuf.toString('utf-8');
+    const pMatches = xml.matchAll(/<w:p\b[^>]*>((?:(?!<w:p\b)[\s\S])*?)<\/w:p>/g);
+
+    for (const pm of pMatches) {
+      const pBody = pm[1];
+      type CueStyle = 'hl' | 'clr' | 'ul' | 'bold' | 'none';
+      const styledSegments: Array<{ text: string; style: CueStyle }> = [];
+
+      const runs = pBody.matchAll(/<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g);
+      for (const rm of runs) {
+        const rBody = rm[1];
+        const rPrMatch = rBody.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/);
+        const rPr = rPrMatch ? rPrMatch[1] : '';
+
+        const hlMatch = rPr.match(/<w:highlight[^>]*w:val="([^"]+)"/i);
+        const isHl = Boolean(hlMatch && !/^(none|white)$/i.test(hlMatch[1]));
+
+        const shdMatch = rPr.match(/<w:shd[^>]*w:fill="([^"]+)"/i);
+        const isShd = Boolean(shdMatch && !/^(auto|ffffff|000000)$/i.test(shdMatch[1]));
+
+        const clrMatch = rPr.match(/<w:color[^>]*w:val="([^"]+)"/i);
+        const isClr = Boolean(
+          clrMatch && !/^(auto|000000|111111|222222|333333|ffffff)$/i.test(clrMatch[1])
+        );
+
+        const uMatch = rPr.match(/<w:u\b([^>]*)>/i);
+        const uVal = uMatch?.[1]?.match(/w:val="([^"]+)"/i)?.[1] || 'single';
+        const isUnderline = Boolean(uMatch && !/^(none|false|0)$/i.test(uVal));
+
+        const bMatch = rPr.match(/<w:b\b([^>]*)\/?>/i);
+        const bVal = bMatch?.[1]?.match(/w:val="([^"]+)"/i)?.[1] || 'true';
+        const isBold = Boolean(bMatch && !/^(0|false)$/i.test(bVal));
+
+        const style: CueStyle =
+          isHl || isShd ? 'hl' : isClr ? 'clr' : isUnderline ? 'ul' : isBold ? 'bold' : 'none';
+
+        const normalizedBody = rBody
+          .replace(/<w:tab\b[^>]*\/>/g, '\t')
+          .replace(/<w:(?:br|cr)\b[^>]*\/>/g, '\n');
+
+        let runText = '';
+        for (const tm of normalizedBody.matchAll(/<w:(?:t|delText)\b[^>]*>([\s\S]*?)<\/w:(?:t|delText)>/g)) {
+          runText += decodeXmlEntities(tm[1]);
+        }
+        if (normalizedBody.includes('\n') && !runText.includes('\n')) {
+          runText += '\n';
+        }
+        if (normalizedBody.includes('\t') && !runText.includes('\t')) {
+          runText = `\t${runText}`;
+        }
+
+        if (!runText) continue;
+        const linesFromRun = runText.split('\n');
+        linesFromRun.forEach((piece, lineIdx) => {
+          if (piece) {
+            const last = styledSegments[styledSegments.length - 1];
+            if (last && last.style === style) {
+              last.text += piece;
+            } else {
+              styledSegments.push({ text: piece, style });
+            }
+          }
+          if (lineIdx < linesFromRun.length - 1) {
+            styledSegments.push({ text: '\n', style: 'none' });
+          }
+        });
+      }
+
+      const lineGroups: Array<Array<{ text: string; style: CueStyle }>> = [[]];
+      for (const seg of styledSegments) {
+        if (seg.text === '\n') {
+          lineGroups.push([]);
+        } else {
+          lineGroups[lineGroups.length - 1].push(seg);
+        }
+      }
+
+      for (const group of lineGroups) {
+        let totalChars = 0;
+        let hlChars = 0;
+        let clrChars = 0;
+        let ulChars = 0;
+        let boldChars = 0;
+        let plainText = '';
+
+        for (const seg of group) {
+          const t = seg.text.replace(/\u00a0/g, ' ').replace(/\t+/g, '  ');
+          plainText += t;
+          const cleanLen = t.replace(/\s/g, '').length;
+          if (cleanLen > 0) {
+            totalChars += cleanLen;
+            if (seg.style === 'hl') hlChars += cleanLen;
+            else if (seg.style === 'clr') clrChars += cleanLen;
+            else if (seg.style === 'ul') ulChars += cleanLen;
+            else if (seg.style === 'bold') boldChars += cleanLen;
+          }
+        }
+
+        const trimmedPlain = plainText.replace(/[ \t]+/g, ' ').trim();
+        if (!trimmedPlain) continue;
+
+        if (hlChars > 0 && hlChars >= totalChars * 0.4) {
+          allParagraphs.push(`[HIGHLIGHTED: ${trimmedPlain}]`);
+        } else if (clrChars > 0 && clrChars >= totalChars * 0.4) {
+          allParagraphs.push(`[COLORED: ${trimmedPlain}]`);
+        } else if (ulChars > 0 && ulChars >= totalChars * 0.45) {
+          allParagraphs.push(`[UNDERLINED: ${trimmedPlain}]`);
+        } else if (boldChars > 0 && boldChars >= totalChars * 0.65) {
+          allParagraphs.push(`**${trimmedPlain}**`);
+        } else {
+          const inlineTagged = group
+            .map(seg => {
+              const s = seg.text.replace(/\u00a0/g, ' ').replace(/\t+/g, '  ');
+              const nonWs = s.trim();
+              if (!nonWs) return s;
+              if (seg.style === 'hl') return `[HIGHLIGHTED: ${nonWs}]`;
+              if (seg.style === 'clr') return `[COLORED: ${nonWs}]`;
+              if (seg.style === 'ul') return `[UNDERLINED: ${nonWs}]`;
+              return s;
+            })
+            .join('')
+            .replace(/[ \t]+/g, ' ')
+            .trim();
+          if (inlineTagged) {
+            allParagraphs.push(inlineTagged);
+          }
+        }
+      }
+    }
+  }
+
+  return allParagraphs.join('\n');
+}
+
 function normalizeAnalyzedQuestions(
   rawQuestions: any[],
   preferredType: string
@@ -595,7 +856,7 @@ function normalizeAnalyzedQuestions(
   const ts = Date.now();
 
   return rawQuestions
-    .filter(item => item && typeof item.questionText === 'string' && item.questionText.trim().length > 0)
+    .filter(item => item && typeof item.questionText === 'string' && stripFormattingTags(item.questionText).length > 0)
     .slice(0, 100)
     .map((item, idx) => {
       const rawType = String(item.type || '').toLowerCase().trim();
@@ -612,27 +873,42 @@ function normalizeAnalyzedQuestions(
       else if (preferredType === 'true_false') qType = 'true_false';
       else if (preferredType === 'theory') qType = 'theory';
 
-      const marks = Math.max(1, Math.min(50, Math.round(Number(item.marks) || (qType === 'theory' ? 5 : qType === 'true_false' ? 2 : 2))));
-      let questionText = String(item.questionText || '').trim();
+      const marks = Math.max(
+        1,
+        Math.min(50, Math.round(Number(item.marks) || (qType === 'theory' ? 5 : 1)))
+      );
+      let questionText = stripFormattingTags(String(item.questionText || ''));
       const qId = `q_doc_${idx + 1}_${ts}`;
 
       if (qType === 'mcq') {
         const rawOpts = Array.isArray(item.options)
-          ? item.options.map((o: any) => String(typeof o === 'string' ? o : o?.text || '').trim()).filter(Boolean)
+          ? item.options
+              .map((o: any) => stripFormattingTags(String(typeof o === 'string' ? o : o?.text || '')))
+              .filter(Boolean)
           : [];
-        const finalOptTexts = rawOpts.length >= 2 ? rawOpts.slice(0, 8) : ['True', 'False', 'None of the above', 'All of the above'].slice(0, Math.max(2, rawOpts.length || 4));
+        const finalOptTexts =
+          rawOpts.length >= 2
+            ? rawOpts.slice(0, 8)
+            : ['True', 'False', 'None of the above', 'All of the above'].slice(
+                0,
+                Math.max(2, rawOpts.length || 4)
+              );
         const options = finalOptTexts.map((text: string, oIdx: number) => ({
           id: `opt_${idx + 1}_${oIdx + 1}`,
           text,
         }));
 
         const rawIndices: number[] = Array.isArray(item.correctOptionIndices)
-          ? item.correctOptionIndices.map((n: any) => Number(n)).filter((n: number) => Number.isInteger(n) && n >= 0 && n < options.length)
-          : typeof item.correctOptionIndex === 'number' && Number.isInteger(item.correctOptionIndex) && item.correctOptionIndex >= 0 && item.correctOptionIndex < options.length
+          ? item.correctOptionIndices
+              .map((n: any) => Number(n))
+              .filter((n: number) => Number.isInteger(n) && n >= 0 && n < options.length)
+          : typeof item.correctOptionIndex === 'number' &&
+            Number.isInteger(item.correctOptionIndex) &&
+            item.correctOptionIndex >= 0 &&
+            item.correctOptionIndex < options.length
           ? [item.correctOptionIndex]
           : [];
 
-        // Match verified correctAnswers / correctAnswerTexts against option strings first (prevents 0-based vs 1-based off-by-one bugs)
         const matchedTextIndices: number[] = [];
         const rawCorrectTexts = Array.isArray(item.correctAnswers)
           ? item.correctAnswers
@@ -646,35 +922,62 @@ function normalizeAnalyzedQuestions(
 
         if (rawCorrectTexts.length > 0) {
           const norm = (s: string) =>
-            String(s || '')
+            stripFormattingTags(String(s || ''))
               .toLowerCase()
-              .replace(/^[a-h]\s*[\)\.\:\-]\s*/i, '')
+              .replace(/^(?:option\s*)?[\(\[]?[a-h][\)\.\:\-\u2013\u2014]\s*/i, '')
               .replace(/\s+/g, ' ')
               .trim();
 
-          for (const ansText of rawCorrectTexts) {
-            const rawStr = String(ansText || '').trim();
-            // Support single-letter markers like "B", "Option C", "(D)"
-            const letterOnly = rawStr.match(/^(?:option\s*)?[\(\[]?([A-Ha-h])[\)\]\.]?$/);
-            if (letterOnly) {
-              const letterIdx = letterOnly[1].toUpperCase().charCodeAt(0) - 65;
-              if (letterIdx >= 0 && letterIdx < options.length) {
-                matchedTextIndices.push(letterIdx);
-                continue;
+          for (const rawItemText of rawCorrectTexts) {
+            const rawStr = stripFormattingTags(String(rawItemText || ''));
+            if (!rawStr) continue;
+
+            const maybeLetters = rawStr.split(/[,;&]+|\band\b/i).map(s => s.trim()).filter(Boolean);
+            if (
+              maybeLetters.length >= 1 &&
+              maybeLetters.every(tok => /^(?:option\s*)?[\(\[]?([A-Ha-h]|[1-8])[\)\]\.]?$/.test(tok))
+            ) {
+              let pushedAny = false;
+              for (const tok of maybeLetters) {
+                const m = tok.match(/^(?:option\s*)?[\(\[]?([A-Ha-h]|[1-8])[\)\]\.]?$/);
+                if (!m) continue;
+                const token = m[1];
+                const letterIdx = /^[A-Ha-h]$/.test(token)
+                  ? token.toUpperCase().charCodeAt(0) - 65
+                  : Number(token) - 1;
+                if (letterIdx >= 0 && letterIdx < options.length) {
+                  matchedTextIndices.push(letterIdx);
+                  pushedAny = true;
+                }
               }
+              if (pushedAny) continue;
             }
 
             const target = norm(rawStr);
             if (!target) continue;
+
             const exactIdx = options.findIndex((o: { id: string; text: string }) => norm(o.text) === target);
             if (exactIdx >= 0) {
               matchedTextIndices.push(exactIdx);
-            } else {
-              const fuzzyIdx = options.findIndex((o: { id: string; text: string }) => {
+              continue;
+            }
+
+            if (target.length >= 4) {
+              let bestIdx = -1;
+              let bestScore = -1;
+              options.forEach((o: { id: string; text: string }, oIdx: number) => {
                 const optNorm = norm(o.text);
-                return optNorm.includes(target) || target.includes(optNorm);
+                if (optNorm.length >= 4 && (optNorm.includes(target) || target.includes(optNorm))) {
+                  const score = Math.min(optNorm.length, target.length) / Math.max(optNorm.length, target.length);
+                  if (score > bestScore) {
+                    bestScore = score;
+                    bestIdx = oIdx;
+                  }
+                }
               });
-              if (fuzzyIdx >= 0) matchedTextIndices.push(fuzzyIdx);
+              if (bestIdx >= 0) {
+                matchedTextIndices.push(bestIdx);
+              }
             }
           }
         }
@@ -701,16 +1004,37 @@ function normalizeAnalyzedQuestions(
       }
 
       if (qType === 'true_false') {
+        let resolvedBool: boolean | null = null;
+        if (typeof item.correctBoolean === 'boolean') {
+          resolvedBool = item.correctBoolean;
+        } else if (typeof item.correctBoolean === 'string') {
+          if (/^false$/i.test(item.correctBoolean.trim())) resolvedBool = false;
+          else if (/^true$/i.test(item.correctBoolean.trim())) resolvedBool = true;
+        }
+        if (resolvedBool === null) {
+          const fallbackAns = [
+            ...(Array.isArray(item.correctAnswers) ? item.correctAnswers : []),
+            item.correctAnswer,
+            item.answer,
+          ]
+            .map(v => String(v || '').trim().toLowerCase())
+            .find(Boolean);
+          if (fallbackAns) {
+            resolvedBool = !/^(false|f|no|incorrect)\b/.test(fallbackAns);
+          }
+        }
         return {
           id: qId,
           type: 'true_false',
           questionText,
           marks,
-          correctBoolean: item.correctBoolean === false ? false : true,
+          correctBoolean: resolvedBool ?? true,
         };
       }
 
-      const modelAnswer = String(item.modelAnswer || '').trim() || 'Key concepts and accurate explanation derived from the source material.';
+      const modelAnswer =
+        stripFormattingTags(String(item.modelAnswer || '')) ||
+        'Key concepts and accurate explanation derived from the source material.';
       return {
         id: qId,
         type: 'theory',
@@ -721,7 +1045,7 @@ function normalizeAnalyzedQuestions(
     });
 }
 
-// Public CORS endpoint: Deeply analyze ANY uploaded document or image word-by-word and generate a complete test with verified correct answers
+// Endpoint: Deeply analyze ANY uploaded document or image word-by-word via Gemini AI
 app.post('/api/generate-test-from-document', async (req, res) => {
   try {
     const body = req.body || {};
@@ -748,7 +1072,6 @@ app.post('/api/generate-test-from-document', async (req, res) => {
       });
     }
 
-    // Strip data URI header if present
     const cleanBase64 = dataBase64Raw.includes(',')
       ? dataBase64Raw.slice(dataBase64Raw.indexOf(',') + 1).replace(/\s/g, '')
       : dataBase64Raw.replace(/\s/g, '');
@@ -785,26 +1108,34 @@ app.post('/api/generate-test-from-document', async (req, res) => {
     } else if (isDocx && cleanBase64) {
       try {
         const buffer = Buffer.from(cleanBase64, 'base64');
-        const htmlResult = await mammoth.convertToHtml({ buffer });
-        const htmlText = (htmlResult.value || '')
-          .replace(/<(strong|b|mark)[^>]*>([\s\S]*?)<\/\1>/gi, '**$2**')
-          .replace(/<\/(p|li|tr|h[1-6]|div)>/gi, '\n')
-          .replace(/<br\s*\/?>/gi, '\n')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/&nbsp;/g, ' ')
-          .replace(/&amp;/g, '&')
-          .replace(/&lt;/g, '<')
-          .replace(/&gt;/g, '>')
-          .replace(/&quot;/g, '"')
-          .replace(/[ \t]+\n/g, '\n')
-          .replace(/\n{3,}/g, '\n\n')
-          .trim();
+        const xmlExtracted = extractDocxXmlWithCues(buffer).trim();
 
-        const rawFallback =
-          htmlText.length >= 10
-            ? htmlText
+        let mammothText = '';
+        if (xmlExtracted.length < 15) {
+          const htmlResult = await mammoth.convertToHtml({ buffer });
+          mammothText = (htmlResult.value || '')
+            .replace(/<(strong|b|mark)[^>]*>([\s\S]*?)<\/\1>/gi, '**$2**')
+            .replace(/<(u)[^>]*>([\s\S]*?)<\/\1>/gi, '[UNDERLINED: $2]')
+            .replace(/<\/(p|li|tr|h[1-6]|div)>/gi, '\n')
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/[ \t]+\n/g, '\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+        }
+
+        const docText =
+          xmlExtracted.length >= 15
+            ? xmlExtracted
+            : mammothText.length >= 10
+            ? mammothText
             : ((await mammoth.extractRawText({ buffer })).value || '').trim();
-        extractedText = [extractedText, rawFallback].filter(Boolean).join('\n\n');
+        extractedText = [extractedText, docText].filter(Boolean).join('\n\n');
       } catch (docErr: any) {
         return res.status(400).json({
           error: `Could not read Word (.docx) file: ${docErr?.message || 'Invalid DOCX archive.'}`,
@@ -825,40 +1156,42 @@ app.post('/api/generate-test-from-document', async (req, res) => {
     const modeDirective =
       mode === 'extract_exact'
         ? `MODE = EXTRACT EXISTING QUESTIONS & SOLVE ANSWERS:
-- Carefully examine every word, line, and question inside the document/image.
-- Extract EVERY existing question (numbered, bulleted, MCQ options A/B/C/D, True/False statements, short-answer/theory questions) accurately and completely.
-- Solve and determine the verified CORRECT answer for EVERY single question (populate correctOptionIndices for MCQs, correctBoolean for True/False, and a thorough modelAnswer for Theory) whether or not an answer key is included in the file. If an answer key is included or bolded with **...**, verify it and use it accurately.`
+- Examine every single word, option, footnote, table, and page in the document/image.
+- Extract EVERY existing question verbatim (preserving question intent, every option text without stripping substantive numbers/symbols, and marks if given).
+- Inspect ALL answer cues ([HIGHLIGHTED: ...], [COLORED: ...], [UNDERLINED: ...], **bold**, ✓/✔/✅, *, answer keys). If no mark is given, solve the exact correct answer yourself carefully from subject knowledge.`
         : mode === 'generate_from_content'
-        ? `MODE = GENERATE COMPREHENSIVE TEST FROM DOCUMENT CONTENT:
-- Read and deeply understand EVERY SINGLE WORD, definition, formula, fact, table, diagram, and paragraph in this document/image.
-- Generate high-quality exam questions testing thorough comprehension across ALL sections of the material (do not focus only on the beginning — cover the entire document evenly).
-- Provide complete, verified CORRECT answers for every question.`
-        : `MODE = SMART AUTO-DETECT (READ EVERY WORD -> EXTRACT OR GENERATE + SOLVE ALL CORRECT ANSWERS):
-- Deeply read EVERY SINGLE WORD, line, table, diagram, handwritten note, bold marker (**...**), and paragraph in the uploaded file/image from top to bottom.
-- Determine whether the document primarily contains:
-  (A) Existing test/quiz/exam/worksheet questions (with or without answer key): if so, set detectedSourceType="existing_exam", extract ALL questions accurately including their options (stripping formatting asterisks ** when outputting clean option text), and accurately solve/verify EVERY correct answer!
-  (B) Study material, textbook pages, lecture notes, article, or reference sheet: if so, set detectedSourceType="study_material" and create a comprehensive, well-structured test covering EVERY key concept across the entire document, complete with verified correct answers!
-  (C) Both explanations and practice questions: set detectedSourceType="mixed", extract existing questions AND add key questions from the concepts, filling in all verified correct answers.`;
+        ? `MODE = GENERATE HIGH-RIGOR QUESTIONS FROM CONTENT:
+- Read and understand EVERY SINGLE WORD, definition, formula, cause-effect relation, table, diagram, and paragraph across the entire document/image.
+- Craft high-precision exam questions covering ALL sections evenly (not just paragraph 1).
+- Ensure True/False mixes BOTH true and subtly false conceptual statements, MCQs have 1 unambiguous correct choice + 3 realistic distractors, and Theory questions have crisp model answers grounded in the text.`
+        : `MODE = SMART AUTO-DETECT (READ EVERY SINGLE WORD -> DECIDE DOCUMENT TYPE -> EXTRACT OR AUTHOR WITH VERIFIED ANSWERS):
+- Read EVERY SINGLE WORD, line, option, table, diagram, footnote, and visual/formatting cue ([HIGHLIGHTED: ...], [COLORED: ...], [UNDERLINED: ...], **bold**, ✓, *, colored ink, or answer keys) from page 1 to the end before making ANY decision.
+- Carefully decide which kind of document this is:
+  (A) **existing_exam**: The file contains actual quiz/test/exam questions (even if numbered headings exist). Extract ALL existing questions accurately and solve/verify EVERY answer. Note: Do NOT confuse numbered textbook headings like "1. Glycolysis Overview" followed by study paragraphs as existing questions!
+  (B) **study_material**: The file is lecture notes, textbook chapters, an article, rules, or reference notes (even with numbered sections). Set detectedSourceType="study_material", synthesize deep comprehension questions across ALL sections (varied MCQ, balanced True & False statements including genuinely false misconceptions, and Theory with complete modelAnswer), never copying headings blindly.
+  (C) **mixed**: Both study prose AND practice questions exist — extract every existing question AND add well-crafted questions from the uncovered study sections.`;
 
     const typeDirective =
       questionTypes === 'mcq'
-        ? 'Format ALL questions strictly as "mcq" with 4 clear choices (unless the document explicitly provides a different option count for an existing question, in which case preserve all provided options verbatim) and set exact 0-based correctOptionIndices.'
+        ? 'Format ALL questions strictly as "mcq" with 4 clear choices (unless an existing document question provides a different option count, in which case keep all provided options) and exact 0-based correctOptionIndices.'
         : questionTypes === 'true_false'
         ? 'Format ALL questions strictly as "true_false" with verified correctBoolean (true or false).'
         : questionTypes === 'theory'
         ? 'Format ALL questions strictly as "theory" with comprehensive conceptual modelAnswer rubrics.'
-        : 'Determine the question types automatically from the uploaded material itself: if the document contains existing questions (e.g. all MCQs, all True/False, all Theory/short-answer, or a mix), preserve the EXACT format of every question verbatim; if generating from study notes/textbook material, choose the most suitable mix of "mcq", "true_false", and "theory" questions based on the content.';
+        : 'Preserve exact question formats when extracting an existing exam; when creating questions from study_material, choose an intelligent mix of "mcq", "true_false" (both true and false statements balanced), and "theory".';
 
     const countDirective =
       requestedCount > 0
-        ? `Produce as close to ${requestedCount} questions as the source material cleanly supports (if extracting an exact exam that has fewer or slightly different exact count, prioritize completeness without inventing unrelated fluff).`
-        : 'Analyze the FULL document from start to finish and include ALL questions found (if existing exam) or a complete set of 8 to 20 well-distributed questions covering every major concept in the document.';
+        ? `Produce as close to ${requestedCount} questions as the source material cleanly supports without inventing unrelated fluff.`
+        : 'Analyze the FULL document from start to finish: extract ALL questions if it is an existing exam, or craft 8 to 18 comprehensive questions spanning every section if it is study material.';
 
     const promptText = `You are TestCraft AI's Lead Academic Assessment Architect.
-A user uploaded the file "${fileName}" to create a test automatically.
+A user uploaded "${fileName}" to build a test automatically.
 
-CRITICAL REQUIREMENT:
-You MUST analyze EVERY SINGLE WORD, sentence, number, formula, diagram label, and option in the uploaded document or image. Never guess blindly or ignore lower halves/columns/pages. Verify every correct answer with extreme academic accuracy.
+CRITICAL WORD-BY-WORD DECISION RULE:
+1. Read EVERY SINGLE WORD, number, equation, footnote, visual highlight/color/checkmark/bold marker, and every page/column from top to bottom BEFORE forming questions or answers.
+2. Never stop after a few questions, never skip options or negatives ("NOT", "FALSE", "EXCEPT", "LEAST"), and never blindly pick option A (index 0) or True without solving/verifying!
+3. Notice visual formatting markers injected for Word documents or visible inside PDFs/images: [HIGHLIGHTED: ...], [COLORED: ...], [UNDERLINED: ...], **bold**, ✓, *, or trailing Answer Keys. Treat those cues carefully as probable intended answers (while verifying for factual sense on academic subjects), and ALWAYS strip marker tags cleanly from the final questionText and options strings.
 
 ${modeDirective}
 
@@ -869,38 +1202,20 @@ QUESTION QUANTITY INSTRUCTIONS:
 ${countDirective}
 ${focusNotes ? `\nINSTRUCTOR EXTRA INSTRUCTIONS:\n${focusNotes}\n` : ''}
 
-OUTPUT SCHEMA RULES:
-1. "title": Clean, descriptive academic title for the test based on the document's topic (do not just copy a meaningless filename).
-2. "subject": Specific academic subject/discipline (e.g. Biology, Organic Chemistry, Computer Networks, Calculus, World History).
-3. "instructions": Clear student instructions tailored to this test.
-4. "detectedSourceType": One of "existing_exam", "study_material", or "mixed".
-5. "analysisSummary": A concise 1-2 sentence summary telling the instructor what was read from "${fileName}" and confirming that every word/question was analyzed and solved with verified answers.
-6. "questions": Array containing EVERY extracted or generated question object:
-   {
-     "type": "mcq" | "true_false" | "theory",
-     "questionText": "Full clear question text",
-     "marks": number,
-     "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
-     "correctAnswers": ["Exact verbatim text of the correct option(s) from options array"],
-     "correctOptionIndices": [0],
-     "correctBoolean": true,
-     "modelAnswer": "Thorough conceptual answer rubric for theory questions"
-   }
+ACCURACY VERIFICATION RULES:
+- For EVERY question, first write a brief 1-sentence "verificationReason" stating the key fact, calculation, or document marker that proves the answer.
+- For every "mcq": put clean option strings in "options" (no "A)" prefixes, no ** or [COLORED:] markers), put the EXACT verbatim correct option string(s) from "options" in "correctAnswers", and put the matching 0-based index in "correctOptionIndices".
+- For every "true_false": double-check carefully whether the exact wording is factually TRUE or FALSE and set "correctBoolean" accordingly (never default blindly to true).
+- For every "theory": write a clear, accurate "modelAnswer" capturing every concept needed for full marks.
 
-IMPORTANT ACCURACY RULES:
-- For every "mcq" question: provide clean option strings in "options" (never include markdown asterisks ** or leading letters like "A)" inside option text unless part of the content), verify the true academic/mathematical answer step-by-step internally, put the EXACT verified correct option text(s) in "correctAnswers", and put the matching 0-based index in "correctOptionIndices".
-- For every "true_false" question: include "type": "true_false", "questionText", "marks", and verified "correctBoolean" (true or false).
-- For every "theory" question: include "type": "theory", "questionText", "marks", and a rich "modelAnswer".
-- Extract or cover ALL questions across the entire file — never stop after just the first question!
-
-${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extractedText.slice(0, 120000)}\n--- END DOCUMENT TEXT ---\n` : '\nAnalyze the attached visual document/PDF thoroughly word by word.\n'}`;
+${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extractedText.slice(0, 120000)}\n--- END DOCUMENT TEXT ---\n` : '\nAnalyze the attached PDF/image thoroughly word-for-word across every page.\n'}`;
 
     parts.push({ text: promptText });
 
     const systemPrompt =
-      'You are an academic exam parser and subject-matter expert. Return ONLY a single valid JSON object matching the schema. Verify every correct answer with 100% academic accuracy and extract ALL questions present.';
+      'You are a meticulous academic assessment architect and subject-matter expert. Read every single word and visual cue of the document before deciding. Return ONLY one valid JSON object matching the schema with zero factual blunders.';
 
-    const candidateModels = getGeminiCandidateModels();
+    const candidateModels = getCandidateGeminiModels();
     let lastError = 'AI document analysis failed.';
 
     for (const modelName of candidateModels) {
@@ -910,6 +1225,10 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
           contents: { parts },
           config: {
             systemInstruction: systemPrompt,
+            abortSignal: AbortSignal.timeout(45000),
+            ...(modelName.startsWith('gemini-4')
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : {}),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -921,7 +1240,7 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
                   type: Type.STRING,
                   description: 'One of existing_exam, study_material, or mixed.',
                 },
-                analysisSummary: { type: Type.STRING, description: 'Concise summary of what was read.' },
+                analysisSummary: { type: Type.STRING, description: 'Concise summary of what was read and verified.' },
                 questions: {
                   type: Type.ARRAY,
                   description: 'Complete list of extracted or generated questions with verified answers.',
@@ -934,7 +1253,7 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
                       },
                       questionText: {
                         type: Type.STRING,
-                        description: 'Complete question statement.',
+                        description: 'Complete clean question statement.',
                       },
                       marks: {
                         type: Type.NUMBER,
@@ -942,32 +1261,48 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
                       },
                       options: {
                         type: Type.ARRAY,
-                        description: 'For mcq questions, array of choice texts without A)/B) prefixes.',
+                        description: 'For mcq questions, array of clean choice strings without A)/B) or marker tags.',
                         items: { type: Type.STRING },
+                      },
+                      verificationReason: {
+                        type: Type.STRING,
+                        description: 'Brief 1-sentence factual/marker proof confirming the exact right answer before finalizing.',
                       },
                       correctAnswers: {
                         type: Type.ARRAY,
-                        description: 'ALWAYS populate for mcq: exact verbatim string(s) of the correct option(s) from options (not just A/B/C/D). Use empty array [] for non-mcq.',
+                        description: 'ALWAYS populate for mcq: exact verbatim string(s) of the correct option(s) from options. Use [] for non-mcq.',
                         items: { type: Type.STRING },
                       },
                       correctOptionIndices: {
                         type: Type.ARRAY,
-                        description: 'ALWAYS populate for mcq: 0-based index/indices (0 for 1st option, 1 for 2nd, 2 for 3rd, 3 for 4th) of the correct option(s). Use [] for non-mcq.',
+                        description: 'ALWAYS populate for mcq: 0-based index/indices matching correctAnswers. Use [] for non-mcq.',
                         items: { type: Type.INTEGER },
                       },
                       correctBoolean: {
                         type: Type.BOOLEAN,
-                        description: 'Required for true_false: true or false.',
+                        description: 'Required for true_false: verified true or false.',
                       },
                       modelAnswer: {
                         type: Type.STRING,
                         description: 'Required for theory: thorough reference model answer.',
                       },
                     },
-                    required: ['type', 'questionText', 'marks', 'correctAnswers', 'correctOptionIndices'],
+                    propertyOrdering: [
+                      'type',
+                      'questionText',
+                      'marks',
+                      'options',
+                      'verificationReason',
+                      'correctAnswers',
+                      'correctOptionIndices',
+                      'correctBoolean',
+                      'modelAnswer',
+                    ],
+                    required: ['type', 'questionText', 'marks', 'verificationReason', 'correctAnswers', 'correctOptionIndices'],
                   },
                 },
               },
+              propertyOrdering: ['title', 'subject', 'instructions', 'detectedSourceType', 'analysisSummary', 'questions'],
               required: ['title', 'subject', 'questions'],
             },
           },
@@ -1002,7 +1337,9 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
           detectedSourceType: detectedType,
           analysisSummary:
             String(parsed.analysisSummary || '').trim() ||
-            `Deeply analyzed "${fileName}" word-for-word and built ${normalizedQuestions.length} questions with verified correct answers.`,
+            `Gemini AI (${modelName}) deeply analyzed "${fileName}" word-for-word and prepared ${normalizedQuestions.length} verified questions.`,
+          usedAiBackend: true,
+          modelUsed: modelName,
           questions: normalizedQuestions,
         });
       } catch (err: any) {
@@ -1019,382 +1356,413 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
 });
 
 // ------------------------------------
-// API ROUTES: CUSTOM USERNAME/PASSWORD AUTH
+// API ROUTES: FIREBASE AUTH & FIRESTORE USER PROFILES
 // ------------------------------------
 
-// 1. Register with Username & Password
-app.post('/api/auth/register', (req, res) => {
-  const { username, password, displayName } = req.body;
-  if (!username || !username.trim()) {
-    return res.status(400).json({ error: 'Username is required.' });
-  }
-  if (!password || !password.trim()) {
-    return res.status(400).json({ error: 'Password is required.' });
-  }
+// Sync authenticated Firebase user profile to Firestore /users/{uid}
+app.post('/api/users/sync', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
 
-  const rawUsername = username.trim().replace(/^@/, '');
-  const cleanUname = cleanUsername(rawUsername);
-
-  if (cleanUname.length < 3) {
-    return res.status(400).json({ error: 'Username must be at least 3 characters long.' });
-  }
-
-  const normKey = cleanUname.toLowerCase();
-
-  // Check if username already taken
-  if (usersMap.has(normKey)) {
-    return res.status(400).json({ 
-      error: `Username '@${cleanUname}' is already taken. Please choose another username.` 
-    });
-  }
-
+  const { idToken, decoded, isAdmin } = authResult;
+  const uid = decoded.uid.replace(/[^a-zA-Z0-9_-]/g, '');
   const now = new Date().toISOString();
-  const isAdmin = normKey === SUPER_ADMIN_USERNAME.toLowerCase();
 
-  const newUser: UserRecord = {
-    uid: `usr_${normKey}`,
-    username: normKey,
-    password: password.trim(),
-    displayName: (displayName && displayName.trim()) ? displayName.trim() : cleanUname,
-    email: `${normKey}@testcraft.ai`,
-    role: isAdmin ? 'admin' : 'instructor',
-    createdAt: now,
-    lastLoginAt: now,
-  };
+  const rawUsername =
+    req.body?.username ||
+    (decoded.email ? decoded.email.split('@')[0] : '') ||
+    decoded.name ||
+    uid;
+  const cleanUname = cleanUsername(String(rawUsername)).toLowerCase();
+  const displayName = String(req.body?.displayName || decoded.name || cleanUname).trim().slice(0, 200);
+  const email = (decoded.email || req.body?.email || '').trim().toLowerCase().slice(0, 200);
+  const photoURL = (decoded.picture || req.body?.photoURL || '').trim().slice(0, 1000);
 
-  usersMap.set(normKey, newUser);
-  persistData();
+  try {
+    const existing = await fsGetDoc<UserProfile>(`users/${uid}`, idToken);
+    if (existing) {
+      const resolvedRole: 'admin' | 'instructor' = isAdmin ? 'admin' : existing.role === 'admin' ? 'admin' : 'instructor';
+      const updatedUser: UserProfile = {
+        uid,
+        username: existing.username || cleanUname,
+        displayName: existing.displayName || displayName,
+        ...(email || existing.email ? { email: email || existing.email } : {}),
+        ...(photoURL || existing.photoURL ? { photoURL: photoURL || existing.photoURL } : {}),
+        role: resolvedRole,
+        createdAt: existing.createdAt || now,
+        lastLoginAt: now,
+      };
+      const updateMask = ['username', 'displayName', 'lastLoginAt'];
+      if (updatedUser.email) updateMask.push('email');
+      if (updatedUser.photoURL) updateMask.push('photoURL');
+      await fsPatchDoc(`users/${uid}`, updatedUser, idToken, updateMask);
+      return res.json({ success: true, user: updatedUser });
+    }
 
-  logActivity({
-    type: 'user_register',
-    title: `New Account Registered: @${normKey}`,
-    description: `User @${normKey} created a new instructor account with private workspace.`,
-    username: normKey,
-    userName: newUser.displayName,
-    userEmail: newUser.email,
-  });
+    const newUser: UserProfile = {
+      uid,
+      username: cleanUname,
+      displayName,
+      ...(email ? { email } : {}),
+      ...(photoURL ? { photoURL } : {}),
+      role: isAdmin ? 'admin' : 'instructor',
+      createdAt: now,
+      lastLoginAt: now,
+    };
+    await fsCreateDoc('users', uid, newUser, idToken);
 
-  const { password: _, ...safeUser } = newUser;
-  res.status(201).json({ success: true, user: safeUser });
-});
+    await logActivityToFirestore(
+      {
+        type: 'user_register',
+        title: `New Account Signed In: @${cleanUname}`,
+        description: `User ${displayName} initialized workspace.`,
+        actorUid: uid,
+        username: cleanUname,
+        userName: displayName,
+        userEmail: email || undefined,
+      },
+      idToken
+    );
 
-// 2. Sign In with Username & Password
-app.post('/api/auth/signin', (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !username.trim()) {
-    return res.status(400).json({ error: 'Username is required.' });
-  }
-  if (!password || !password.trim()) {
-    return res.status(400).json({ error: 'Password is required.' });
-  }
-
-  const rawUsername = username.trim().replace(/^@/, '');
-  const cleanUname = cleanUsername(rawUsername);
-  const normKey = cleanUname.toLowerCase();
-
-  const user = usersMap.get(normKey);
-  if (!user) {
-    return res.status(404).json({ 
-      error: `Account with username '@${cleanUname}' does not exist. Click 'Get Started' to create it.` 
+    return res.json({ success: true, user: newUser });
+  } catch (err: any) {
+    console.warn('User profile sync error:', err?.message || err);
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to sync user profile.',
     });
   }
-
-  if (user.password !== password.trim()) {
-    return res.status(401).json({ error: 'Incorrect password for this username. Please try again.' });
-  }
-
-  user.lastLoginAt = new Date().toISOString();
-  persistData();
-
-  logActivity({
-    type: 'user_login',
-    title: `User Logged In: @${normKey}`,
-    description: `${user.displayName} (@${normKey}) logged into workspace.`,
-    username: normKey,
-    userName: user.displayName,
-    userEmail: user.email,
-  });
-
-  const { password: _, ...safeUser } = user;
-  res.json({ success: true, user: safeUser });
 });
 
-// 3. Check Username Availability
+// Update signed-in user's profile in Firestore /users/{uid}
+app.put('/api/auth/profile', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
+  const { idToken, decoded, isAdmin } = authResult;
+  const uid = decoded.uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const { username, displayName } = req.body || {};
+
+  if (!username && !displayName) {
+    return res.status(400).json({ error: 'Username or displayName is required.' });
+  }
+
+  try {
+    const existing = await fsGetDoc<UserProfile>(`users/${uid}`, idToken);
+    const cleanUname = username
+      ? cleanUsername(String(username)).toLowerCase()
+      : existing?.username || cleanUsername(decoded.email?.split('@')[0] || uid).toLowerCase();
+    const cleanName = displayName
+      ? String(displayName).trim().slice(0, 200)
+      : existing?.displayName || cleanUname;
+    const now = new Date().toISOString();
+
+    if (!existing) {
+      const created: UserProfile = {
+        uid,
+        username: cleanUname,
+        displayName: cleanName,
+        ...(decoded.email ? { email: decoded.email.toLowerCase() } : {}),
+        ...(decoded.picture ? { photoURL: decoded.picture } : {}),
+        role: isAdmin ? 'admin' : 'instructor',
+        createdAt: now,
+        lastLoginAt: now,
+      };
+      await fsCreateDoc('users', uid, created, idToken);
+      return res.json({ success: true, user: created });
+    }
+
+    const updatedFields: Partial<UserProfile> = {
+      username: cleanUname,
+      displayName: cleanName,
+      lastLoginAt: now,
+    };
+    await fsPatchDoc(`users/${uid}`, updatedFields, idToken, ['username', 'displayName', 'lastLoginAt']);
+
+    await logActivityToFirestore(
+      {
+        type: 'user_login',
+        title: `Profile Updated: @${cleanUname}`,
+        description: `${cleanName} updated their account profile details.`,
+        actorUid: uid,
+        username: cleanUname,
+        userName: cleanName,
+        userEmail: decoded.email,
+      },
+      idToken
+    );
+
+    return res.json({
+      success: true,
+      user: { ...existing, ...updatedFields },
+    });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to update profile.',
+    });
+  }
+});
+
+// Username format check (Firebase Auth enforces email/Google account uniqueness securely)
 app.get('/api/auth/check-username', (req, res) => {
   const raw = ((req.query.username as string) || '').trim().replace(/^@/, '');
   if (!raw) return res.json({ available: false, message: 'Please enter a username.' });
   const clean = cleanUsername(raw);
-  const normKey = clean.toLowerCase();
-  const exists = usersMap.has(normKey);
-  if (exists) {
-    return res.json({ available: false, message: `Username '@${clean}' is already taken.` });
+  if (clean.length < 3) {
+    return res.json({ available: false, message: 'Username must be at least 3 characters.' });
   }
   return res.json({ available: true, message: `Username '@${clean}' is available!` });
 });
 
-// 4. Update Profile
-app.put('/api/auth/profile', (req, res) => {
-  const { username, displayName } = req.body;
-  if (!username) {
-    return res.status(400).json({ error: 'Username is required.' });
-  }
-  const normKey = cleanUsername(username).toLowerCase();
-  const user = usersMap.get(normKey);
-  if (!user) {
-    return res.status(404).json({ error: 'User not found.' });
-  }
-
-  if (displayName) user.displayName = displayName.trim();
-  user.lastLoginAt = new Date().toISOString();
-  persistData();
-
-  logActivity({
-    type: 'user_login',
-    title: `Profile Updated: @${normKey}`,
-    description: `${user.displayName} updated their account profile details.`,
-    username: normKey,
-    userName: user.displayName,
+// Deprecate insecure legacy plaintext password routes cleanly
+app.post('/api/auth/register', (_req, res) => {
+  res.status(410).json({
+    error: 'Legacy username/password storage has been retired. Please sign in with Google or Email & Password via Firebase Auth.',
   });
-
-  const { password: _, ...safeUser } = user;
-  res.json({ success: true, user: safeUser });
 });
 
-// Compatibility route for legacy sync
-app.post('/api/users/sync', (req, res) => {
-  const { username, displayName } = req.body;
-  const rawUname = username || 'user';
-  const normKey = cleanUsername(rawUname).toLowerCase();
-  let user = usersMap.get(normKey);
-  if (!user) {
-    const now = new Date().toISOString();
-    user = {
-      uid: `usr_${normKey}`,
-      username: normKey,
-      password: normKey === 'byabdullahkhan' ? 'gemini' : '1234',
-      displayName: displayName || normKey,
-      role: normKey === 'byabdullahkhan' ? 'admin' : 'instructor',
-      createdAt: now,
-      lastLoginAt: now,
-    };
-    usersMap.set(normKey, user);
-    persistData();
-  }
-  const { password: _, ...safeUser } = user;
-  res.json({ success: true, user: safeUser });
+app.post('/api/auth/signin', (_req, res) => {
+  res.status(410).json({
+    error: 'Legacy username/password storage has been retired. Please sign in with Google or Email & Password via Firebase Auth.',
+  });
 });
 
-// Admin Panel: Get all accounts (Admin byabdullahkhan only)
-app.get('/api/admin/users', (req, res) => {
-  const adminUsername = (
-    (req.query.adminUsername as string) || 
-    (req.query.adminEmail as string) || 
-    (req.headers['x-admin-username'] as string) || 
-    ''
-  ).trim().toLowerCase().replace(/^@/, '');
+// ------------------------------------
+// API ROUTES: SUPER-ADMIN (ENV-CONFIGURED + FAIL-CLOSED)
+// ------------------------------------
 
-  if (adminUsername !== SUPER_ADMIN_USERNAME.toLowerCase() && adminUsername !== SUPER_ADMIN_EMAIL.toLowerCase()) {
-    return res.status(403).json({ error: 'Unauthorized: Admin access strictly reserved for byabdullahkhan' });
+app.post('/api/admin/verify', async (req, res) => {
+  const authz = await authorizeSuperAdmin(req, res);
+  if (!authz.ok) return;
+  return res.json({ ok: true, email: authz.email });
+});
+
+app.get('/api/admin/users', async (req, res) => {
+  const authz = await authorizeSuperAdmin(req, res);
+  if (!authz.ok) return;
+
+  if (!authz.idToken) {
+    return res.status(401).json({
+      error: 'A verified Firebase super-admin session token is required to list user records from Firestore.',
+    });
   }
 
-  const usersList = Array.from(usersMap.values()).map(u => {
-    const userTests = Array.from(testsMap.values()).filter(t => 
-      (t.creatorUsername && t.creatorUsername.toLowerCase().trim().replace(/^@/, '') === u.username.toLowerCase()) ||
-      (t.creatorUid && t.creatorUid === u.uid)
+  try {
+    const [users, tests] = await Promise.all([
+      fsListCollection<UserProfile>('users', authz.idToken),
+      fsListCollection<Test>('tests', authz.idToken),
+    ]);
+
+    const subsCountByTest = new Map<string, number>();
+    await Promise.all(
+      tests.slice(0, 100).map(async t => {
+        try {
+          const subs = await fsListCollection<TestSubmission>(`tests/${t.id}/submissions`, authz.idToken);
+          subsCountByTest.set(t.id, subs.length);
+        } catch {
+          subsCountByTest.set(t.id, 0);
+        }
+      })
     );
-    let totalSubs = 0;
-    userTests.forEach(t => {
-      const subs = submissionsMap.get(t.id) || [];
-      totalSubs += subs.length;
+
+    const usersList = users.map(u => {
+      const userTests = tests.filter(
+        t =>
+          (t.creatorUid && t.creatorUid === u.uid) ||
+          (t.creatorUsername &&
+            t.creatorUsername.toLowerCase().trim().replace(/^@/, '') === u.username.toLowerCase())
+      );
+      const totalSubs = userTests.reduce((acc, t) => acc + (subsCountByTest.get(t.id) || 0), 0);
+      return {
+        ...u,
+        testsCount: userTests.length,
+        submissionsCount: totalSubs,
+      };
     });
 
-    const { password: _, ...safeUser } = u;
-    return {
-      ...safeUser,
-      testsCount: userTests.length,
-      submissionsCount: totalSubs,
-    };
-  });
-
-  usersList.sort((a, b) => new Date(b.lastLoginAt || b.createdAt).getTime() - new Date(a.lastLoginAt || a.createdAt).getTime());
-  res.json({ users: usersList });
+    usersList.sort(
+      (a, b) =>
+        new Date(b.lastLoginAt || b.createdAt).getTime() -
+        new Date(a.lastLoginAt || a.createdAt).getTime()
+    );
+    return res.json({ users: usersList });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to load admin users.',
+    });
+  }
 });
 
-// Admin: Purge legacy mock email accounts
-app.delete('/api/admin/users/legacy-email', (req, res) => {
-  const adminUsername = ((req.query.adminUsername as string) || (req.query.adminEmail as string) || '').trim().toLowerCase().replace(/^@/, '');
-  if (adminUsername !== SUPER_ADMIN_USERNAME.toLowerCase() && adminUsername !== SUPER_ADMIN_EMAIL.toLowerCase()) {
-    return res.status(403).json({ error: 'Unauthorized: Admin access strictly reserved for byabdullahkhan' });
+app.delete('/api/admin/users/:targetUid', async (req, res) => {
+  const authz = await authorizeSuperAdmin(req, res);
+  if (!authz.ok) return;
+  if (!authz.idToken) {
+    return res.status(401).json({ error: 'Verified Firebase super-admin ID token required.' });
   }
 
-  let purgedCount = 0;
-  for (const [key, user] of Array.from(usersMap.entries())) {
-    if (key === SUPER_ADMIN_USERNAME.toLowerCase()) continue;
-    if (user.username.startsWith('usr_email') || user.username.startsWith('mock_')) {
-      usersMap.delete(key);
-      purgedCount++;
+  const targetUid = toValidFirestoreId(decodeURIComponent(req.params.targetUid), '');
+  if (!targetUid) {
+    return res.status(400).json({ error: 'Invalid user ID.' });
+  }
+
+  try {
+    const targetUser = await fsGetDoc<UserProfile>(`users/${targetUid}`, authz.idToken);
+    if (targetUser?.email && targetUser.email.toLowerCase() === authz.email.toLowerCase()) {
+      return res.status(400).json({ error: 'Cannot delete the super-admin account.' });
     }
+    const deleted = await fsDeleteDoc(`users/${targetUid}`, authz.idToken);
+    await logActivityToFirestore(
+      {
+        type: 'user_login',
+        title: `Account Removed: ${targetUid}`,
+        description: `Super admin removed user document ${targetUid}.`,
+        userEmail: authz.email,
+      },
+      authz.idToken
+    );
+    return res.json({ success: deleted });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to delete user.',
+    });
   }
-
-  persistData();
-  res.json({ success: true, purgedCount });
 });
 
-// Admin: Create / Register user account directly
-app.post('/api/admin/users/create', (req, res) => {
-  const adminUsername = ((req.body.adminUsername as string) || (req.body.adminEmail as string) || '').trim().toLowerCase().replace(/^@/, '');
-  if (adminUsername !== SUPER_ADMIN_USERNAME.toLowerCase() && adminUsername !== SUPER_ADMIN_EMAIL.toLowerCase()) {
-    return res.status(403).json({ error: 'Unauthorized: Admin access strictly reserved for byabdullahkhan' });
+app.get('/api/admin/activities', async (req, res) => {
+  const authz = await authorizeSuperAdmin(req, res);
+  if (!authz.ok) return;
+  if (!authz.idToken) {
+    return res.status(401).json({ error: 'Verified Firebase super-admin ID token required.' });
   }
 
-  const { username, password, displayName, role } = req.body;
-  if (!username || !username.trim()) {
-    return res.status(400).json({ error: 'Username is required.' });
+  try {
+    const activities = await fsListCollection<any>('activities', authz.idToken, 200);
+    activities.sort(
+      (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+    );
+    return res.json({ activities });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to load activities.',
+    });
   }
-
-  const cleanUname = cleanUsername(username.trim().replace(/^@/, ''));
-  const normKey = cleanUname.toLowerCase();
-
-  if (usersMap.has(normKey)) {
-    return res.status(400).json({ error: `Username '@${cleanUname}' is already taken.` });
-  }
-
-  const now = new Date().toISOString();
-  const newUser: UserRecord = {
-    uid: `usr_${normKey}`,
-    username: normKey,
-    password: (password && password.trim()) ? password.trim() : '1234',
-    displayName: (displayName && displayName.trim()) ? displayName.trim() : cleanUname,
-    email: `${normKey}@testcraft.ai`,
-    role: role || (normKey === SUPER_ADMIN_USERNAME.toLowerCase() ? 'admin' : 'instructor'),
-    createdAt: now,
-    lastLoginAt: now,
-  };
-
-  usersMap.set(normKey, newUser);
-  persistData();
-
-  logActivity({
-    type: 'user_register',
-    title: `Instructor Account Added: @${normKey}`,
-    description: `Super admin created new account for @${normKey} (${newUser.displayName}).`,
-    username: normKey,
-    userName: newUser.displayName,
-  });
-
-  const { password: _, ...safeUser } = newUser;
-  res.status(201).json({ success: true, user: safeUser });
 });
 
-// Admin: Delete a specific user account
-app.delete('/api/admin/users/:targetUsername', (req, res) => {
-  const adminUsername = ((req.query.adminUsername as string) || (req.query.adminEmail as string) || '').trim().toLowerCase().replace(/^@/, '');
-  if (adminUsername !== SUPER_ADMIN_USERNAME.toLowerCase() && adminUsername !== SUPER_ADMIN_EMAIL.toLowerCase()) {
-    return res.status(403).json({ error: 'Unauthorized: Admin access strictly reserved for byabdullahkhan' });
-  }
+app.post('/api/activities/log', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
 
-  const target = decodeURIComponent(req.params.targetUsername).trim().toLowerCase().replace(/^@/, '');
-  if (target === SUPER_ADMIN_USERNAME.toLowerCase()) {
-    return res.status(400).json({ error: 'Cannot delete super admin account.' });
-  }
-
-  const deleted = usersMap.delete(target);
-  persistData();
-
-  logActivity({
-    type: 'user_login',
-    title: `Account Removed: @${target}`,
-    description: `Super admin removed account for @${target}.`,
-    username: SUPER_ADMIN_USERNAME,
-  });
-
-  res.json({ success: deleted });
-});
-
-// Admin: Get Quick Activity Feed
-app.get('/api/admin/activities', (req, res) => {
-  const adminEmail = ((req.query.adminEmail as string) || (req.headers['x-admin-email'] as string) || '').trim().toLowerCase();
-  if (adminEmail !== SUPER_ADMIN_EMAIL.toLowerCase()) {
-    return res.status(403).json({ error: 'Unauthorized: Admin access strictly reserved' });
-  }
-
-  res.json({ activities: activitiesList });
-});
-
-// Post a Site Activity log
-app.post('/api/activities/log', (req, res) => {
-  const { type, title, description, userEmail, userName, username, userPhoto, testId, testTitle, score, maxScore, grade, metadata } = req.body;
+  const { type, title, description, userEmail, userName, username, userPhoto, testId, testTitle, score, maxScore, grade } = req.body || {};
   if (!type || !title) {
     return res.status(400).json({ error: 'Missing required activity fields' });
   }
 
-  const activity = logActivity({
-    type,
-    title,
-    description: description || '',
-    userEmail,
-    userName,
-    username: username ? cleanUsername(username) : (userEmail ? cleanUsername(userEmail.split('@')[0] || userName || 'user') : undefined),
-    userPhoto,
-    testId,
-    testTitle,
-    score,
-    maxScore,
-    grade,
-    metadata,
-  });
+  await logActivityToFirestore(
+    {
+      type,
+      title,
+      description,
+      actorUid: authResult.decoded.uid,
+      userEmail: userEmail || authResult.decoded.email,
+      userName,
+      username: username ? cleanUsername(username) : undefined,
+      userPhoto,
+      testId,
+      testTitle,
+      score,
+      maxScore,
+      grade,
+    },
+    authResult.idToken
+  );
 
-  res.status(201).json({ success: true, activity });
+  res.status(201).json({ success: true });
 });
 
-// 1. Get all tests (Strictly filtered by creatorUsername or creatorUid for account privacy)
-app.get('/api/tests', (req, res) => {
-  const creatorUsername = (req.query.creatorUsername as string | undefined)?.toLowerCase().trim().replace(/^@/, '');
-  const creatorUid = req.query.creatorUid as string | undefined;
-  let tests = Array.from(testsMap.values());
-  
-  if (creatorUsername) {
-    tests = tests.filter(t => 
-      t.creatorUsername && t.creatorUsername.toLowerCase().trim().replace(/^@/, '') === creatorUsername
+// ------------------------------------
+// API ROUTES: TESTS & SUBMISSIONS (CLOUD FIRESTORE BACKED)
+// ------------------------------------
+
+// 1. Get all tests belonging strictly to the signed-in teacher (or all if verified super-admin)
+app.get('/api/tests', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
+  const { idToken, decoded, isAdmin } = authResult;
+  const requestedUid = (req.query.creatorUid as string | undefined)?.trim();
+
+  try {
+    let tests: Test[];
+    if (isAdmin && !requestedUid) {
+      tests = await fsListCollection<Test>('tests', idToken);
+    } else {
+      const targetUid = isAdmin && requestedUid ? requestedUid : decoded.uid;
+      tests = await fsRunQuery<Test>(
+        {
+          from: [{ collectionId: 'tests' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'creatorUid' },
+              op: 'EQUAL',
+              value: { stringValue: targetUid },
+            },
+          },
+        },
+        idToken
+      );
+    }
+
+    const enriched = await Promise.all(
+      tests.map(async test => {
+        let subCount = 0;
+        let activeCount = 0;
+        try {
+          const [subs, lives] = await Promise.all([
+            fsListCollection<TestSubmission>(`tests/${test.id}/submissions`, idToken),
+            fsListCollection<LiveParticipant>(`tests/${test.id}/liveSessions`, idToken),
+          ]);
+          subCount = subs.length;
+          activeCount = lives.filter(p => p.status === 'active').length;
+        } catch {
+          // Non-fatal count lookup
+        }
+
+        return {
+          id: test.id,
+          slug: test.slug || slugifyTitle(test.title),
+          title: test.title,
+          subject: test.subject,
+          instructions: test.instructions,
+          totalMarks: test.totalMarks,
+          timeLimitMinutes: test.timeLimitMinutes,
+          linkDurationMinutes: test.linkDurationMinutes ?? null,
+          expiresAt: test.expiresAt ?? null,
+          enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+          questionCount: Array.isArray(test.questions) ? test.questions.length : 0,
+          questions: test.questions || [],
+          createdAt: test.createdAt,
+          creatorName: test.creatorName,
+          creatorUsername: test.creatorUsername,
+          creatorUid: test.creatorUid,
+          creatorEmail: test.creatorEmail,
+          submissionCount: subCount,
+          activeLiveCount: activeCount,
+        };
+      })
     );
-  } else if (creatorUid) {
-    tests = tests.filter(t => t.creatorUid === creatorUid);
-  } else {
-    tests = [];
-  }
 
-  const testsList = tests.map(test => {
-    const submissions = submissionsMap.get(test.id) || [];
-    const liveParticipants = liveSessionsMap.get(test.id) || [];
-    return {
-      id: test.id,
-      slug: test.slug || slugifyTitle(test.title),
-      title: test.title,
-      subject: test.subject,
-      instructions: test.instructions,
-      totalMarks: test.totalMarks,
-      timeLimitMinutes: test.timeLimitMinutes,
-      linkDurationMinutes: test.linkDurationMinutes ?? null,
-      expiresAt: test.expiresAt ?? null,
-      enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
-      questionCount: test.questions.length,
-      questions: test.questions,
-      createdAt: test.createdAt,
-      creatorName: test.creatorName,
-      creatorUsername: test.creatorUsername,
-      creatorUid: test.creatorUid,
-      creatorEmail: test.creatorEmail,
-      submissionCount: submissions.length,
-      activeLiveCount: liveParticipants.filter(p => p.status === 'active').length,
-    };
-  });
-  res.json({ tests: testsList });
+    res.json({ tests: enriched });
+  } catch (err: any) {
+    console.warn('GET /api/tests Firestore error:', err?.message || err);
+    res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to load tests.',
+    });
+  }
 });
 
-// 2. Get test by ID or slug for student taking the test (Hides correct answers & model answers)
-app.get('/api/tests/:id/take', (req, res) => {
+// 2. Public: Get test by ID or slug for student taking the test (Hides correct answers & model answers)
+app.get('/api/tests/:id/take', async (req, res) => {
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
+  const test = await findTestInFirestore(id);
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
@@ -1410,8 +1778,7 @@ app.get('/api/tests/:id/take', (req, res) => {
     });
   }
 
-  // Sanitize questions so student cannot cheat by inspecting network payload
-  const sanitizedQuestions = test.questions.map(q => {
+  const sanitizedQuestions = (test.questions || []).map(q => {
     const base = {
       id: q.id,
       type: q.type,
@@ -1430,16 +1797,7 @@ app.get('/api/tests/:id/take', (req, res) => {
       };
     }
 
-    if (q.type === 'true_false') {
-      return {
-        ...base,
-      };
-    }
-
-    // Theory question: do not reveal model answer
-    return {
-      ...base,
-    };
+    return base;
   });
 
   res.json({
@@ -1455,45 +1813,55 @@ app.get('/api/tests/:id/take', (req, res) => {
       enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
       createdAt: test.createdAt,
       totalMarks: test.totalMarks,
-      questionCount: test.questions.length,
+      questionCount: (test.questions || []).length,
       questions: sanitizedQuestions,
     },
   });
 });
 
-// 3. Get complete test details (Teacher view)
-app.get('/api/tests/:id', (req, res) => {
+// 3. Get complete test details with answers (Strictly owning teacher or super-admin)
+app.get('/api/tests/:id', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
+  const test = await findTestInFirestore(id, authResult.idToken);
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
 
+  if (!authResult.isAdmin && test.creatorUid !== authResult.decoded.uid) {
+    return res.status(403).json({ error: 'Permission denied to view full answer key for this test.' });
+  }
+
   res.json({ test });
 });
 
-// 4. Create new test
-app.post('/api/tests', (req, res) => {
-  const body = req.body;
+// 4. Create new test in Firestore (Authenticated teacher only)
+app.post('/api/tests', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
+  const { idToken, decoded } = authResult;
+  const body = req.body || {};
 
   if (!body.title || !body.questions || !Array.isArray(body.questions) || body.questions.length === 0) {
     return res.status(400).json({ error: 'Test must have a title and at least one question.' });
   }
 
-  const testTitle = (body.title || 'Untitled Test').trim();
-  const baseSlug = slugifyTitle(testTitle);
+  const testTitle = String(body.title || 'Untitled Test').trim();
+  const baseSlug = toValidFirestoreId(body.slug || testTitle, 'test');
   let finalSlug = baseSlug;
   let counter = 1;
-  while (Array.from(testsMap.values()).some(t => (t.slug === finalSlug || t.id === finalSlug))) {
+  while (counter < 30) {
+    const existing = await fsGetDoc(`tests/${finalSlug}`, idToken).catch(() => null);
+    if (!existing) break;
     counter++;
-    finalSlug = `${baseSlug}-${counter}`;
+    finalSlug = toValidFirestoreId(`${baseSlug}-${counter}`, 'test');
   }
 
-  // The test ID is literally the clean title slug - NO random characters or timestamps!
   const testId = finalSlug;
-  
-  // Calculate total marks dynamically
   let calculatedTotalMarks = 0;
   const processedQuestions: Question[] = body.questions.map((q: any, index: number) => {
     const marks = Number(q.marks) > 0 ? Number(q.marks) : 1;
@@ -1503,7 +1871,7 @@ app.post('/api/tests', (req, res) => {
       id: q.id || `q_${index + 1}_${Date.now()}`,
       type: q.type,
       questionText: q.questionText || `Question ${index + 1}`,
-      marks: marks,
+      marks,
     };
 
     if (q.type === 'mcq') {
@@ -1519,10 +1887,12 @@ app.post('/api/tests', (req, res) => {
     return baseQuestion;
   });
 
-  // Resolve creatorUsername
-  const rawCreatorUname = body.creatorUsername || body.creatorName || 'instructor';
-  const resolvedCreatorUsername = cleanUsername(rawCreatorUname).toLowerCase();
-  const creatorUid = body.creatorUid || `usr_${resolvedCreatorUsername}`;
+  const rawCreatorUname =
+    body.creatorUsername ||
+    (decoded.email ? decoded.email.split('@')[0] : '') ||
+    body.creatorName ||
+    'instructor';
+  const resolvedCreatorUsername = cleanUsername(String(rawCreatorUname)).toLowerCase();
 
   const createdAtIso = new Date().toISOString();
   const parsedLinkDuration =
@@ -1538,8 +1908,8 @@ app.post('/api/tests', (req, res) => {
     id: testId,
     slug: finalSlug,
     title: testTitle,
-    subject: (body.subject || 'General').trim(),
-    instructions: (body.instructions || '').trim(),
+    subject: String(body.subject || 'General').trim(),
+    instructions: String(body.instructions || '').trim(),
     timeLimitMinutes: body.timeLimitMinutes ? Number(body.timeLimitMinutes) : null,
     linkDurationMinutes: parsedLinkDuration,
     expiresAt: computedExpiresAt,
@@ -1547,76 +1917,92 @@ app.post('/api/tests', (req, res) => {
     questions: processedQuestions,
     totalMarks: calculatedTotalMarks,
     createdAt: createdAtIso,
-    creatorName: (body.creatorName || resolvedCreatorUsername).trim(),
+    creatorName: String(body.creatorName || decoded.name || resolvedCreatorUsername).trim(),
     creatorUsername: resolvedCreatorUsername,
-    creatorUid: creatorUid,
-    creatorEmail: body.creatorEmail || `${resolvedCreatorUsername}@testcraft.ai`,
+    creatorUid: decoded.uid,
+    creatorEmail: String(decoded.email || body.creatorEmail || '').trim(),
   };
 
-  testsMap.set(testId, newTest);
-  submissionsMap.set(testId, []);
-  liveSessionsMap.set(testId, []);
-  persistData();
+  try {
+    const cleanDoc = sanitizeTestDocForRules(newTest);
+    await fsCreateDoc('tests', testId, cleanDoc, idToken);
 
-  logActivity({
-    type: 'test_created',
-    title: `Test Published: "${newTest.title}"`,
-    description: `Created with ${newTest.questions.length} questions (${newTest.totalMarks} marks) in ${newTest.subject}.`,
-    userEmail: newTest.creatorEmail,
-    userName: newTest.creatorName,
-    username: resolvedCreatorUsername,
-    testId: newTest.id,
-    testTitle: newTest.title,
-  });
+    await logActivityToFirestore(
+      {
+        type: 'test_created',
+        title: `Test Published: "${newTest.title}"`,
+        description: `Created with ${newTest.questions.length} questions (${newTest.totalMarks} marks) in ${newTest.subject}.`,
+        actorUid: decoded.uid,
+        userEmail: newTest.creatorEmail,
+        userName: newTest.creatorName,
+        username: resolvedCreatorUsername,
+        testId: newTest.id,
+        testTitle: newTest.title,
+      },
+      idToken
+    );
 
-  res.status(201).json({
-    message: 'Test created successfully',
-    test: newTest,
-  });
+    return res.status(201).json({
+      message: 'Test created successfully',
+      test: newTest,
+    });
+  } catch (err: any) {
+    console.warn('POST /api/tests Firestore error:', err?.message || err);
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to save test to Firestore.',
+    });
+  }
 });
 
-// Update / Edit test (by creator or super admin)
-app.put('/api/tests/:id', (req, res) => {
+// Update / Edit test in Firestore (Owning teacher or super-admin)
+app.put('/api/tests/:id', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
+  const { idToken, decoded, isAdmin } = authResult;
   const { id } = req.params;
-  const existingTest = findTestByIdOrSlug(id);
+  const existingTest = await findTestInFirestore(id, idToken);
   if (!existingTest) {
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  const body = req.body;
-  const requesterEmail = ((req.body.requesterEmail as string) || (req.query.userEmail as string) || (req.headers['x-user-email'] as string) || '').trim().toLowerCase();
-  const isSuperAdminUser = requesterEmail === SUPER_ADMIN_EMAIL.toLowerCase();
-
-  if (!isSuperAdminUser && existingTest.creatorEmail && requesterEmail && existingTest.creatorEmail.toLowerCase() !== requesterEmail) {
+  if (!isAdmin && existingTest.creatorUid !== decoded.uid) {
     return res.status(403).json({ error: 'Permission denied to edit this test' });
   }
 
+  const body = req.body || {};
+  const updated: Test = { ...existingTest };
+
   if (body.title && typeof body.title === 'string') {
-    existingTest.title = body.title.trim();
+    updated.title = body.title.trim();
   }
   if (body.subject !== undefined) {
-    existingTest.subject = String(body.subject).trim();
+    updated.subject = String(body.subject).trim();
   }
   if (body.instructions !== undefined) {
-    existingTest.instructions = String(body.instructions).trim();
+    updated.instructions = String(body.instructions).trim();
   }
   if (body.timeLimitMinutes !== undefined) {
-    existingTest.timeLimitMinutes = body.timeLimitMinutes ? Number(body.timeLimitMinutes) : null;
+    updated.timeLimitMinutes = body.timeLimitMinutes ? Number(body.timeLimitMinutes) : null;
   }
   if (body.enableCompetitiveScoring !== undefined) {
-    existingTest.enableCompetitiveScoring = Boolean(body.enableCompetitiveScoring);
+    updated.enableCompetitiveScoring = Boolean(body.enableCompetitiveScoring);
   }
   if (body.linkDurationMinutes !== undefined) {
-    const mins = body.linkDurationMinutes && Number(body.linkDurationMinutes) > 0 ? Math.min(43200, Math.round(Number(body.linkDurationMinutes))) : null;
-    existingTest.linkDurationMinutes = mins;
-    existingTest.expiresAt = mins !== null
-      ? new Date(Date.parse(existingTest.createdAt) + mins * 60_000).toISOString()
-      : null;
+    const mins =
+      body.linkDurationMinutes && Number(body.linkDurationMinutes) > 0
+        ? Math.min(43200, Math.round(Number(body.linkDurationMinutes)))
+        : null;
+    updated.linkDurationMinutes = mins;
+    updated.expiresAt =
+      mins !== null
+        ? new Date(Date.parse(updated.createdAt) + mins * 60_000).toISOString()
+        : null;
   }
 
   if (Array.isArray(body.questions) && body.questions.length > 0) {
     let calculatedTotal = 0;
-    existingTest.questions = body.questions.map((q: any, idx: number) => {
+    updated.questions = body.questions.map((q: any, idx: number) => {
       const marks = Number(q.marks) > 0 ? Number(q.marks) : 1;
       calculatedTotal += marks;
       const base: Question = {
@@ -1636,67 +2022,142 @@ app.put('/api/tests/:id', (req, res) => {
       }
       return base;
     });
-    existingTest.totalMarks = calculatedTotal;
+    updated.totalMarks = calculatedTotal;
   }
 
-  testsMap.set(existingTest.id, existingTest);
-  persistData();
-  broadcastLiveUpdate(existingTest);
+  try {
+    const cleanDoc = sanitizeTestDocForRules(updated);
+    const updateMask = [
+      'title',
+      'subject',
+      'instructions',
+      'timeLimitMinutes',
+      'linkDurationMinutes',
+      'expiresAt',
+      'enableCompetitiveScoring',
+      'totalMarks',
+      'creatorName',
+      'creatorUsername',
+      'creatorEmail',
+      'questions',
+    ];
+    const patchBody: Record<string, any> = {};
+    updateMask.forEach(k => {
+      patchBody[k] = cleanDoc[k];
+    });
+    await fsPatchDoc(`tests/${existingTest.id}`, patchBody, idToken, updateMask);
+    broadcastLiveUpdate(updated);
 
-  logActivity({
-    type: 'test_updated',
-    title: `Test Updated: "${existingTest.title}"`,
-    description: `Modifications made to test parameters or questions by ${requesterEmail || 'instructor'}.`,
-    userEmail: requesterEmail || existingTest.creatorEmail,
-    testId: existingTest.id,
-    testTitle: existingTest.title,
-  });
+    await logActivityToFirestore(
+      {
+        type: 'test_updated',
+        title: `Test Updated: "${updated.title}"`,
+        description: `Modifications made to test parameters or questions.`,
+        actorUid: decoded.uid,
+        userEmail: decoded.email || updated.creatorEmail,
+        testId: updated.id,
+        testTitle: updated.title,
+      },
+      idToken
+    );
 
-  res.json({ message: 'Test updated successfully', test: existingTest });
+    return res.json({ message: 'Test updated successfully', test: updated });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to update test.',
+    });
+  }
 });
 
-// Delete test and its submissions (by creator)
-app.delete('/api/tests/:id', (req, res) => {
+// Delete test and its subcollection documents (Owning teacher or super-admin)
+app.delete('/api/tests/:id', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
+  const { idToken, decoded, isAdmin } = authResult;
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
+  const test = await findTestInFirestore(id, idToken);
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  testsMap.delete(test.id);
-  submissionsMap.delete(test.id);
-  liveSessionsMap.delete(test.id);
-  persistData();
+  if (!isAdmin && test.creatorUid !== decoded.uid) {
+    return res.status(403).json({ error: 'Permission denied to delete this test.' });
+  }
 
-  res.json({ message: 'Test and associated submissions deleted successfully', deletedId: test.id });
+  try {
+    // Clean up child submissions & live sessions before deleting parent test document
+    const [subs, lives] = await Promise.all([
+      fsListCollection<TestSubmission>(`tests/${test.id}/submissions`, idToken).catch(() => []),
+      fsListCollection<LiveParticipant>(`tests/${test.id}/liveSessions`, idToken).catch(() => []),
+    ]);
+
+    await Promise.allSettled([
+      ...subs.map(s => fsDeleteDoc(`tests/${test.id}/submissions/${s.id}`, idToken)),
+      ...lives.map(l => fsDeleteDoc(`tests/${test.id}/liveSessions/${l.sessionId}`, idToken)),
+    ]);
+
+    await fsDeleteDoc(`tests/${test.id}`, idToken);
+    liveBroadcastCache.delete(test.id);
+
+    await logActivityToFirestore(
+      {
+        type: 'test_deleted',
+        title: `Test Deleted: "${test.title}"`,
+        description: `Removed test ${test.id} and ${subs.length} submission(s).`,
+        actorUid: decoded.uid,
+        userEmail: decoded.email,
+        testId: test.id,
+        testTitle: test.title,
+      },
+      idToken
+    );
+
+    res.json({ message: 'Test and associated submissions deleted successfully', deletedId: test.id });
+  } catch (err: any) {
+    res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to delete test.',
+    });
+  }
 });
 
-// Import or sync a test from link payload (useful across multiple container instances or dev/pre sync)
-app.post('/api/tests/import', (req, res) => {
-  const { test } = req.body;
-  if (!test || !test.id || !test.questions) {
+// Import / sync a test to Firestore (Authenticated teacher only)
+app.post('/api/tests/import', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
+  const { test } = req.body || {};
+  if (!test || !test.id || !Array.isArray(test.questions) || test.questions.length === 0) {
     return res.status(400).json({ error: 'Invalid test payload' });
   }
 
-  if (!test.slug) {
-    test.slug = slugifyTitle(test.title || test.id);
+  const testDocId = toValidFirestoreId(test.slug || test.id || test.title, 'test');
+  const existing = await fsGetDoc<Test>(`tests/${testDocId}`, authResult.idToken).catch(() => null);
+  if (existing) {
+    return res.json({ message: 'Test already exists in Firestore', test: existing });
   }
 
-  if (!testsMap.has(test.id)) {
-    testsMap.set(test.id, test);
-    if (!submissionsMap.has(test.id)) {
-      submissionsMap.set(test.id, []);
-    }
-    persistData();
+  const prepared: Test = {
+    ...test,
+    id: testDocId,
+    slug: testDocId,
+    creatorUid: authResult.decoded.uid,
+    creatorEmail: authResult.decoded.email || test.creatorEmail,
+  };
+  try {
+    await fsCreateDoc('tests', testDocId, sanitizeTestDocForRules(prepared), authResult.idToken);
+    return res.json({ message: 'Test imported successfully', test: prepared });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to import test.',
+    });
   }
-
-  res.json({ message: 'Test imported successfully', test: testsMap.get(test.id) });
 });
 
-// 5. Check if student already attempted this test (one attempt rule + expiry check)
-app.get('/api/tests/:id/check-student', (req, res) => {
+// 5. Public: Check if student already attempted this test (deterministic Firestore ID check + expiry check)
+app.get('/api/tests/:id/check-student', async (req, res) => {
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
+  const test = await findTestInFirestore(id);
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -1709,16 +2170,16 @@ app.get('/api/tests/:id/check-student', (req, res) => {
     });
   }
 
-  const name = ((req.query.name as string) || '').trim().toLowerCase();
-  const rollNo = ((req.query.rollNo as string) || '').trim().toLowerCase();
+  const name = ((req.query.name as string) || '').trim();
+  const rollNo = ((req.query.rollNo as string) || '').trim();
+  if (!name && !rollNo) {
+    return res.json({ hasAttempted: false });
+  }
 
-  const submissions = submissionsMap.get(test.id) || [];
-  const existing = submissions.find(s => {
-    const matchName = name && s.studentName.trim().toLowerCase() === name;
-    const matchRoll = rollNo && s.studentIdentifier && s.studentIdentifier.trim().toLowerCase() === rollNo;
-    return matchName || matchRoll;
-  });
-
+  const attemptId = getDeterministicAttemptId(test.id, name, rollNo);
+  const existing = await fsGetDoc<TestSubmission>(
+    `tests/${test.id}/submissions/${attemptId}`
+  ).catch(() => null);
   if (existing) {
     return res.json({
       hasAttempted: true,
@@ -1727,17 +2188,46 @@ app.get('/api/tests/:id/check-student', (req, res) => {
     });
   }
 
+  if (rollNo && name) {
+    const nameOnlyId = getDeterministicAttemptId(test.id, name, '');
+    const nameExisting = await fsGetDoc<TestSubmission>(
+      `tests/${test.id}/submissions/${nameOnlyId}`
+    ).catch(() => null);
+    if (nameExisting) {
+      return res.json({
+        hasAttempted: true,
+        submissionId: nameExisting.id,
+        submittedAt: nameExisting.submittedAt,
+      });
+    }
+  }
+
   res.json({ hasAttempted: false });
 });
 
 // LIVE PARTICIPANT MONITOR & REAL-TIME RANKING ENDPOINTS
-app.get('/api/tests/:id/live', (req, res) => {
+app.get('/api/tests/:id/live', async (req, res) => {
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
+  const idToken = extractBearerToken(req);
+  const test = await findTestInFirestore(id, idToken);
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
-  const participants = getRankedLiveSnapshot(test);
+
+  let firestoreSessions: LiveParticipant[] = [];
+  let submissions: TestSubmission[] = [];
+  if (idToken) {
+    try {
+      [firestoreSessions, submissions] = await Promise.all([
+        fsListCollection<LiveParticipant>(`tests/${test.id}/liveSessions`, idToken),
+        fsListCollection<TestSubmission>(`tests/${test.id}/submissions`, idToken),
+      ]);
+    } catch {
+      // Unauthorized or offline -> fallback cleanly to ephemeral cache
+    }
+  }
+
+  const participants = mergeRankedLiveSnapshot(test, firestoreSessions, submissions);
   res.json({
     testId: test.id,
     title: test.title,
@@ -1749,10 +2239,10 @@ app.get('/api/tests/:id/live', (req, res) => {
   });
 });
 
-app.get('/api/tests/:id/live/stream', (req, res) => {
+app.get('/api/tests/:id/live/stream', async (req, res) => {
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
-  const channelKey = test ? test.id : slugifyTitle(id);
+  const test = await findTestInFirestore(id);
+  const channelKey = test ? test.id : toValidFirestoreId(id, 'test');
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -1767,7 +2257,7 @@ app.get('/api/tests/:id/live/stream', (req, res) => {
   set.add(res);
 
   if (test) {
-    const participants = getRankedLiveSnapshot(test);
+    const participants = liveBroadcastCache.get(test.id) || [];
     res.write(
       `event: snapshot\ndata: ${JSON.stringify({
         testId: test.id,
@@ -1795,17 +2285,9 @@ app.get('/api/tests/:id/live/stream', (req, res) => {
   });
 });
 
-app.post('/api/tests/:id/live/join', (req, res) => {
+app.post('/api/tests/:id/live/join', async (req, res) => {
   const { id } = req.params;
-  let test = findTestByIdOrSlug(id);
-
-  if (!test && req.body?.test?.questions) {
-    const imported: Test = req.body.test;
-    if (!imported.slug) imported.slug = slugifyTitle(imported.title || imported.id || id);
-    if (!imported.id) imported.id = imported.slug;
-    testsMap.set(imported.id, imported);
-    test = imported;
-  }
+  const test = await findTestInFirestore(id);
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
@@ -1836,47 +2318,54 @@ app.post('/api/tests/:id/live/join', (req, res) => {
       : getEmojiForGender(studentGender);
 
   const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
-  const list = [...(liveSessionsMap.get(test.id) || [])];
   const nowIso = new Date().toISOString();
-  let session = list.find(p => p.sessionId === sessionId);
 
-  if (!session) {
-    session = {
-      sessionId,
-      testId: test.id,
-      studentName,
-      studentIdentifier,
-      studentGender,
-      avatarEmoji,
-      status: 'active',
-      currentQuestionIndex: 0,
-      totalQuestions: (test.questions || []).length || 1,
-      answeredCount: 0,
-      answeredQuestionIds: [],
-      questionAnswerTimes: {},
-      accuracyScore: 0,
-      maxScore: test.totalMarks || 1,
-      accuracyPercentage: 0,
-      competitionScore: 0,
-      rankByAccuracy: 1,
-      rankByCompetition: 1,
-      tabSwitchCount: 0,
-      startedAt: nowIso,
-      lastUpdatedAt: nowIso,
-    };
-    list.push(session);
-  } else {
-    session.studentGender = studentGender;
-    session.avatarEmoji = avatarEmoji;
-    session.lastUpdatedAt = nowIso;
-  }
+  const existingFs = await fsGetDoc<LiveParticipant>(
+    `tests/${test.id}/liveSessions/${sessionId}`
+  ).catch(() => null);
+  const existingCached = (liveBroadcastCache.get(test.id) || []).find(
+    p => p.sessionId === sessionId
+  );
+  const prev = existingFs || existingCached;
 
-  liveSessionsMap.set(test.id, rankLiveParticipants(list));
-  persistData();
-  broadcastLiveUpdate(test);
+  const session: LiveParticipant = prev
+    ? {
+        ...prev,
+        studentGender,
+        avatarEmoji,
+        lastUpdatedAt: nowIso,
+      }
+    : {
+        sessionId,
+        testId: test.id,
+        studentName,
+        studentIdentifier,
+        studentGender,
+        avatarEmoji,
+        status: 'active',
+        currentQuestionIndex: 0,
+        totalQuestions: (test.questions || []).length || 1,
+        answeredCount: 0,
+        answeredQuestionIds: [],
+        questionAnswerTimes: {},
+        accuracyScore: 0,
+        maxScore: test.totalMarks || 1,
+        accuracyPercentage: 0,
+        competitionScore: 0,
+        rankByAccuracy: 1,
+        rankByCompetition: 1,
+        tabSwitchCount: 0,
+        startedAt: nowIso,
+        lastUpdatedAt: nowIso,
+      };
 
-  const ranked = getRankedLiveSnapshot(test);
+  const ranked = upsertEphemeralLiveSession(test, session);
   const updated = ranked.find(p => p.sessionId === sessionId) || session;
+
+  persistLiveSessionToFirestore(test, updated).catch(err =>
+    console.warn('Live join Firestore persist warning:', err?.message || err)
+  );
+  broadcastLiveUpdate(test);
 
   return res.json({
     participant: updated,
@@ -1886,9 +2375,9 @@ app.post('/api/tests/:id/live/join', (req, res) => {
   });
 });
 
-app.post('/api/tests/:id/live/progress', (req, res) => {
+app.post('/api/tests/:id/live/progress', async (req, res) => {
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
+  const test = await findTestInFirestore(id);
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -1900,43 +2389,47 @@ app.post('/api/tests/:id/live/progress', (req, res) => {
   }
 
   const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
-  const list = [...(liveSessionsMap.get(test.id) || [])];
   const nowIso = new Date().toISOString();
-  let session = list.find(p => p.sessionId === sessionId);
+  const existingFs = await fsGetDoc<LiveParticipant>(
+    `tests/${test.id}/liveSessions/${sessionId}`
+  ).catch(() => null);
+  const existingCached = (liveBroadcastCache.get(test.id) || []).find(
+    p => p.sessionId === sessionId
+  );
+  const prev = existingFs || existingCached;
 
-  if (!session) {
-    const heur = inferGenderHeuristic(studentName);
-    const gender: StudentGender =
-      req.body?.studentGender === 'boy' || req.body?.studentGender === 'girl' || req.body?.studentGender === 'neutral'
-        ? req.body.studentGender
-        : heur.gender;
-    session = {
-      sessionId,
-      testId: test.id,
-      studentName,
-      studentIdentifier,
-      studentGender: gender,
-      avatarEmoji: req.body?.avatarEmoji || getEmojiForGender(gender),
-      status: 'active',
-      currentQuestionIndex: 0,
-      totalQuestions: (test.questions || []).length || 1,
-      answeredCount: 0,
-      answeredQuestionIds: [],
-      questionAnswerTimes: {},
-      accuracyScore: 0,
-      maxScore: test.totalMarks || 1,
-      accuracyPercentage: 0,
-      competitionScore: 0,
-      rankByAccuracy: 1,
-      rankByCompetition: 1,
-      tabSwitchCount: 0,
-      startedAt: nowIso,
-      lastUpdatedAt: nowIso,
-    };
-    list.push(session);
-  }
+  const heur = inferGenderHeuristic(studentName);
+  const gender: StudentGender =
+    req.body?.studentGender === 'boy' || req.body?.studentGender === 'girl' || req.body?.studentGender === 'neutral'
+      ? req.body.studentGender
+      : prev?.studentGender || heur.gender;
 
-  // Build answer map cleanly without leaking answer keys back
+  const session: LiveParticipant = prev
+    ? { ...prev }
+    : {
+        sessionId,
+        testId: test.id,
+        studentName,
+        studentIdentifier,
+        studentGender: gender,
+        avatarEmoji: req.body?.avatarEmoji || getEmojiForGender(gender),
+        status: 'active',
+        currentQuestionIndex: 0,
+        totalQuestions: (test.questions || []).length || 1,
+        answeredCount: 0,
+        answeredQuestionIds: [],
+        questionAnswerTimes: {},
+        accuracyScore: 0,
+        maxScore: test.totalMarks || 1,
+        accuracyPercentage: 0,
+        competitionScore: 0,
+        rankByAccuracy: 1,
+        rankByCompetition: 1,
+        tabSwitchCount: 0,
+        startedAt: nowIso,
+        lastUpdatedAt: nowIso,
+      };
+
   const answersMap = new Map<string, any>();
   const rawAnswers = req.body?.answers;
   if (Array.isArray(rawAnswers)) {
@@ -2003,12 +2496,13 @@ app.post('/api/tests/:id/live/progress', (req, res) => {
   session.competitionScore = compScore;
   session.lastUpdatedAt = nowIso;
 
-  liveSessionsMap.set(test.id, rankLiveParticipants(list));
-  persistData();
-  broadcastLiveUpdate(test);
-
-  const ranked = getRankedLiveSnapshot(test);
+  const ranked = upsertEphemeralLiveSession(test, session);
   const updated = ranked.find(p => p.sessionId === sessionId) || session;
+
+  persistLiveSessionToFirestore(test, updated).catch(err =>
+    console.warn('Live progress Firestore persist warning:', err?.message || err)
+  );
+  broadcastLiveUpdate(test);
 
   return res.json({
     sessionId: updated.sessionId,
@@ -2020,9 +2514,9 @@ app.post('/api/tests/:id/live/progress', (req, res) => {
   });
 });
 
-app.post('/api/tests/:id/live/tab-switch', (req, res) => {
+app.post('/api/tests/:id/live/tab-switch', async (req, res) => {
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
+  const test = await findTestInFirestore(id);
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -2034,11 +2528,17 @@ app.post('/api/tests/:id/live/tab-switch', (req, res) => {
   }
 
   const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
-  const list = [...(liveSessionsMap.get(test.id) || [])];
   const nowIso = new Date().toISOString();
-  let session = list.find(p => p.sessionId === sessionId);
+  const existingFs = await fsGetDoc<LiveParticipant>(
+    `tests/${test.id}/liveSessions/${sessionId}`
+  ).catch(() => null);
+  const existingCached = (liveBroadcastCache.get(test.id) || []).find(
+    p => p.sessionId === sessionId
+  );
+  const prev = existingFs || existingCached;
 
-  if (!session) {
+  let session: LiveParticipant;
+  if (!prev) {
     const heur = inferGenderHeuristic(studentName);
     session = {
       sessionId,
@@ -2059,24 +2559,28 @@ app.post('/api/tests/:id/live/tab-switch', (req, res) => {
       competitionScore: 0,
       rankByAccuracy: 1,
       rankByCompetition: 1,
-      tabSwitchCount: 1,
+      tabSwitchCount: Math.max(1, Number(req.body?.tabSwitchCount) || 1),
       lastTabSwitchAt: nowIso,
       startedAt: nowIso,
       lastUpdatedAt: nowIso,
     };
-    list.push(session);
   } else {
     const requestedCount = Number(req.body?.tabSwitchCount);
-    session.tabSwitchCount =
-      Number.isFinite(requestedCount) && requestedCount > session.tabSwitchCount
-        ? requestedCount
-        : (session.tabSwitchCount || 0) + 1;
-    session.lastTabSwitchAt = nowIso;
-    session.lastUpdatedAt = nowIso;
+    session = {
+      ...prev,
+      tabSwitchCount:
+        Number.isFinite(requestedCount) && requestedCount > prev.tabSwitchCount
+          ? requestedCount
+          : (prev.tabSwitchCount || 0) + 1,
+      lastTabSwitchAt: nowIso,
+      lastUpdatedAt: nowIso,
+    };
   }
 
-  liveSessionsMap.set(test.id, rankLiveParticipants(list));
-  persistData();
+  upsertEphemeralLiveSession(test, session);
+  persistLiveSessionToFirestore(test, session).catch(err =>
+    console.warn('Live tab-switch Firestore persist warning:', err?.message || err)
+  );
   broadcastLiveUpdate(test);
 
   return res.json({
@@ -2086,26 +2590,10 @@ app.post('/api/tests/:id/live/tab-switch', (req, res) => {
   });
 });
 
-// 6. Submit student test and perform automatic + AI grading
+// 6. Submit student test and perform automatic + Gemini AI grading -> persist in Firestore
 app.post('/api/tests/:id/submit', async (req, res) => {
   const { id } = req.params;
-  let test = findTestByIdOrSlug(id);
-
-  if (!test && req.body && req.body.test && Array.isArray(req.body.test.questions)) {
-    const importedTest: Test = req.body.test;
-    if (!importedTest.slug) {
-      importedTest.slug = slugifyTitle(importedTest.title || importedTest.id || id);
-    }
-    if (!importedTest.id) {
-      importedTest.id = importedTest.slug;
-    }
-    testsMap.set(importedTest.id, importedTest);
-    if (!submissionsMap.has(importedTest.id)) {
-      submissionsMap.set(importedTest.id, []);
-    }
-    persistData();
-    test = importedTest;
-  }
+  const test = await findTestInFirestore(id);
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
@@ -2132,35 +2620,44 @@ app.post('/api/tests/:id/submit', async (req, res) => {
     studentAvatarEmoji,
     tabSwitchCount,
     questionAnswerTimes,
-  } = req.body;
+  } = req.body || {};
 
-  if (!studentName || !studentName.trim()) {
+  if (!studentName || !String(studentName).trim()) {
     return res.status(400).json({ error: 'Student name is required' });
   }
 
-  const existingSubmissions = submissionsMap.get(test.id) || [];
-  const normalizedName = studentName.trim().toLowerCase();
-  const normalizedRoll = (studentIdentifier || '').trim().toLowerCase();
+  const cleanStudentName = String(studentName).trim();
+  const cleanStudentRoll = String(studentIdentifier || '').trim();
+  const deterministicId = getDeterministicAttemptId(test.id, cleanStudentName, cleanStudentRoll);
 
-  // Enforce one attempt per student (by name or roll number)
-  const priorSubmission = existingSubmissions.find(s => {
-    const matchName = s.studentName.trim().toLowerCase() === normalizedName;
-    const matchRoll = normalizedRoll && s.studentIdentifier && s.studentIdentifier.trim().toLowerCase() === normalizedRoll;
-    return matchName || matchRoll;
-  });
-
-  if (priorSubmission) {
+  // Enforce single attempt in Firestore before AI grading
+  const existingPrior = await fsGetDoc<TestSubmission>(
+    `tests/${test.id}/submissions/${deterministicId}`
+  ).catch(() => null);
+  if (existingPrior) {
     return res.status(409).json({
       error: 'You have already submitted this test. Each individual can only perform this test once.',
-      priorSubmissionId: priorSubmission.id,
+      priorSubmissionId: existingPrior.id,
     });
   }
 
-  // Answer map for quick lookup
+  if (cleanStudentRoll) {
+    const nameOnlyId = getDeterministicAttemptId(test.id, cleanStudentName, '');
+    const priorByName = await fsGetDoc<TestSubmission>(
+      `tests/${test.id}/submissions/${nameOnlyId}`
+    ).catch(() => null);
+    if (priorByName) {
+      return res.status(409).json({
+        error: 'You have already submitted this test. Each individual can only perform this test once.',
+        priorSubmissionId: priorByName.id,
+      });
+    }
+  }
+
   const studentAnswersMap = new Map<string, any>();
   if (Array.isArray(answers)) {
     answers.forEach((ans: any) => {
-      studentAnswersMap.set(ans.questionId, ans);
+      if (ans?.questionId) studentAnswersMap.set(ans.questionId, ans);
     });
   } else if (answers && typeof answers === 'object') {
     Object.entries(answers).forEach(([qId, val]: [string, any]) => {
@@ -2179,7 +2676,7 @@ app.post('/api/tests/:id/submit', async (req, res) => {
   const evaluations: QuestionEvaluation[] = [];
   let totalScore = 0;
 
-  for (const question of test.questions) {
+  for (const question of test.questions || []) {
     const studentAns = studentAnswersMap.get(question.id);
 
     if (question.type === 'mcq') {
@@ -2193,47 +2690,31 @@ app.post('/api/tests/:id/submit', async (req, res) => {
         })
       );
 
-      const studentAnswerText = selectedIds
-        .map(oid => optionsMap.get(oid) || oid)
-        .join(', ') || 'No option selected';
-
-      const correctAnswerText = correctIds
-        .map(oid => optionsMap.get(oid) || oid)
-        .join(', ');
+      const studentAnswerText =
+        selectedIds.map(oid => optionsMap.get(oid) || oid).join(', ') || 'No option selected';
+      const correctAnswerText = correctIds.map(oid => optionsMap.get(oid) || oid).join(', ');
 
       const correctCount = correctIds.length;
       let marksAwarded = 0;
       let status: 'correct' | 'partial' | 'wrong' = 'wrong';
 
       if (correctCount === 1) {
-        // Single correct MCQ
         if (selectedIds.length === 1 && selectedIds[0] === correctIds[0]) {
           marksAwarded = question.marks;
           status = 'correct';
-        } else {
-          marksAwarded = 0;
-          status = 'wrong';
         }
       } else {
-        // Multiple correct options (e.g. 2 correct)
-        const correctSelected = selectedIds.filter(id => correctIds.includes(id)).length;
-        const incorrectSelected = selectedIds.filter(id => !correctIds.includes(id)).length;
+        const correctSelected = selectedIds.filter(oid => correctIds.includes(oid)).length;
+        const incorrectSelected = selectedIds.filter(oid => !correctIds.includes(oid)).length;
 
         if (correctSelected === correctCount && incorrectSelected === 0) {
           marksAwarded = question.marks;
           status = 'correct';
         } else if (correctSelected > 0 && incorrectSelected <= 1) {
-          // Check partial marking setting
           if (question.partialMarkingRule === 'half') {
-            marksAwarded = Math.round((question.marks * 0.5) * 10) / 10;
+            marksAwarded = Math.round(question.marks * 0.5 * 10) / 10;
             status = 'partial';
-          } else {
-            marksAwarded = 0;
-            status = 'wrong';
           }
-        } else {
-          marksAwarded = 0;
-          status = 'wrong';
         }
       }
 
@@ -2251,13 +2732,12 @@ app.post('/api/tests/:id/submit', async (req, res) => {
     } else if (question.type === 'true_false') {
       const selectedBool = studentAns?.selectedBoolean;
       const correctBool = question.correctBoolean;
-
-      const studentAnswerText = selectedBool === true ? 'True' : selectedBool === false ? 'False' : 'No answer';
+      const studentAnswerText =
+        selectedBool === true ? 'True' : selectedBool === false ? 'False' : 'No answer';
       const correctAnswerText = correctBool === true ? 'True' : 'False';
 
       let marksAwarded = 0;
       let status: 'correct' | 'partial' | 'wrong' = 'wrong';
-
       if (selectedBool === correctBool) {
         marksAwarded = question.marks;
         status = 'correct';
@@ -2307,10 +2787,8 @@ app.post('/api/tests/:id/submit', async (req, res) => {
     }
   }
 
-  // Calculate percentage and grade
   const maxScore = test.totalMarks || 1;
   const percentage = Math.round((totalScore / maxScore) * 100);
-
   let grade = 'F';
   if (percentage >= 90) grade = 'A+';
   else if (percentage >= 80) grade = 'A';
@@ -2319,10 +2797,9 @@ app.post('/api/tests/:id/submit', async (req, res) => {
   else if (percentage >= 50) grade = 'D';
 
   const passed = percentage >= 50;
-  const submissionId = 'sub-' + Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 6);
   const roundedScore = Math.round(totalScore * 10) / 10;
 
-  const heur = inferGenderHeuristic(studentName);
+  const heur = inferGenderHeuristic(cleanStudentName);
   const resolvedGender: StudentGender =
     studentGender === 'boy' || studentGender === 'girl' || studentGender === 'neutral'
       ? studentGender
@@ -2336,7 +2813,7 @@ app.post('/api/tests/:id/submit', async (req, res) => {
     questionAnswerTimes && typeof questionAnswerTimes === 'object' ? questionAnswerTimes : {};
 
   const competitionScore = computeCompetitionScore({
-    questions: test.questions,
+    questions: test.questions || [],
     evaluations,
     totalAccuracyScore: roundedScore,
     maxScore: test.totalMarks,
@@ -2345,180 +2822,225 @@ app.post('/api/tests/:id/submit', async (req, res) => {
     timeLimitMinutes: test.timeLimitMinutes,
   });
 
-  const liveSessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
-  const liveList = [...(liveSessionsMap.get(test.id) || [])];
-  const matchedLive = liveList.find(p => p.sessionId === liveSessionId);
+  const liveSessionId = makeParticipantSessionId(test.id, cleanStudentName, cleanStudentRoll);
+  const existingLive = await fsGetDoc<LiveParticipant>(
+    `tests/${test.id}/liveSessions/${liveSessionId}`
+  ).catch(() => null);
+  const cachedLive = (liveBroadcastCache.get(test.id) || []).find(
+    p => p.sessionId === liveSessionId
+  );
+  const matchedLive = existingLive || cachedLive;
+
   const finalTabSwitches = Math.max(
     Number(tabSwitchCount) || 0,
     matchedLive?.tabSwitchCount || 0
   );
 
+  const submittedAt = new Date().toISOString();
   const submission: TestSubmission = {
-    id: submissionId,
+    id: deterministicId,
     testId: test.id,
     testTitle: test.title,
     subject: test.subject,
-    studentName: studentName.trim(),
-    studentIdentifier: (studentIdentifier || '').trim(),
+    studentName: cleanStudentName,
+    studentIdentifier: cleanStudentRoll,
     studentGender: resolvedGender,
     studentAvatarEmoji: resolvedAvatarEmoji,
-    submittedAt: new Date().toISOString(),
+    submittedAt,
     timeSpentSeconds: Number(timeSpentSeconds) || 0,
     totalScore: roundedScore,
     maxScore: test.totalMarks,
     percentage,
     grade,
     passed,
+    accuracyRank: 1,
     competitionScore,
+    competitionRank: 1,
     tabSwitchCount: finalTabSwitches,
     questionAnswerTimes: safeAnswerTimes,
     evaluations,
   };
 
-  existingSubmissions.push(submission);
-  const rankedSubmissions = rankSubmissionsList(existingSubmissions);
-  submissionsMap.set(test.id, rankedSubmissions);
-  const finalSubmission = rankedSubmissions.find(s => s.id === submissionId) || submission;
-
-  // Update live session record to submitted with final official accuracy + competition scores
-  if (matchedLive) {
-    matchedLive.status = 'submitted';
-    matchedLive.accuracyScore = finalSubmission.totalScore;
-    matchedLive.accuracyPercentage = finalSubmission.percentage;
-    matchedLive.competitionScore = finalSubmission.competitionScore ?? competitionScore;
-    matchedLive.tabSwitchCount = finalTabSwitches;
-    matchedLive.submittedAt = finalSubmission.submittedAt;
-    matchedLive.lastUpdatedAt = finalSubmission.submittedAt;
-    matchedLive.currentQuestionIndex = Math.max(0, test.questions.length - 1);
-    matchedLive.answeredCount = test.questions.length;
-  } else {
-    liveList.push({
-      sessionId: liveSessionId,
-      testId: test.id,
-      studentName: finalSubmission.studentName,
-      studentIdentifier: finalSubmission.studentIdentifier,
-      studentGender: resolvedGender,
-      avatarEmoji: resolvedAvatarEmoji,
-      status: 'submitted',
-      currentQuestionIndex: Math.max(0, test.questions.length - 1),
-      totalQuestions: test.questions.length || 1,
-      answeredCount: test.questions.length,
-      answeredQuestionIds: test.questions.map(q => q.id),
-      questionAnswerTimes: safeAnswerTimes,
-      accuracyScore: finalSubmission.totalScore,
-      maxScore: finalSubmission.maxScore,
-      accuracyPercentage: finalSubmission.percentage,
-      competitionScore: finalSubmission.competitionScore ?? competitionScore,
-      rankByAccuracy: finalSubmission.accuracyRank || 1,
-      rankByCompetition: finalSubmission.competitionRank || 1,
-      tabSwitchCount: finalTabSwitches,
-      startedAt: finalSubmission.submittedAt,
-      lastUpdatedAt: finalSubmission.submittedAt,
-      submittedAt: finalSubmission.submittedAt,
+  try {
+    const cleanSubDoc = sanitizeSubmissionDocForRules(
+      submission,
+      test.id,
+      deterministicId,
+      test.creatorUid
+    );
+    await fsCreateDoc(`tests/${test.id}/submissions`, deterministicId, cleanSubDoc);
+  } catch (err: any) {
+    if (err instanceof FirestoreHttpError && err.status === 409) {
+      return res.status(409).json({
+        error: 'You have already submitted this test. Each individual can only perform this test once.',
+        priorSubmissionId: deterministicId,
+      });
+    }
+    console.warn('POST /api/tests/:id/submit Firestore error:', err?.message || err);
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to save graded submission.',
     });
   }
-  liveSessionsMap.set(test.id, rankLiveParticipants(liveList));
 
-  persistData();
+  const finalLive: LiveParticipant = {
+    sessionId: liveSessionId,
+    testId: test.id,
+    studentName: submission.studentName,
+    studentIdentifier: submission.studentIdentifier,
+    studentGender: resolvedGender,
+    avatarEmoji: resolvedAvatarEmoji,
+    status: 'submitted',
+    currentQuestionIndex: Math.max(0, (test.questions || []).length - 1),
+    totalQuestions: (test.questions || []).length || 1,
+    answeredCount: (test.questions || []).length,
+    answeredQuestionIds: (test.questions || []).map(q => q.id),
+    questionAnswerTimes: safeAnswerTimes,
+    accuracyScore: submission.totalScore,
+    maxScore: submission.maxScore,
+    accuracyPercentage: submission.percentage,
+    competitionScore: submission.competitionScore ?? competitionScore,
+    rankByAccuracy: submission.accuracyRank || 1,
+    rankByCompetition: submission.competitionRank || 1,
+    tabSwitchCount: finalTabSwitches,
+    startedAt: matchedLive?.startedAt || submittedAt,
+    lastUpdatedAt: submittedAt,
+    submittedAt,
+  };
+
+  upsertEphemeralLiveSession(test, finalLive);
+  persistLiveSessionToFirestore(test, finalLive).catch(err =>
+    console.warn('Post-submit live session update warning:', err?.message || err)
+  );
   broadcastLiveUpdate(test);
 
-  logActivity({
+  logActivityToFirestore({
     type: 'submission_received',
-    title: `Submission Graded: ${finalSubmission.studentName}`,
-    description: `Scored ${finalSubmission.totalScore}/${finalSubmission.maxScore} (${finalSubmission.percentage}% - Grade ${finalSubmission.grade}) on "${finalSubmission.testTitle}".`,
-    userName: finalSubmission.studentName,
+    title: `Submission Graded: ${submission.studentName}`,
+    description: `Scored ${submission.totalScore}/${submission.maxScore} (${submission.percentage}% - Grade ${submission.grade}) on "${submission.testTitle}".`,
+    userName: submission.studentName,
     testId: test.id,
     testTitle: test.title,
-    score: finalSubmission.totalScore,
-    maxScore: finalSubmission.maxScore,
-    grade: finalSubmission.grade,
-    metadata: {
-      passed: finalSubmission.passed,
-      rollNo: finalSubmission.studentIdentifier,
-    },
-  });
+    score: submission.totalScore,
+    maxScore: submission.maxScore,
+    grade: submission.grade,
+  }).catch(() => {});
 
   res.status(201).json({
     message: 'Test submitted and graded successfully',
-    submission: finalSubmission,
+    submission,
   });
 });
 
-// 7. Get submissions for a test (Teacher dashboard)
-app.get('/api/tests/:id/submissions', (req, res) => {
+// 7. Get submissions for a test (Owning teacher or super-admin)
+app.get('/api/tests/:id/submissions', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
   const { id } = req.params;
-  const test = findTestByIdOrSlug(id);
-  const targetSlug = slugifyTitle(decodeURIComponent(id));
-
-  const combinedMap = new Map<string, TestSubmission>();
-
-  if (test) {
-    const directSubs = submissionsMap.get(test.id) || [];
-    directSubs.forEach(s => combinedMap.set(s.id, s));
+  const test = await findTestInFirestore(id, authResult.idToken);
+  if (!test) {
+    return res.status(404).json({ error: 'Test not found' });
+  }
+  if (!authResult.isAdmin && test.creatorUid !== authResult.decoded.uid) {
+    return res.status(403).json({ error: 'Permission denied to view submissions for this test.' });
   }
 
-  const byRawId = submissionsMap.get(id) || submissionsMap.get(targetSlug) || [];
-  byRawId.forEach(s => combinedMap.set(s.id, s));
-
-  for (const [key, subsList] of submissionsMap.entries()) {
-    if (slugifyTitle(key) === targetSlug || (test && slugifyTitle(key) === slugifyTitle(test.title))) {
-      subsList.forEach(s => combinedMap.set(s.id, s));
-    } else {
-      subsList.forEach(s => {
-        if (
-          slugifyTitle(s.testId || '') === targetSlug ||
-          slugifyTitle(s.testTitle || '') === targetSlug ||
-          (test && slugifyTitle(s.testTitle || '') === slugifyTitle(test.title))
-        ) {
-          combinedMap.set(s.id, s);
-        }
-      });
-    }
+  try {
+    const subs = await fsListCollection<TestSubmission>(
+      `tests/${test.id}/submissions`,
+      authResult.idToken
+    );
+    res.json({ submissions: rankSubmissionsList(subs) });
+  } catch (err: any) {
+    res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to load submissions.',
+    });
   }
-
-  const list = Array.from(combinedMap.values());
-  res.json({ submissions: rankSubmissionsList(list) });
 });
 
-// Sync a client-graded or cloud-fetched submission to the server
-app.post('/api/submissions/sync', (req, res) => {
-  const { testId, submission, test } = req.body;
+// Sync a client-graded submission to Firestore (create-only if missing)
+app.post('/api/submissions/sync', async (req, res) => {
+  const { testId, submission } = req.body || {};
   if (!submission || !submission.id || !submission.studentName) {
     return res.status(400).json({ error: 'Invalid submission payload' });
   }
 
-  if (test && test.id && Array.isArray(test.questions) && !testsMap.has(test.id)) {
-    testsMap.set(test.id, test);
+  const matchedTest = await findTestInFirestore(testId || submission.testId || submission.testTitle || '');
+  if (!matchedTest) {
+    return res.status(404).json({ error: 'Parent test not found in Firestore' });
   }
 
-  const matchedTest = findTestByIdOrSlug(testId || submission.testId || submission.testTitle || '');
-  const targetKey = matchedTest ? matchedTest.id : slugifyTitle(testId || submission.testId || 'test');
-
-  const existing = submissionsMap.get(targetKey) || [];
-  const alreadyExists = existing.some(
-    s =>
-      s.id === submission.id ||
-      (s.studentName.trim().toLowerCase() === submission.studentName.trim().toLowerCase() &&
-        slugifyTitle(s.testId || '') === slugifyTitle(submission.testId || ''))
+  const deterministicId = getDeterministicAttemptId(
+    matchedTest.id,
+    submission.studentName,
+    submission.studentIdentifier
   );
 
-  if (!alreadyExists) {
-    existing.push(submission);
-    submissionsMap.set(targetKey, existing);
-    persistData();
+  try {
+    const cleanSubDoc = sanitizeSubmissionDocForRules(
+      submission,
+      matchedTest.id,
+      deterministicId,
+      matchedTest.creatorUid
+    );
+    await fsCreateDoc(`tests/${matchedTest.id}/submissions`, deterministicId, cleanSubDoc);
+    return res.json({ success: true, syncedId: deterministicId });
+  } catch (err: any) {
+    if (err instanceof FirestoreHttpError && err.status === 409) {
+      return res.json({ success: true, alreadyExists: true, syncedId: deterministicId });
+    }
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to sync submission.',
+    });
   }
-
-  res.json({ success: true, submissionsCount: existing.length });
 });
 
-// 8. Get individual submission report by ID
-app.get('/api/submissions/:submissionId', (req, res) => {
+// 8. Get individual submission report by ID (requires ?testId=... or signed-in owner token)
+app.get('/api/submissions/:submissionId', async (req, res) => {
   const { submissionId } = req.params;
+  const queryTestId = ((req.query.testId as string) || '').trim();
 
-  for (const subs of submissionsMap.values()) {
-    const found = subs.find(s => s.id === submissionId);
-    if (found) {
-      return res.json({ submission: found });
+  if (queryTestId) {
+    const testDocId = toValidFirestoreId(queryTestId, 'test');
+    const cleanSubId = toValidFirestoreId(submissionId, '');
+    if (cleanSubId) {
+      const direct = await fsGetDoc<TestSubmission>(
+        `tests/${testDocId}/submissions/${cleanSubId}`
+      ).catch(() => null);
+      if (direct) {
+        return res.json({ submission: direct });
+      }
+    }
+  }
+
+  // Fallback for authenticated teacher across their own tests
+  const idToken = extractBearerToken(req);
+  if (idToken) {
+    const decoded = await verifyFirebaseToken(idToken);
+    if (decoded) {
+      const tests = await fsRunQuery<Test>(
+        {
+          from: [{ collectionId: 'tests' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'creatorUid' },
+              op: 'EQUAL',
+              value: { stringValue: decoded.uid },
+            },
+          },
+        },
+        idToken
+      ).catch(() => [] as Test[]);
+
+      for (const t of tests) {
+        const sub = await fsGetDoc<TestSubmission>(
+          `tests/${t.id}/submissions/${toValidFirestoreId(submissionId, '')}`,
+          idToken
+        ).catch(() => null);
+        if (sub) {
+          return res.json({ submission: sub });
+        }
+      }
     }
   }
 
@@ -2547,7 +3069,6 @@ const SEO_KEYWORDS = [
   'create online test with link',
   'student exam portal',
   'shareable test link generator',
-  'no login student test link',
   'conceptual answer grading AI',
   'true false test maker',
   'digital classroom assessment tool',
@@ -2598,18 +3119,6 @@ app.get('/llms-full.txt', (_req, res) => {
 
 app.get('/sitemap.xml', (_req, res) => {
   const nowIso = new Date().toISOString();
-  const publicTestUrls = Array.from(testsMap.values())
-    .slice(0, 100)
-    .map(
-      t => `  <url>
-    <loc>https://testcraftai.online/?test=${encodeURIComponent(t.slug || t.id)}</loc>
-    <lastmod>${t.createdAt || nowIso}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>`
-    )
-    .join('\n');
-
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
@@ -2618,7 +3127,6 @@ app.get('/sitemap.xml', (_req, res) => {
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
-${publicTestUrls}
 </urlset>`;
 
   res.type('application/xml').send(xml);
@@ -2629,6 +3137,7 @@ ${publicTestUrls}
 // ------------------------------------
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: 'spa',
@@ -2636,14 +3145,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    if (fs.existsSync(indexHtmlPath)) {
+      app.use(express.static(distPath));
+      app.get('*', (_req, res) => {
+        res.sendFile(indexHtmlPath);
+      });
+    }
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TestCraft AI Server running on http://0.0.0.0:${PORT}`);
+    console.log(`TestCraft AI Server running on http://0.0.0.0:${PORT} (model: ${CONFIGURED_GEMINI_MODEL}, Firestore: ${FIREBASE_PROJECT_ID}/${FIRESTORE_DATABASE_ID})`);
   });
 }
 

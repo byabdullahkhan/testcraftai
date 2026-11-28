@@ -38,6 +38,7 @@ import {
 } from '../types';
 import { AutoExpandingTextarea } from './AutoExpandingTextarea';
 import { getStudentShareUrl } from '../utils/urlHelper';
+import { uploadDocumentToFirebaseStorage } from '../utils/storageUpload';
 import { apiService } from '../services/apiService';
 import { useAuth } from '../context/AuthContext';
 import { Logo } from './Logo';
@@ -82,7 +83,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
   const [isAnalyzingDoc, setIsAnalyzingDoc] = useState(false);
   const [analysisResultMeta, setAnalysisResultMeta] = useState<Pick<
     DocumentAnalysisResult,
-    'detectedSourceType' | 'analysisSummary'
+    'detectedSourceType' | 'analysisSummary' | 'usedAiBackend' | 'fallbackReason'
   > | null>(null);
 
   // UI helpers
@@ -485,9 +486,16 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
     try {
       const prepared = await prepareDocumentPayload(selectedDocFile);
+      const storageRef = await uploadDocumentToFirebaseStorage(
+        selectedDocFile,
+        prepared.mimeType
+      ).catch(() => null);
+
       // AI automatically analyzes every word and detects all question types & answers on its own
       const result = await apiService.analyzeDocumentAndBuildTest({
         ...prepared,
+        storagePath: storageRef?.storagePath,
+        storageUrl: storageRef?.downloadUrl,
         mode: 'auto',
         questionTypes: 'mixed',
         questionCount: 0,
@@ -509,6 +517,8 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
       setAnalysisResultMeta({
         detectedSourceType: result.detectedSourceType,
         analysisSummary: result.analysisSummary,
+        usedAiBackend: result.usedAiBackend,
+        fallbackReason: result.fallbackReason,
       });
     } catch (err: any) {
       console.error('Document analysis error:', err);
@@ -1243,17 +1253,29 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
             </div>
           )}
 
-          {/* Analysis Success Banner */}
+          {/* Analysis Status Banner */}
           {analysisResultMeta && questions.length > 0 && (
-            <div className="mt-5 p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div
+              className={`mt-5 p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                analysisResultMeta.usedAiBackend === false
+                  ? 'bg-amber-50 border-amber-200'
+                  : 'bg-emerald-50 border-emerald-200'
+              }`}
+            >
               <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                {analysisResultMeta.usedAiBackend === false ? (
+                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                )}
                 <div>
                   <p className="text-sm font-bold text-slate-900">
-                    Read every word and prepared {questions.length} question{questions.length === 1 ? '' : 's'} with verified answers
+                    {analysisResultMeta.usedAiBackend === false
+                      ? `Prepared ${questions.length} question${questions.length === 1 ? '' : 's'} with browser offline parser (AI server unreachable)`
+                      : `AI read every word and prepared ${questions.length} question${questions.length === 1 ? '' : 's'} with verified answers`}
                   </p>
                   <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                    {analysisResultMeta.analysisSummary}
+                    {analysisResultMeta.fallbackReason || analysisResultMeta.analysisSummary}
                   </p>
                 </div>
               </div>

@@ -48,7 +48,7 @@
         },
         "enableCompetitiveScoring": {
           "type": "boolean",
-          "description": "Optional toggle (off by default) to grade & rank by response speed + accuracy."
+          "description": "Optional toggle (off by default) to grade and rank by response speed plus accuracy."
         },
         "totalMarks": {
           "type": "number",
@@ -174,11 +174,15 @@
         },
         "competitionRank": {
           "type": "number",
-          "description": "1-based position based on competitive speed + accuracy score."
+          "description": "1-based position based on competitive speed and accuracy score."
         },
         "tabSwitchCount": {
           "type": "number",
           "description": "Total tab or window switches recorded during the attempt."
+        },
+        "questionAnswerTimes": {
+          "type": "object",
+          "description": "Per-question elapsed seconds map."
         },
         "creatorUid": {
           "type": "string",
@@ -214,11 +218,12 @@
         "studentIdentifier": { "type": "string", "maxLength": 128 },
         "studentGender": { "type": "string", "maxLength": 24 },
         "avatarEmoji": { "type": "string", "maxLength": 16 },
-        "status": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["active", "submitted"], "maxLength": 24 },
         "currentQuestionIndex": { "type": "number" },
         "totalQuestions": { "type": "number" },
         "answeredCount": { "type": "number" },
         "answeredQuestionIds": { "type": "array" },
+        "questionAnswerTimes": { "type": "object" },
         "accuracyScore": { "type": "number" },
         "maxScore": { "type": "number" },
         "accuracyPercentage": { "type": "number" },
@@ -245,20 +250,79 @@
         "startedAt",
         "lastUpdatedAt"
       ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated teacher or super-admin profile stored by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "role": { "type": "string", "enum": ["admin", "instructor"], "maxLength": 24 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "lastLoginAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "username", "displayName", "role", "createdAt", "lastLoginAt"]
+    },
+    "SiteActivity": {
+      "title": "SiteActivity",
+      "description": "Audit and platform activity event stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "user_login",
+            "user_register",
+            "test_created",
+            "test_updated",
+            "test_deleted",
+            "submission_received",
+            "email_sent"
+          ],
+          "maxLength": 48
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "userName": { "type": "string", "maxLength": 200 },
+        "username": { "type": "string", "maxLength": 128 },
+        "userPhoto": { "type": "string", "maxLength": 1000 },
+        "testId": { "type": "string", "maxLength": 128 },
+        "testTitle": { "type": "string", "maxLength": 300 },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "grade": { "type": "string", "maxLength": 16 }
+      },
+      "required": ["id", "type", "title", "timestamp"]
     }
   },
   "firestore": {
     "/tests/{testId}": {
       "schema": { "$ref": "#/entities/Test" },
-      "description": "Stores test papers. Publicly readable by testId for students with the short link; writable and listable only by the authenticated creator."
+      "description": "Stores test papers. Publicly readable by testId for students taking the test; listable and writable only by the authenticated creator or super-admin."
     },
     "/tests/{testId}/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/TestSubmission" },
-      "description": "Stores graded student submissions under each test. Students can create a submission once and read their own submission by ID; only the test creator can list or delete submissions."
+      "description": "Stores graded student submissions under each test. Students can create a submission once and read their own submission by ID; only the test creator or super-admin can list or delete submissions."
     },
     "/tests/{testId}/liveSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/LiveSession" },
       "description": "Stores real-time active participant progress, AI avatar, rank, and tab-switch telemetry for test makers."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Stores user profile records keyed by Firebase Auth UID. Restricted to profile owner or super-admin."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/SiteActivity" },
+      "description": "Stores platform audit/activity events. Readable only by super-admin or the event actor."
     }
   }
 }

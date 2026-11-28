@@ -24,6 +24,21 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Super-admin privilege check requires verified email claim or trusted /admins/{uid} document
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'byabdullahkhan@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isTestOwner(testId) {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/tests/$(testId)).data.creatorUid == request.auth.uid;
+    }
+
     // Schema Validation Blueprint: Test
     function isValidTest(data) {
       return data.keys().hasAll(['id', 'slug', 'title', 'totalMarks', 'createdAt', 'creatorUid', 'questions'])
@@ -98,6 +113,7 @@ service cloud.firestore {
           'competitionScore',
           'competitionRank',
           'tabSwitchCount',
+          'questionAnswerTimes',
           'creatorUid',
           'evaluations'
         ])
@@ -120,6 +136,7 @@ service cloud.firestore {
         && (!('competitionScore' in data) || (data.competitionScore is number && data.competitionScore >= 0 && data.competitionScore <= 10000000))
         && (!('competitionRank' in data) || (data.competitionRank is number && data.competitionRank >= 1 && data.competitionRank <= 10000))
         && (!('tabSwitchCount' in data) || (data.tabSwitchCount is number && data.tabSwitchCount >= 0 && data.tabSwitchCount <= 10000))
+        && (!('questionAnswerTimes' in data) || data.questionAnswerTimes is map)
         && (!('creatorUid' in data) || (data.creatorUid is string && data.creatorUid.size() <= 128))
         && data.evaluations is list && data.evaluations.size() <= 200;
     }
@@ -152,6 +169,7 @@ service cloud.firestore {
           'totalQuestions',
           'answeredCount',
           'answeredQuestionIds',
+          'questionAnswerTimes',
           'accuracyScore',
           'maxScore',
           'accuracyPercentage',
@@ -175,6 +193,7 @@ service cloud.firestore {
         && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 200
         && data.answeredCount is number && data.answeredCount >= 0 && data.answeredCount <= 200
         && (!('answeredQuestionIds' in data) || (data.answeredQuestionIds is list && data.answeredQuestionIds.size() <= 200))
+        && (!('questionAnswerTimes' in data) || data.questionAnswerTimes is map)
         && (!('accuracyScore' in data) || (data.accuracyScore is number && data.accuracyScore >= 0 && data.accuracyScore <= 10000))
         && (!('maxScore' in data) || (data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 10000))
         && (!('accuracyPercentage' in data) || (data.accuracyPercentage is number && data.accuracyPercentage >= 0 && data.accuracyPercentage <= 100))
@@ -188,73 +207,221 @@ service cloud.firestore {
         && (!('submittedAt' in data) || (data.submittedAt is string && data.submittedAt.size() <= 64));
     }
 
+    // Schema Validation Blueprint: UserProfile
+    function isValidUserProfile(data, uidParam) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'role', 'createdAt', 'lastLoginAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'displayName',
+          'email',
+          'photoURL',
+          'role',
+          'createdAt',
+          'lastLoginAt'
+        ])
+        && data.uid == uidParam
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 200
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
+        && data.role in ['instructor', 'admin']
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.lastLoginAt is string && data.lastLoginAt.size() <= 64;
+    }
+
+    // Schema Validation Blueprint: SiteActivity
+    function isValidActivity(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'timestamp'])
+        && data.keys().hasOnly([
+          'id',
+          'type',
+          'title',
+          'description',
+          'timestamp',
+          'actorUid',
+          'userEmail',
+          'userName',
+          'username',
+          'userPhoto',
+          'testId',
+          'testTitle',
+          'score',
+          'maxScore',
+          'grade'
+        ])
+        && isValidId(data.id)
+        && data.type in [
+          'user_login',
+          'user_register',
+          'test_created',
+          'test_updated',
+          'test_deleted',
+          'submission_received',
+          'email_sent'
+        ]
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && data.timestamp is string && data.timestamp.size() <= 64
+        && (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128))
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 200))
+        && (!('userName' in data) || (data.userName is string && data.userName.size() <= 200))
+        && (!('username' in data) || (data.username is string && data.username.size() <= 128))
+        && (!('userPhoto' in data) || (data.userPhoto is string && data.userPhoto.size() <= 1000))
+        && (!('testId' in data) || (data.testId is string && data.testId.size() <= 128))
+        && (!('testTitle' in data) || (data.testTitle is string && data.testTitle.size() <= 300))
+        && (!('score' in data) || (data.score is number && data.score >= 0 && data.score <= 10000))
+        && (!('maxScore' in data) || (data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 10000))
+        && (!('grade' in data) || (data.grade is string && data.grade.size() <= 16));
+    }
+
     // Connection health check endpoint
     match /test/connection {
       allow get: if true;
     }
 
+    // Trusted admin lookup documents (read/write denied from clients)
+    match /admins/{adminId} {
+      allow read, write: if false;
+    }
+
+    // Collection: /users/{userId} (PII strictly isolated to profile owner or super-admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && (incoming().role == 'instructor' || isAdmin());
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'username',
+              'displayName',
+              'email',
+              'photoURL',
+              'lastLoginAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Collection: /activities/{activityId}
+    match /activities/{activityId} {
+      allow get: if isSignedIn() && isValidId(activityId) && (isAdmin() || existing().actorUid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && existing().actorUid == request.auth.uid);
+      allow create: if isValidId(activityId)
+        && isValidActivity(incoming())
+        && (
+          isAdmin()
+          || (isSignedIn() && incoming().actorUid == request.auth.uid)
+          || (
+            incoming().type == 'submission_received'
+            && ('testId' in incoming())
+            && isValidId(incoming().testId)
+            && exists(/databases/$(database)/documents/tests/$(incoming().testId))
+          )
+        );
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(activityId);
+    }
+
     // Collection: /tests/{testId}
     match /tests/{testId} {
-      // Students anywhere can open a test using its short link slug/ID without signing in
+      // Students taking a test can read that single test document by ID/slug
       allow get: if isValidId(testId);
 
-      // Instructors can list only their own tests
-      allow list: if isSignedIn() && existing().creatorUid == request.auth.uid;
+      // Teachers can list only their own tests; super-admin can list all
+      allow list: if isAdmin() || (isSignedIn() && existing().creatorUid == request.auth.uid);
 
-      // Only the authenticated creator can create, update, or delete their own test
+      // Only authenticated teachers can create tests under their own UID (or super-admin)
       allow create: if isSignedIn()
         && isValidId(testId)
         && isValidTest(incoming())
-        && incoming().creatorUid == request.auth.uid;
+        && (incoming().creatorUid == request.auth.uid || isAdmin());
 
+      // Only the owning teacher or super-admin can update their own test
       allow update: if isSignedIn()
         && isValidId(testId)
         && isValidTest(incoming())
-        && existing().creatorUid == request.auth.uid
-        && incoming().creatorUid == existing().creatorUid
-        && incoming().createdAt == existing().createdAt;
+        && (
+          isAdmin()
+          || (
+            existing().creatorUid == request.auth.uid
+            && incoming().creatorUid == existing().creatorUid
+            && incoming().id == existing().id
+            && incoming().slug == existing().slug
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'subject',
+              'instructions',
+              'timeLimitMinutes',
+              'linkDurationMinutes',
+              'expiresAt',
+              'enableCompetitiveScoring',
+              'totalMarks',
+              'creatorName',
+              'creatorUsername',
+              'creatorEmail',
+              'questions'
+            ])
+          )
+        );
 
+      // Only the owning teacher or super-admin can delete their own test
       allow delete: if isSignedIn()
         && isValidId(testId)
-        && existing().creatorUid == request.auth.uid;
+        && (existing().creatorUid == request.auth.uid || isAdmin());
 
       // Subcollection: /tests/{testId}/submissions/{submissionId}
       match /submissions/{submissionId} {
-        // Students can read a specific submission by ID (for single-attempt check & viewing their report)
         allow get: if isValidId(testId) && isValidId(submissionId);
 
-        // Only the authenticated test creator can list all student reports for their test
+        // Only the owning teacher or super-admin can list submissions for this test
         allow list: if isSignedIn()
           && isValidId(testId)
-          && get(/databases/$(database)/documents/tests/$(testId)).data.creatorUid == request.auth.uid;
+          && (isAdmin() || isTestOwner(testId));
 
-        // Students can submit their test once (without signing in) if the parent test exists
+        // Students can submit once if parent test exists
         allow create: if isValidId(testId)
           && isValidId(submissionId)
           && isValidSubmission(incoming(), testId)
           && exists(/databases/$(database)/documents/tests/$(testId));
 
-        // Submissions are locked once created (no tampering or overwriting)
-        allow update: if false;
+        // Submissions are immutable after creation (except admin override)
+        allow update: if isAdmin()
+          && isValidId(testId)
+          && isValidId(submissionId)
+          && isValidSubmission(incoming(), testId)
+          && incoming().id == existing().id
+          && incoming().testId == existing().testId;
 
-        // Only the authenticated test creator can delete a submission
+        // Only the owning teacher or super-admin can delete a submission
         allow delete: if isSignedIn()
           && isValidId(testId)
           && isValidId(submissionId)
-          && get(/databases/$(database)/documents/tests/$(testId)).data.creatorUid == request.auth.uid;
+          && (isAdmin() || isTestOwner(testId));
       }
 
       // Subcollection: /tests/{testId}/liveSessions/{sessionId}
       match /liveSessions/{sessionId} {
-        // Student participant or creator can fetch a specific session by ID
         allow get: if isValidId(testId) && isValidId(sessionId);
 
-        // Only the authenticated test creator can list all live participants for their test
         allow list: if isSignedIn()
           && isValidId(testId)
-          && get(/databases/$(database)/documents/tests/$(testId)).data.creatorUid == request.auth.uid;
+          && (isAdmin() || isTestOwner(testId));
 
-        // Active participant can create or update their live session while parent test exists
         allow create: if isValidId(testId)
           && isValidId(sessionId)
           && isValidLiveSession(incoming(), testId, sessionId)
@@ -263,16 +430,38 @@ service cloud.firestore {
         allow update: if isValidId(testId)
           && isValidId(sessionId)
           && isValidLiveSession(incoming(), testId, sessionId)
+          && (existing().status != 'submitted' || isAdmin())
           && incoming().sessionId == existing().sessionId
           && incoming().testId == existing().testId
           && incoming().startedAt == existing().startedAt
-          && exists(/databases/$(database)/documents/tests/$(testId));
+          && exists(/databases/$(database)/documents/tests/$(testId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'studentName',
+            'studentIdentifier',
+            'studentGender',
+            'avatarEmoji',
+            'status',
+            'currentQuestionIndex',
+            'totalQuestions',
+            'answeredCount',
+            'answeredQuestionIds',
+            'questionAnswerTimes',
+            'accuracyScore',
+            'maxScore',
+            'accuracyPercentage',
+            'competitionScore',
+            'rankByAccuracy',
+            'rankByCompetition',
+            'tabSwitchCount',
+            'lastTabSwitchAt',
+            'lastUpdatedAt',
+            'submittedAt'
+          ]);
 
-        // Only the authenticated test creator can delete a live session record
         allow delete: if isSignedIn()
           && isValidId(testId)
           && isValidId(sessionId)
-          && get(/databases/$(database)/documents/tests/$(testId)).data.creatorUid == request.auth.uid;
+          && (isAdmin() || isTestOwner(testId));
       }
     }
   }

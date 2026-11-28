@@ -32,6 +32,8 @@ export interface DocumentAnalysisResult {
   instructions: string;
   detectedSourceType: 'existing_exam' | 'study_material' | 'mixed';
   analysisSummary: string;
+  usedAiBackend?: boolean;
+  fallbackReason?: string;
   questions: Question[];
 }
 
@@ -166,14 +168,12 @@ export interface LiveParticipant {
   submittedAt?: string;
 }
 
-export const SUPER_ADMIN_USERNAME = 'byabdullahkhan';
-export const SUPER_ADMIN_PASSWORD = 'gemini';
-export const SUPER_ADMIN_EMAIL = 'byabdullahkhan@gmail.com';
-
-export const isSuperAdmin = (identifier?: string | null): boolean => {
-  if (!identifier) return false;
-  const clean = identifier.trim().toLowerCase().replace(/^@/, '');
-  return clean === SUPER_ADMIN_USERNAME.toLowerCase() || clean === SUPER_ADMIN_EMAIL.toLowerCase();
+export const isSuperAdmin = (userOrRole?: UserProfile | string | null): boolean => {
+  if (!userOrRole) return false;
+  if (typeof userOrRole === 'object') {
+    return userOrRole.role === 'admin';
+  }
+  return userOrRole.trim().toLowerCase() === 'admin';
 };
 
 export interface AdminUserSummary {

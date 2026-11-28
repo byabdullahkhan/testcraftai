@@ -1089,7 +1089,7 @@ export async function publishLiveSessionToCloud(participant: LiveParticipant): P
   } catch {}
 
   const testDocId = toValidFirestoreId(participant.testId, 'test');
-  const sessionDocId = toValidFirestoreId(participant.sessionId, 'session');
+  const sessionDocId = participant.sessionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120) || 'session';
 
   try {
     const cleanPayload = sanitizeLiveSessionForFirestore(participant, testDocId, sessionDocId);

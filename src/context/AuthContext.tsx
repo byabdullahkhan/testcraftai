@@ -9,8 +9,9 @@ import {
   onAuthStateChanged,
   User as FirebaseUser,
 } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
-import { UserProfile, EmailNotification, cleanUsername, SUPER_ADMIN_USERNAME } from '../types';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { auth, db, googleProvider, OperationType, handleFirestoreError } from '../firebase';
+import { UserProfile, EmailNotification, cleanUsername } from '../types';
 import { apiService } from '../services/apiService';
 
 interface AuthContextType {
@@ -72,20 +73,104 @@ function buildUserProfileFromFirebase(fbUser: FirebaseUser): UserProfile {
   const finalDisplayName =
     savedCustom.displayName || fbUser.displayName || emailPrefix || finalUsername;
 
-  const isSuperAdmin =
-    finalUsername === SUPER_ADMIN_USERNAME.toLowerCase() ||
-    email === 'byabdullahkhan@gmail.com';
-
   return {
     uid: fbUser.uid,
     username: finalUsername,
     displayName: finalDisplayName,
     email: email || undefined,
     photoURL: fbUser.photoURL || undefined,
-    role: isSuperAdmin ? 'admin' : 'instructor',
+    role: 'instructor',
     createdAt: fbUser.metadata?.creationTime || new Date().toISOString(),
     lastLoginAt: fbUser.metadata?.lastSignInTime || new Date().toISOString(),
   };
+}
+
+async function syncAuthenticatedUserProfile(
+  fbUser: FirebaseUser,
+  baseProfile: UserProfile
+): Promise<UserProfile> {
+  let resolvedProfile: UserProfile = baseProfile;
+
+  // 1. Sync with backend (/api/users/sync) using verified Firebase ID token (assigns admin role if env matches)
+  try {
+    const idToken = await fbUser.getIdToken();
+    const res = await fetch('/api/users/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        username: baseProfile.username,
+        displayName: baseProfile.displayName,
+        email: baseProfile.email,
+        photoURL: baseProfile.photoURL,
+      }),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const data = await res.json();
+      if (data?.user?.uid) {
+        resolvedProfile = {
+          ...baseProfile,
+          ...data.user,
+        };
+      }
+    }
+  } catch {
+    // Offline or static fallback — proceed to client Firestore sync
+  }
+
+  // 2. Persist/read user profile directly in Cloud Firestore (/users/{uid})
+  try {
+    const userRef = doc(db, 'users', fbUser.uid);
+    const snap = await getDoc(userRef);
+    const nowIso = new Date().toISOString();
+    if (snap.exists()) {
+      const existing = snap.data() as Partial<UserProfile>;
+      const mergedRole: 'admin' | 'instructor' =
+        resolvedProfile.role === 'admin' || existing.role === 'admin' ? 'admin' : 'instructor';
+      resolvedProfile = {
+        ...resolvedProfile,
+        username: existing.username || resolvedProfile.username,
+        displayName: existing.displayName || resolvedProfile.displayName,
+        role: mergedRole,
+        createdAt: existing.createdAt || resolvedProfile.createdAt,
+        lastLoginAt: nowIso,
+      };
+      const updateDocPayload: Record<string, any> = {
+        uid: fbUser.uid,
+        username: String(resolvedProfile.username).slice(0, 128),
+        displayName: String(resolvedProfile.displayName).slice(0, 200),
+        role: existing.role === 'admin' ? 'admin' : 'instructor',
+        createdAt: resolvedProfile.createdAt.slice(0, 64),
+        lastLoginAt: nowIso,
+      };
+      if (resolvedProfile.email) updateDocPayload.email = resolvedProfile.email.slice(0, 200);
+      if (resolvedProfile.photoURL) updateDocPayload.photoURL = resolvedProfile.photoURL.slice(0, 1000);
+      await setDoc(userRef, updateDocPayload, { merge: true });
+    } else {
+      const createPayload: Record<string, any> = {
+        uid: fbUser.uid,
+        username: String(resolvedProfile.username).slice(0, 128),
+        displayName: String(resolvedProfile.displayName).slice(0, 200),
+        role: resolvedProfile.role === 'admin' ? 'admin' : 'instructor',
+        createdAt: String(resolvedProfile.createdAt || nowIso).slice(0, 64),
+        lastLoginAt: nowIso,
+      };
+      if (resolvedProfile.email) createPayload.email = resolvedProfile.email.slice(0, 200);
+      if (resolvedProfile.photoURL) createPayload.photoURL = resolvedProfile.photoURL.slice(0, 1000);
+      await setDoc(userRef, createPayload);
+    }
+  } catch (err) {
+    try {
+      handleFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+    } catch {
+      // Do not block sign-in UI if Firestore rules/quota rejects optional profile sync
+    }
+  }
+
+  return resolvedProfile;
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -111,12 +196,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, fbUser => {
       if (fbUser) {
-        const profile = buildUserProfileFromFirebase(fbUser);
-        setUserProfile(profile);
-        loadUserEmails(profile.uid);
+        const baseProfile = buildUserProfileFromFirebase(fbUser);
+        setUserProfile(baseProfile);
+        loadUserEmails(baseProfile.uid);
         try {
-          localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(profile));
+          localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(baseProfile));
         } catch {}
+        syncAuthenticatedUserProfile(fbUser, baseProfile)
+          .then(synced => {
+            setUserProfile(synced);
+            try {
+              localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(synced));
+            } catch {}
+          })
+          .catch(() => {});
       } else {
         // Check if there is a locally stored fallback session
         let restored = false;
@@ -390,11 +483,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setUserProfile(updatedProfile);
 
-    if (!window.location.hostname.includes('github.io')) {
+    if (auth.currentUser) {
       try {
+        const idToken = await auth.currentUser.getIdToken();
         await fetch('/api/auth/profile', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
           body: JSON.stringify({
             username: cleanUname,
             displayName: cleanName,
@@ -402,6 +499,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       } catch (e) {
         console.warn('Profile update warning:', e);
+      }
+
+      try {
+        await setDoc(
+          doc(db, 'users', auth.currentUser.uid),
+          {
+            uid: auth.currentUser.uid,
+            username: cleanUname.slice(0, 128),
+            displayName: cleanName.slice(0, 200),
+            lastLoginAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      } catch (e) {
+        try {
+          handleFirestoreError(e, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
+        } catch {}
       }
     }
   };
