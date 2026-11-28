@@ -422,7 +422,8 @@ async function evaluateTheoryWithAI(
 
   const aiClient = getGeminiClient();
   if (aiClient) {
-    const prompt = `You are an expert, fair, and encouraging academic evaluator.
+    const prompt = `You are TestCraft AI's senior academic evaluator. Grade like a careful teacher who first understands the topic, then judges the student's meaning.
+
 Task: Grade a student's theory response by comparing it conceptually to the teacher's model answer.
 
 Question: "${questionText}"
@@ -431,12 +432,14 @@ Teacher's Model Answer (Reference concept): "${modelAnswer}"
 
 Student's Written Response: "${trimmedAnswer}"
 
-Important Instructions:
-1. Focus on Conceptual Understanding: Do NOT penalize the student just because they used different phrasing, casual wording, synonyms, or simpler sentence structures compared to the teacher's model.
-2. If the student clearly grasps and communicates the underlying principles, mechanisms, and key facts, award full or near-full marks.
-3. If they partially explained the idea with minor omissions, award proportional partial marks.
-4. If there are severe misconceptions, contradictions, or irrelevant content, deduct accordingly.
-5. Provide a constructive feedback summary.
+Topic-first grading method:
+1. Identify the exact topic and the core concepts the question is testing.
+2. Break the model answer into required concept points: definitions, facts, mechanisms, examples, conditions, and conclusions that matter for full marks.
+3. Read the student's answer for meaning, not wording. Accept valid paraphrasing, synonyms, simple English, Roman Urdu/English mix, and correct examples even if the phrasing differs from the model answer.
+4. Award marks concept by concept. Full or near-full marks require the core idea plus the important supporting points. Partial marks require at least one correct core concept explained clearly.
+5. Deduct for misconceptions, contradictions, reversed cause/effect, wrong formulas/units, irrelevant padding, or memorized keywords without explanation.
+6. Do not reward keyword stuffing. A correct term with no explanation earns little; a clear explanation in simple words earns proper credit.
+7. Keep feedback specific: name what the student understood, name the exact missing or wrong concept, and explain the score in teacher-like language.
 
 Respond strictly in valid JSON format matching the schema.`;
 
@@ -449,7 +452,7 @@ Respond strictly in valid JSON format matching the schema.`;
           contents: prompt,
           config: {
             systemInstruction:
-              'You are an expert academic grader. Compare conceptual accuracy fairly without penalizing valid paraphrasing or synonyms. Return strict JSON matching the schema.',
+              'You are a topic-first academic grader. Understand the concept being tested, split the model answer into required points, judge meaning over wording, accept valid paraphrase and Roman Urdu/English mix, penalize misconceptions and keyword stuffing, and return strict JSON matching the schema.',
             abortSignal: AbortSignal.timeout(12000),
             ...(modelName.startsWith('gemini-4')
               ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
@@ -1195,6 +1198,14 @@ CRITICAL WORD-BY-WORD DECISION RULE:
 2. Never stop after a few questions, never skip options or negatives ("NOT", "FALSE", "EXCEPT", "LEAST"), and never blindly pick option A (index 0) or True without solving/verifying!
 3. Notice visual formatting markers injected for Word documents or visible inside PDFs/images: [HIGHLIGHTED: ...], [COLORED: ...], [UNDERLINED: ...], **bold**, ✓, *, or trailing Answer Keys. Treat those cues carefully as probable intended answers (while verifying for factual sense on academic subjects), and ALWAYS strip marker tags cleanly from the final questionText and options strings.
 
+TOPIC UNDERSTANDING RULE:
+- Before writing questions, build a silent topic map: subject, chapter/topic, subtopics, key definitions, formulas, examples, common misconceptions, and the exact source lines that support each concept.
+- Generate questions only from concepts supported by the document. Do not import outside syllabus facts unless needed to verify an answer already implied by the document.
+- Cover the document in order and by importance: core concepts first, then supporting details. Avoid repeating the same concept with only wording changed.
+- Match difficulty to the material: include direct recall, concept-understanding, application, and reasoning questions in a balanced way when the source supports them.
+- For MCQs, make distractors plausible but clearly wrong to a student who understands the topic. Avoid trick wording, double negatives, "all of the above" unless the source clearly supports it, and options that differ only by spelling.
+- For theory questions, ask for explanation, comparison, cause/effect, or application when the topic allows it; model answers must list the concept points required for full marks.
+
 ${modeDirective}
 
 QUESTION FORMAT INSTRUCTIONS:
@@ -1215,7 +1226,7 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
     parts.push({ text: promptText });
 
     const systemPrompt =
-      'You are a meticulous academic assessment architect and subject-matter expert. Read every single word and visual cue of the document before deciding. Return ONLY one valid JSON object matching the schema with zero factual blunders.';
+      'You are a meticulous academic assessment architect. First understand the topic map of the document, then create source-grounded questions with verified answers. Read every word and visual cue, avoid unsupported facts and ambiguous options, and return ONLY one valid JSON object matching the schema.';
 
     const candidateModels = getCandidateGeminiModels();
     let lastError = 'AI document analysis failed.';
