@@ -441,6 +441,13 @@ Topic-first grading method:
 6. Do not reward keyword stuffing. A correct term with no explanation earns little; a clear explanation in simple words earns proper credit.
 7. Keep feedback specific: name what the student understood, name the exact missing or wrong concept, and explain the score in teacher-like language.
 
+Non-negotiable accuracy rule:
+- Wording may be different, but marks are earned only when the answer matches what the question actually asks, the concept is correct, and the logic chain is valid from start to finish.
+- If the wording is fluent but the concept or logic is wrong, do not give credit for fluency.
+- If the final answer is correct but the reasoning contains a wrong step that changes the meaning, deduct for that wrong step.
+- If the student answers a related but different question, treat it as not answering the asked question.
+- Before finalizing marks, silently re-check: Did the student answer the exact question? Are all required concept points present? Is every logic step valid? If any answer is no, reduce marks accordingly.
+
 Respond strictly in valid JSON format matching the schema.`;
 
     const candidateModels = getCandidateGeminiModels();
