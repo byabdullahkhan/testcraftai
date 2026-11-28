@@ -448,6 +448,13 @@ Non-negotiable accuracy rule:
 - If the student answers a related but different question, treat it as not answering the asked question.
 - Before finalizing marks, silently re-check: Did the student answer the exact question? Are all required concept points present? Is every logic step valid? If any answer is no, reduce marks accordingly.
 
+Universal level rule:
+- Infer the academic level from the question and model answer: primary/school, secondary, college, university, or research/PhD.
+- For younger students, accept simple correct wording and everyday examples, but still require the core concept to be correct.
+- For university and PhD-level answers, require precise terminology, correct assumptions, boundary conditions, units, notation, and no unsupported claims.
+- Do not judge a child's simple correct answer by PhD wording standards, and do not judge a PhD answer by school-level looseness.
+- When the level is unclear, grade by the model answer's depth and be conservative with full marks.
+
 Respond strictly in valid JSON format matching the schema.`;
 
     const candidateModels = getCandidateGeminiModels();
@@ -1207,6 +1214,7 @@ CRITICAL WORD-BY-WORD DECISION RULE:
 
 TOPIC UNDERSTANDING RULE:
 - Before writing questions, build a silent topic map: subject, chapter/topic, subtopics, key definitions, formulas, examples, common misconceptions, and the exact source lines that support each concept.
+- Infer the academic level from the document: primary/school, secondary, college, university, or research/PhD. Match vocabulary, depth, and difficulty to that level; do not make children's questions unnecessarily advanced or PhD questions superficial.
 - Generate questions only from concepts supported by the document. Do not import outside syllabus facts unless needed to verify an answer already implied by the document.
 - Cover the document in order and by importance: core concepts first, then supporting details. Avoid repeating the same concept with only wording changed.
 - Match difficulty to the material: include direct recall, concept-understanding, application, and reasoning questions in a balanced way when the source supports them.
