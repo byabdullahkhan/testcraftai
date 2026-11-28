@@ -32,14 +32,26 @@ export async function uploadDocumentToFirebaseStorage(
       return null;
     }
 
+    storage.maxUploadRetryTime = 5000;
+    storage.maxOperationRetryTime = 5000;
+
     const safeName = sanitizeStorageFileName(file.name);
     const storagePath = `uploads/${currentUser.uid}/${Date.now()}_${safeName}`;
     const fileRef = ref(storage, storagePath);
 
-    const snapshot = await uploadBytes(fileRef, file, {
-      contentType: mimeType || file.type || 'application/octet-stream',
-    });
-    const downloadUrl = await getDownloadURL(snapshot.ref);
+    const uploadTask = (async () => {
+      const snapshot = await uploadBytes(fileRef, file, {
+        contentType: mimeType || file.type || 'application/octet-stream',
+      });
+      const downloadUrl = await getDownloadURL(snapshot.ref);
+      return { snapshot, downloadUrl };
+    })();
+
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('Storage upload timed out after 5s')), 5000)
+    );
+
+    const { downloadUrl } = await Promise.race([uploadTask, timeoutPromise]);
 
     return {
       storagePath,

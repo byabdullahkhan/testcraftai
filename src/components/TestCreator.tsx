@@ -484,22 +484,24 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
     setIsAnalyzingDoc(true);
     setAnalysisResultMeta(null);
 
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
       const prepared = await prepareDocumentPayload(selectedDocFile);
-      const storageRef = await uploadDocumentToFirebaseStorage(
-        selectedDocFile,
-        prepared.mimeType
-      ).catch(() => null);
+      // Archive to Firebase Storage in background without blocking Gemini AI analysis
+      void uploadDocumentToFirebaseStorage(selectedDocFile, prepared.mimeType).catch(() => null);
 
       // AI automatically analyzes every word and detects all question types & answers on its own
       const result = await apiService.analyzeDocumentAndBuildTest({
         ...prepared,
-        storagePath: storageRef?.storagePath,
-        storageUrl: storageRef?.downloadUrl,
         mode: 'auto',
         questionTypes: 'mixed',
         questionCount: 0,
       });
+
+      const elapsedSec = (
+        ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt) /
+        1000
+      ).toFixed(1);
 
       const resolvedTitle =
         result.title?.trim() ||
@@ -516,7 +518,9 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
       setExcludedQuestionIds(new Set());
       setAnalysisResultMeta({
         detectedSourceType: result.detectedSourceType,
-        analysisSummary: result.analysisSummary,
+        analysisSummary: result.analysisSummary
+          ? `${result.analysisSummary} (${elapsedSec}s)`
+          : `Analyzed in ${elapsedSec}s.`,
         usedAiBackend: result.usedAiBackend,
         fallbackReason: result.fallbackReason,
       });
