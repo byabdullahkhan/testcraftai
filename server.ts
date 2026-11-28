@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import mammoth from 'mammoth';
 import {
@@ -59,6 +59,12 @@ function getGeminiClient(): GoogleGenAI | null {
     });
   }
   return cachedAi;
+}
+
+function getGeminiCandidateModels(): string[] {
+  const primary = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const fallback = (process.env.GEMINI_FALLBACK_MODEL || '').trim();
+  return Array.from(new Set([primary, fallback].filter(Boolean)));
 }
 
 // In-memory database with persistent storage
@@ -411,7 +417,7 @@ Important Instructions:
 
 Respond strictly in valid JSON format matching the schema.`;
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    const candidateModels = getGeminiCandidateModels();
 
     for (const modelName of candidateModels) {
       try {
@@ -545,16 +551,13 @@ app.post('/api/analyze-student-name', async (req, res) => {
     return res.json(heuristic);
   }
 
-  const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  const candidateModels = getGeminiCandidateModels();
   for (const modelName of candidateModels) {
     try {
       const response = await aiClient.models.generateContent({
         model: modelName,
         contents: `Classify the typical gender association of this person's first name across any culture (South Asian, Arabic, Western, East Asian, African, etc.): "${rawName}". Return strictly JSON with {"gender":"boy"|"girl"|"neutral"}.`,
         config: {
-          ...(modelName === 'gemini-4-hydrogen'
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -897,7 +900,7 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
     const systemPrompt =
       'You are an academic exam parser and subject-matter expert. Return ONLY a single valid JSON object matching the schema. Verify every correct answer with 100% academic accuracy and extract ALL questions present.';
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    const candidateModels = getGeminiCandidateModels();
     let lastError = 'AI document analysis failed.';
 
     for (const modelName of candidateModels) {
@@ -907,9 +910,6 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
           contents: { parts },
           config: {
             systemInstruction: systemPrompt,
-            ...(modelName === 'gemini-4-hydrogen'
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-              : {}),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
