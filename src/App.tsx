@@ -186,7 +186,7 @@ function AppContent() {
   // ==========================================
   if (currentView === 'taker' && activeTestId) {
     return (
-      <div className="min-h-screen bg-[#F7F9FC] text-slate-900 antialiased selection:bg-blue-100">
+      <div className="min-h-screen bg-[#F8FAFC] text-slate-900 antialiased selection:bg-blue-100">
         <main className="py-6">
           {currentSubmission ? (
             <TestResultReport submission={currentSubmission} />
@@ -207,7 +207,7 @@ function AppContent() {
   // 2. MAIN TEACHER / CREATOR WORKSPACE
   // ==========================================
   return (
-    <div className="min-h-screen bg-[#F7F9FC] text-slate-900 flex flex-col antialiased selection:bg-blue-100">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col antialiased selection:bg-blue-100">
       <Navbar
         onGoHome={handleBackToHome}
         onMakeTest={handleMakeTest}
@@ -252,18 +252,19 @@ function AppContent() {
         onClose={() => setLegalModalOpen(false)}
       />
 
-      <footer className="py-6 px-4 border-t border-slate-200/80 bg-white/60 text-slate-500 text-xs">
-        <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
+      <footer className="py-6 px-5 sm:px-6 lg:px-8 border-t border-slate-200/80 bg-white text-slate-500 text-xs">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex flex-col sm:flex-row items-center gap-2.5">
             <Logo size="xs" showText textClassName="text-xs" />
-            <span className="hidden sm:inline text-slate-300">•</span>
-            <span className="text-slate-600 font-medium">
-              Free Online Exam Maker &amp; AI Answer Evaluator for Teachers
+            <span className="hidden sm:inline text-slate-300">·</span>
+            <span className="text-slate-500 font-medium">
+              Online Exam Maker &amp; AI Answer Evaluator for Educators
             </span>
           </div>
 
           <div className="flex items-center flex-wrap justify-center gap-3 sm:gap-4 font-semibold text-xs text-slate-600">
             <button
+              type="button"
               onClick={() => {
                 setLegalTab('privacy');
                 setLegalModalOpen(true);
@@ -274,6 +275,7 @@ function AppContent() {
             </button>
             <span aria-hidden="true" className="text-slate-300">·</span>
             <button
+              type="button"
               onClick={() => {
                 setLegalTab('terms');
                 setLegalModalOpen(true);
@@ -284,6 +286,7 @@ function AppContent() {
             </button>
             <span aria-hidden="true" className="text-slate-300">·</span>
             <button
+              type="button"
               onClick={() => {
                 setLegalTab('security');
                 setLegalModalOpen(true);
@@ -294,6 +297,7 @@ function AppContent() {
             </button>
             <span aria-hidden="true" className="text-slate-300">·</span>
             <button
+              type="button"
               onClick={() => {
                 setLegalTab('about');
                 setLegalModalOpen(true);

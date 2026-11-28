@@ -25,6 +25,7 @@ import {
   Zap,
   ShieldAlert,
   Trophy,
+  Search,
 } from 'lucide-react';
 import {
   Test,
@@ -86,6 +87,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
   const [loadingTests, setLoadingTests] = useState(true);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
   const [copiedTestId, setCopiedTestId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   // State for "See the Test" & Editable Test Builder
   const [loadingFullTest, setLoadingFullTest] = useState(false);
@@ -365,23 +367,31 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
   };
 
   const selectedTest = tests.find(t => t.id === selectedTestId);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredTests = normalizedQuery
+    ? tests.filter(
+        t =>
+          (t.title || '').toLowerCase().includes(normalizedQuery) ||
+          (t.subject || '').toLowerCase().includes(normalizedQuery)
+      )
+    : tests;
 
   return (
-    <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       {/* Unauthenticated overlay */}
       {!user && (
         <div
           onClick={() => openAuthModal('signin')}
-          className="absolute inset-0 bg-white/75 backdrop-blur-[2px] rounded-3xl z-20 flex flex-col items-center justify-center p-6 text-center cursor-pointer select-none transition-all hover:bg-white/70"
+          className="absolute inset-0 bg-white/75 backdrop-blur-[2px] rounded-2xl z-20 flex flex-col items-center justify-center p-6 text-center cursor-pointer select-none transition-all hover:bg-white/70"
         >
-          <div className="p-6 rounded-3xl bg-white/95 border border-slate-200 shadow-2xl max-w-sm w-full mx-auto flex flex-col items-center gap-3">
+          <div className="p-6 rounded-2xl bg-white/95 border border-slate-200 shadow-xl max-w-sm w-full mx-auto flex flex-col items-center gap-3">
             <Logo size="lg" />
             <div>
-              <h3 className="text-lg font-extrabold text-slate-900 font-display">
+              <h3 className="text-lg font-extrabold text-slate-950 font-display">
                 Sign In to View Projects
               </h3>
               <p className="text-slate-500 text-xs mt-1 leading-relaxed">
-                Please sign in with your username and password to access your private projects.
+                Sign in with your account to access your private test projects and student reports.
               </p>
             </div>
             <div className="flex items-center gap-2.5 mt-2 w-full">
@@ -391,7 +401,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   e.stopPropagation();
                   openAuthModal('signin');
                 }}
-                className="flex-1 py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md shadow-blue-600/20 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Sign In</span>
@@ -402,7 +412,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   e.stopPropagation();
                   openAuthModal('get_started');
                 }}
-                className="flex-1 py-3 px-4 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs shadow-2xs transition-all cursor-pointer flex items-center justify-center gap-1"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1"
               >
                 <span>Get Started</span>
               </button>
@@ -412,10 +422,11 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
       )}
 
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-8 pb-6 border-b border-slate-200">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-7 pb-5 border-b border-slate-200">
+        <div className="flex items-center gap-3.5">
           <button
             id="btn-back-to-home"
+            type="button"
             onClick={() => {
               if (viewMode === 'see_test') {
                 setViewMode('details');
@@ -427,20 +438,20 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                 onBackToHome();
               }
             }}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm shadow-xs transition-colors cursor-pointer"
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs sm:text-sm transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>
               {viewMode === 'see_test'
-                ? 'Back to Project Details'
+                ? 'Project Details'
                 : viewMode === 'details'
-                ? 'Back to Projects'
+                ? 'Projects'
                 : 'Home'}
             </span>
           </button>
 
           <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-display">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 font-display tracking-tight">
               {viewMode === 'see_test'
                 ? 'See & Edit Test'
                 : viewMode === 'details' && selectedTest
@@ -449,18 +460,19 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
             </h1>
             <p className="text-xs sm:text-sm text-slate-500">
               {viewMode === 'see_test'
-                ? 'Review or edit your test below. Click Upload Test to form a new link and save as another project.'
+                ? 'Review or edit your test below. Upload Test creates a new link and project.'
                 : viewMode === 'details' && selectedTest
                 ? `Subject: ${selectedTest.subject}`
-                : 'Click on any project to view its test link, see/edit the test, or inspect student reports.'}
+                : 'Open any project to copy its exam link, monitor live candidates, or inspect reports.'}
             </p>
           </div>
         </div>
 
         <button
           id="btn-make-another-test"
+          type="button"
           onClick={onMakeNewTest}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs sm:text-sm shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <PlusCircle className="w-4 h-4" />
           <span>Make a Test</span>
@@ -468,73 +480,140 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
       </div>
 
       {/* =================================================================== */}
-      {/* VIEW 1: PROJECTS LIST (ONLY TITLE & SUBJECT SHOWN)                  */}
+      {/* VIEW 1: PROJECTS LIST WITH SEARCH & QUICK LINK COPY                 */}
       {/* =================================================================== */}
       {viewMode === 'list' && (
         <>
           {loadingTests ? (
-            <div className="bg-white rounded-3xl p-12 text-center border border-slate-200">
-              <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <div className="bg-white rounded-2xl p-12 text-center border border-slate-200">
+              <div className="w-8 h-8 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
               <p className="text-sm text-slate-500 font-medium">Loading your projects...</p>
             </div>
           ) : tests.length === 0 ? (
-            <div className="bg-white rounded-3xl p-12 sm:p-16 text-center border border-slate-200 shadow-sm max-w-2xl mx-auto my-8">
-              <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 mx-auto flex items-center justify-center mb-5 shadow-xs">
-                <FolderOpen className="w-8 h-8" />
+            <div className="bg-white rounded-2xl p-12 sm:p-16 text-center border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] max-w-2xl mx-auto my-8">
+              <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-700 border border-blue-100 mx-auto flex items-center justify-center mb-5">
+                <FolderOpen className="w-7 h-7" />
               </div>
-              <h2 className="text-2xl font-extrabold text-slate-900 font-display mb-2">
+              <h2 className="text-2xl font-extrabold text-slate-950 font-display mb-2">
                 No Previous Projects Yet
               </h2>
-              <p className="text-slate-600 text-sm max-w-md mx-auto mb-8 leading-relaxed">
-                Your private workspace currently has no projects. Create a test to see it listed here.
+              <p className="text-slate-600 text-sm max-w-md mx-auto mb-7 leading-relaxed">
+                Your workspace currently has no saved tests. Create your first test to publish a shareable exam link and monitor results here.
               </p>
               <button
+                type="button"
                 onClick={onMakeNewTest}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md shadow-blue-600/20 hover:shadow-lg transition-all cursor-pointer"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm shadow-xs transition-colors cursor-pointer"
               >
                 <PlusCircle className="w-4 h-4" />
                 <span>Make Your First Test</span>
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {tests.map(test => {
-                const isWindowClosed = test.expiresAt ? Date.parse(test.expiresAt) <= Date.now() : false;
-                return (
-                  <div
-                    key={test.id}
-                    id={`project-card-${test.id}`}
-                    onClick={() => handleOpenProjectDetails(test.id)}
-                    className="group bg-white rounded-2xl p-6 border border-slate-200 hover:border-blue-400 hover:shadow-md transition-all cursor-pointer flex items-center justify-between gap-4"
-                  >
-                    <div className="min-w-0">
-                      <span className="inline-block text-xs font-bold text-blue-700 mb-1">
-                        {test.subject || 'General'}
-                      </span>
-                      <h3 className="text-lg font-extrabold text-slate-900 font-display group-hover:text-blue-600 transition-colors truncate">
-                        {test.title}
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-1.5 tabular-nums truncate">
-                        {test.questionCount} question{test.questionCount === 1 ? '' : 's'}
-                        <span aria-hidden="true"> · </span>
-                        {test.totalMarks} marks
-                        <span aria-hidden="true"> · </span>
-                        {test.enableCompetitiveScoring ? 'Competitive + Test' : 'Standard'}
-                        {test.expiresAt ? (
-                          <span className={isWindowClosed ? ' text-rose-600 font-semibold' : ' text-blue-700 font-semibold'}>
-                            {' · '}
-                            {isWindowClosed ? 'Window closed' : 'Timed link'}
-                          </span>
-                        ) : null}
-                      </p>
-                    </div>
+            <div className="space-y-4">
+              {/* Search & Count Bar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="Search projects by title or subject..."
+                    className="w-full h-10 pl-10 pr-4 rounded-xl bg-white border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-sm text-slate-900 placeholder:text-slate-400 transition-all"
+                  />
+                </div>
+                <span className="text-xs font-mono tabular-nums text-slate-500">
+                  Showing {filteredTests.length} of {tests.length} project{tests.length === 1 ? '' : 's'}
+                </span>
+              </div>
 
-                    <div className="w-10 h-10 rounded-xl bg-slate-50 group-hover:bg-blue-600 text-slate-400 group-hover:text-white flex items-center justify-center transition-colors shrink-0">
-                      <ChevronRight className="w-5 h-5" />
-                    </div>
-                  </div>
-                );
-              })}
+              {filteredTests.length === 0 ? (
+                <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 text-sm text-slate-500">
+                  No projects match "{searchQuery}".
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {filteredTests.map(test => {
+                    const isWindowClosed = test.expiresAt
+                      ? Date.parse(test.expiresAt) <= Date.now()
+                      : false;
+                    const isCopied = copiedTestId === test.id;
+
+                    return (
+                      <div
+                        key={test.id}
+                        id={`project-card-${test.id}`}
+                        onClick={() => handleOpenProjectDetails(test.id)}
+                        className="group bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 hover:border-blue-400 hover:shadow-md transition-all cursor-pointer flex items-center justify-between gap-4"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 text-xs mb-1">
+                            <span className="font-bold text-blue-700 truncate">
+                              {test.subject || 'General'}
+                            </span>
+                            {test.expiresAt && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-300">·</span>
+                                <span
+                                  className={`font-semibold whitespace-nowrap ${
+                                    isWindowClosed ? 'text-rose-600' : 'text-blue-700'
+                                  }`}
+                                >
+                                  {isWindowClosed ? 'Window closed' : 'Timed link'}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <h3 className="text-base sm:text-lg font-extrabold text-slate-950 font-display group-hover:text-blue-700 transition-colors truncate">
+                            {test.title}
+                          </h3>
+
+                          <p className="text-xs text-slate-500 mt-1.5 font-mono tabular-nums truncate">
+                            {test.questionCount} Q{test.questionCount === 1 ? '' : 's'}
+                            <span aria-hidden="true"> · </span>
+                            {test.totalMarks} marks
+                            <span aria-hidden="true"> · </span>
+                            <span className="font-sans">
+                              {test.enableCompetitiveScoring ? 'Competitive + Test' : 'Standard'}
+                            </span>
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={e => handleCopyLink(test, e)}
+                            title="Copy student exam link"
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                              isCopied
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'bg-[#F8FAFC] border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700'
+                            }`}
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Copy Link</span>
+                              </>
+                            )}
+                          </button>
+
+                          <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] group-hover:bg-blue-700 text-slate-400 group-hover:text-white flex items-center justify-center transition-colors">
+                            <ChevronRight className="w-4 h-4" />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </>
@@ -545,35 +624,35 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
       {/* =================================================================== */}
       {viewMode === 'details' && selectedTest && (
         <div className="space-y-6">
-          {/* Project Header & Action Controls */}
-          <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6">
+          {/* Project Header & Link Card */}
+          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <span className="inline-block text-xs font-bold text-blue-700 mb-1">
                   {selectedTest.subject || 'General'}
                 </span>
-                <h2 className="text-2xl font-extrabold text-slate-900 font-display [text-wrap:balance]">
+                <h2 className="text-2xl font-extrabold text-slate-950 font-display tracking-tight [text-wrap:balance]">
                   {selectedTest.title}
                 </h2>
               </div>
 
               {/* Action Buttons: See the Test & Delete Test */}
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   id="btn-see-the-test"
                   onClick={() => handleOpenSeeTest(selectedTest.id)}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl font-extrabold text-sm bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Eye className="w-4 h-4" />
-                  <span>See the Test</span>
+                  <span>See &amp; Edit Test</span>
                 </button>
 
                 <button
                   type="button"
                   id="btn-delete-test"
                   onClick={() => handleDeleteTest(selectedTest.id)}
-                  className="inline-flex items-center gap-2 px-4 py-3 rounded-xl font-bold text-sm bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>Delete Test</span>
@@ -581,10 +660,10 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
               </div>
             </div>
 
-            {/* Test Link Section (Behind See the Test option) */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200">
-              <label className="block text-xs font-semibold text-slate-600 mb-2">
-                Student test link
+            {/* Test Link Section */}
+            <div className="p-4 sm:p-5 rounded-xl bg-[#F8FAFC] border border-slate-200">
+              <label className="block text-xs font-bold text-slate-700 mb-2">
+                Shareable Student Exam Link
               </label>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <input
@@ -596,7 +675,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                 <button
                   type="button"
                   onClick={() => handleCopyLink(selectedTest)}
-                  className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                     copiedTestId === selectedTest.id
                       ? 'bg-emerald-600 text-white'
                       : 'bg-slate-900 hover:bg-slate-800 text-white'
@@ -618,7 +697,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
             </div>
           </div>
 
-          {/* Real-Time Animated Monitor (AI Avatars, Question-Level Track, Tab Alerts & Dual Grading) */}
+          {/* Real-Time Animated Monitor */}
           <LiveTestMonitor
             testId={selectedTest.id}
             testTitle={selectedTest.title}
@@ -637,15 +716,15 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
             }}
           />
 
-          {/* Student Report Section (Behind Test Link) */}
-          <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm">
+          {/* Student Report Section */}
+          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
               <div>
-                <h3 className="text-lg font-extrabold text-slate-900 font-display">
+                <h3 className="text-lg font-extrabold text-slate-950 font-display">
                   Student Reports ({submissions.length})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Click on any student name below to open their full report and download their test image.
+                  Click any student row to inspect question-by-question grading and download their scorecard.
                 </p>
               </div>
 
@@ -654,7 +733,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   <button
                     type="button"
                     onClick={() => refreshSubmissions(false)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
                     title="Sync latest student reports from all devices"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingSubmissions ? 'animate-spin' : ''}`} />
@@ -666,7 +745,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedSubmission(null)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Back to Student List</span>
@@ -677,20 +756,19 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
 
             {loadingSubmissions ? (
               <div className="p-10 text-center">
-                <div className="w-7 h-7 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+                <div className="w-7 h-7 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                 <p className="text-xs text-slate-500">Loading student reports...</p>
               </div>
             ) : submissions.length === 0 ? (
-              <div className="p-10 text-center bg-slate-50 rounded-2xl border border-slate-200/80">
-                <Users className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                <h4 className="font-bold text-slate-800 text-sm">No Student Submissions Yet</h4>
+              <div className="p-10 text-center bg-[#F8FAFC] rounded-xl border border-slate-200/80">
+                <Users className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+                <h4 className="font-bold text-slate-900 text-sm">No Student Submissions Yet</h4>
                 <p className="text-xs text-slate-500 mt-1">
                   When students complete this test using the link above, their names and marks will appear here.
                 </p>
               </div>
             ) : !selectedSubmission ? (
-              /* Student List: Shows Student Name & Marks */
-              <div className="space-y-3">
+              <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
                 {submissions.map(sub => {
                   const emoji =
                     sub.studentAvatarEmoji ||
@@ -701,17 +779,17 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                       key={sub.id}
                       id={`student-report-row-${sub.id}`}
                       onClick={() => setSelectedSubmission(sub)}
-                      className="p-4 sm:p-5 rounded-2xl border border-slate-200 hover:border-blue-400 bg-white hover:bg-blue-50/30 transition-all cursor-pointer flex flex-wrap items-center justify-between gap-4 shadow-2xs"
+                      className="p-4 sm:px-5 bg-white hover:bg-blue-50/40 transition-colors cursor-pointer flex flex-wrap items-center justify-between gap-4"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 text-xl flex items-center justify-center shrink-0 select-none">
+                        <div className="w-10 h-10 rounded-xl bg-[#F3F6FA] border border-slate-200 text-xl flex items-center justify-center shrink-0 select-none">
                           {emoji}
                         </div>
                         <div className="min-w-0">
-                          <h4 className="font-extrabold text-slate-900 text-base truncate">
+                          <h4 className="font-extrabold text-slate-950 text-sm sm:text-base truncate">
                             {sub.studentName}
                           </h4>
-                          <p className="text-xs text-slate-500 tabular-nums">
+                          <p className="text-xs text-slate-500 font-mono tabular-nums">
                             Accuracy Rank #{sub.accuracyRank || 1}
                             {selectedTest.enableCompetitiveScoring && sub.competitionRank
                               ? ` · Speed Rank #${sub.competitionRank} (${Math.round(sub.competitionScore || 0)} pts)`
@@ -726,24 +804,24 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <span className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white font-extrabold text-sm font-display tabular-nums">
+                        <span className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white font-extrabold text-xs sm:text-sm font-mono tabular-nums">
                           {sub.totalScore} / {sub.maxScore} Marks
                         </span>
-                        <ChevronRight className="w-5 h-5 text-slate-400" />
+                        <ChevronRight className="w-4 h-4 text-slate-400" />
                       </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              /* Selected Student Full Report: Shows which question is right or wrong + Proctoring + Download button */
+              /* Selected Student Full Report */
               <div className="space-y-6">
-                <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+                <div className="p-5 rounded-xl bg-[#F8FAFC] border border-slate-200 flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <span className="text-xs font-semibold text-blue-600 block">
+                    <span className="text-xs font-bold text-blue-700 block">
                       Candidate full report
                     </span>
-                    <h4 className="text-xl font-extrabold text-slate-900 font-display mt-0.5 flex items-center gap-2">
+                    <h4 className="text-xl font-extrabold text-slate-950 font-display mt-0.5 flex items-center gap-2">
                       <span className="text-2xl leading-none select-none">
                         {selectedSubmission.studentAvatarEmoji ||
                           getEmojiForGender(
@@ -753,9 +831,9 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                       </span>
                       <span>{selectedSubmission.studentName}</span>
                     </h4>
-                    <p className="text-xs text-slate-500 mt-1 tabular-nums flex flex-wrap items-center gap-2">
+                    <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums flex flex-wrap items-center gap-2">
                       <span>
-                        Marks: <strong className="text-slate-900">{selectedSubmission.totalScore} / {selectedSubmission.maxScore}</strong> ({selectedSubmission.percentage}% · Grade {selectedSubmission.grade})
+                        Marks: <strong className="text-slate-950">{selectedSubmission.totalScore} / {selectedSubmission.maxScore}</strong> ({selectedSubmission.percentage}% · Grade {selectedSubmission.grade})
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
@@ -786,7 +864,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     type="button"
                     id="btn-download-student-report-top"
                     onClick={() => downloadSubmissionAsImage(selectedSubmission)}
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl font-extrabold text-xs sm:text-sm bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-600/20 transition-all cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-4 h-4" />
                     <span>Download</span>
@@ -802,18 +880,18 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     return (
                       <div
                         key={ev.questionId || idx}
-                        className={`p-5 rounded-2xl border ${
+                        className={`p-5 rounded-xl border bg-white ${
                           isCorrect
-                            ? 'bg-white border-emerald-200'
+                            ? 'border-slate-200'
                             : isPartial
-                            ? 'bg-white border-amber-200'
-                            : 'bg-rose-50/30 border-rose-300'
+                            ? 'border-amber-200'
+                            : 'border-rose-200'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                           <div className="flex items-center gap-2 text-xs">
-                            <span className="font-extrabold text-slate-900 text-sm tabular-nums">
-                              Question {idx + 1}
+                            <span className="font-extrabold text-slate-950 text-sm font-mono tabular-nums">
+                              Q{idx + 1}
                             </span>
                             <span aria-hidden="true" className="text-slate-300">·</span>
                             <span
@@ -841,12 +919,12 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             </span>
                           </div>
 
-                          <span className="text-xs font-extrabold text-slate-700 tabular-nums">
+                          <span className="text-xs font-extrabold font-mono text-slate-700 tabular-nums">
                             {ev.marksAwarded} / {ev.maxMarks} Marks
                           </span>
                         </div>
 
-                        <p className="text-sm font-bold text-slate-900 mb-3">
+                        <p className="text-sm font-bold text-slate-950 mb-3 leading-relaxed">
                           {ev.questionText}
                         </p>
 
@@ -857,13 +935,13 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                                 ? 'bg-emerald-50/60 border-emerald-200'
                                 : isPartial
                                 ? 'bg-amber-50/60 border-amber-200'
-                                : 'bg-rose-100/70 border-rose-300'
+                                : 'bg-rose-50/70 border-rose-200'
                             }`}
                           >
                             <span className="font-semibold text-slate-500 block mb-1">
                               Student's answer:
                             </span>
-                            <span className="font-bold text-slate-900 text-sm">
+                            <span className="font-bold text-slate-950 text-sm">
                               {ev.studentAnswerDisplay || '(No answer submitted)'}
                             </span>
                           </div>
@@ -877,7 +955,6 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             </span>
                           </div>
                         </div>
-
                       </div>
                     );
                   })}
@@ -888,7 +965,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedSubmission(null)}
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-xs sm:text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-[#F3F6FA] hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
                   >
                     <ArrowLeft className="w-4 h-4" />
                     <span>Back to Student List</span>
@@ -898,7 +975,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     type="button"
                     id="btn-download-student-report-bottom"
                     onClick={() => downloadSubmissionAsImage(selectedSubmission)}
-                    className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl font-extrabold text-sm bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-600/20 transition-all cursor-pointer"
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-sm bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     <span>Download Student Test Image</span>
@@ -916,13 +993,13 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
       {viewMode === 'see_test' && selectedTest && (
         <div className="space-y-6">
           {newlyUploadedTest && (
-            <div className="bg-emerald-50 border border-emerald-300 rounded-3xl p-6 sm:p-8 shadow-sm space-y-4">
+            <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-extrabold text-slate-900 font-display [text-wrap:balance]">
+                  <h3 className="text-xl font-extrabold text-slate-950 font-display [text-wrap:balance]">
                     New Test Uploaded &amp; Added to Previous Projects!
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-600">
@@ -931,7 +1008,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white border border-emerald-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className="p-3.5 rounded-xl bg-white border border-emerald-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <input
                   type="text"
                   readOnly
@@ -960,12 +1037,12 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
           )}
 
           {loadingFullTest ? (
-            <div className="bg-white rounded-3xl p-12 text-center border border-slate-200">
-              <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <div className="bg-white rounded-2xl p-12 text-center border border-slate-200">
+              <div className="w-8 h-8 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
               <p className="text-sm text-slate-500">Loading full test paper...</p>
             </div>
           ) : (
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6">
+            <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
                 <div className="flex items-center gap-2 text-blue-700 font-bold text-sm">
                   <Edit3 className="w-4 h-4" aria-hidden="true" />
@@ -983,7 +1060,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
               </div>
 
               {editError && (
-                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
                   {editError}
                 </div>
               )}
@@ -991,32 +1068,32 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
               {/* Basic Test Metadata */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Test Title *
                   </label>
                   <input
                     type="text"
                     value={editTitle}
                     onChange={e => setEditTitle(e.target.value)}
-                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:border-blue-600 outline-none"
+                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm font-bold text-slate-950 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Subject *
                   </label>
                   <input
                     type="text"
                     value={editSubject}
                     onChange={e => setEditSubject(e.target.value)}
-                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:border-blue-600 outline-none"
+                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm font-medium text-slate-950 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Instructions (Optional)
                   </label>
                   <input
@@ -1024,12 +1101,12 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     value={editInstructions}
                     onChange={e => setEditInstructions(e.target.value)}
                     placeholder="Instructions for students..."
-                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm text-slate-800 focus:border-blue-600 outline-none"
+                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm text-slate-900 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Time Limit (Minutes)
                   </label>
                   <div className="flex items-center gap-3 h-11">
@@ -1038,7 +1115,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                         type="checkbox"
                         checked={editHasTimeLimit}
                         onChange={e => setEditHasTimeLimit(e.target.checked)}
-                        className="rounded border-slate-300 text-blue-600"
+                        className="rounded border-slate-300 text-blue-700"
                       />
                       <span>Enable Timer</span>
                     </label>
@@ -1048,24 +1125,24 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                         min={1}
                         value={editTimeLimitMinutes}
                         onChange={e => setEditTimeLimitMinutes(Number(e.target.value) || 1)}
-                        className="w-28 h-11 px-3 rounded-xl border border-slate-300 text-sm font-bold text-slate-900"
+                        className="w-28 h-11 px-3 rounded-xl border border-slate-300 text-sm font-bold font-mono text-slate-950"
                       />
                     )}
                   </div>
                 </div>
               </div>
 
-              {/* Timed Link Window & Competitive Speed Mode for Re-Uploaded Test */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              {/* Timed Link Window & Competitive Speed Mode */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={editHasLinkWindow}
                       onChange={e => setEditHasLinkWindow(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-600"
+                      className="rounded border-slate-300 text-blue-700"
                     />
-                    <Lock className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                    <Lock className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
                     <span>Auto-Close Link After (Mins):</span>
                   </label>
                   {editHasLinkWindow && (
@@ -1077,21 +1154,21 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                         max={43200}
                         value={editLinkDurationMinutes}
                         onChange={e => setEditLinkDurationMinutes(Math.max(1, Number(e.target.value) || 60))}
-                        className="w-24 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900 tabular-nums"
+                        className="w-24 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold font-mono text-slate-950 tabular-nums"
                       />
                     </div>
                   )}
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 flex items-center justify-between gap-3">
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={editEnableCompetitiveScoring}
                       onChange={e => setEditEnableCompetitiveScoring(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-600"
+                      className="rounded border-slate-300 text-blue-700"
                     />
-                    <Zap className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                    <Zap className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
                     <span>Enable Competitive Speed + Accuracy Grading</span>
                   </label>
                 </div>
@@ -1099,17 +1176,17 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
 
               {/* Questions List */}
               <div className="space-y-4 pt-2">
-                <h3 className="text-base font-extrabold text-slate-900 font-display">
+                <h3 className="text-base font-extrabold text-slate-950 font-display">
                   Test Questions ({editQuestions.length})
                 </h3>
 
                 {editQuestions.map((q, qIdx) => (
                   <div
                     key={q.id}
-                    className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4"
+                    className="p-5 rounded-xl bg-[#F8FAFC] border border-slate-200 space-y-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-blue-700 tabular-nums">
+                      <span className="text-xs font-extrabold font-mono text-blue-700 tabular-nums">
                         Question {qIdx + 1} ·{' '}
                         {q.type === 'true_false'
                           ? 'True / False'
@@ -1131,7 +1208,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                                 marks: Math.max(1, Number(e.target.value) || 1),
                               }))
                             }
-                            className="w-16 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-center"
+                            className="w-16 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold font-mono text-center"
                           />
                         </div>
 
@@ -1159,7 +1236,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             questionText: e.target.value,
                           }))
                         }
-                        className="w-full p-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-blue-600"
+                        className="w-full p-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-950 outline-none focus:border-blue-700"
                       />
                     </div>
 
@@ -1189,7 +1266,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                                 }
                                 className="w-4 h-4 rounded text-emerald-600 cursor-pointer"
                               />
-                              <span className="w-7 text-xs font-extrabold text-slate-700">
+                              <span className="w-7 text-xs font-extrabold font-mono text-slate-700">
                                 {letter}.
                               </span>
                               <input
@@ -1241,7 +1318,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                               ],
                             }))
                           }
-                          className="text-xs font-bold text-blue-600 hover:text-blue-800 inline-flex items-center gap-1 pt-1 cursor-pointer"
+                          className="text-xs font-bold text-blue-700 hover:text-blue-900 inline-flex items-center gap-1 pt-1 cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" /> Add Option
                         </button>
@@ -1302,7 +1379,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                               modelAnswer: e.target.value,
                             }))
                           }
-                          className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 outline-none focus:border-blue-600"
+                          className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 outline-none focus:border-blue-700"
                         />
                       </div>
                     )}
@@ -1314,21 +1391,21 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   <button
                     type="button"
                     onClick={() => handleAddQuestion('mcq')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add MCQ
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddQuestion('true_false')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add True/False
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddQuestion('theory')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Theory Question
                   </button>
@@ -1340,7 +1417,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewMode('details')}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-xs sm:text-sm border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Back to Project Details</span>
@@ -1351,7 +1428,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   id="btn-upload-edited-test"
                   disabled={uploadingEditedTest}
                   onClick={handleUploadEditedTest}
-                  className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl font-extrabold text-sm bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-lg shadow-blue-600/20 transition-all cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl font-bold text-sm bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Upload className="w-4 h-4" />
                   <span>
@@ -1365,7 +1442,6 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
           )}
         </div>
       )}
-
     </div>
   );
 };

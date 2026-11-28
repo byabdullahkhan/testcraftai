@@ -1,27 +1,48 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 @layer base {
+  :root {
+    --bg-canvas: #F8FAFC;
+    --surface-primary: #FFFFFF;
+    --surface-subtle: #F3F6FA;
+    --ink-primary: #0B1220;
+    --ink-secondary: #475569;
+    --accent-primary: #1D4ED8;
+    --border-hairline: rgba(15, 23, 42, 0.09);
+  }
+
   html {
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    color-scheme: light;
   }
 
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    background-color: #f7f9fc;
-    color: #0f172a;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
     letter-spacing: -0.01em;
   }
-  
+
   h1, h2, h3, h4, .font-display {
-    font-family: 'Outfit', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    letter-spacing: -0.02em;
+    font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif;
+    letter-spacing: -0.025em;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
   ::selection {
-    background-color: #dbeafe;
-    color: #1e3a8a;
+    background-color: #DBEAFE;
+    color: #1E3A8A;
   }
 
   button:focus-visible,
@@ -29,7 +50,7 @@
   input:focus-visible,
   textarea:focus-visible,
   select:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid #1D4ED8;
     outline-offset: 2px;
   }
 }
@@ -38,6 +59,14 @@
   html {
     scroll-behavior: auto;
   }
+}
+
+/* Subtle architectural grid backdrop for studio hero */
+.studio-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
+  background-size: 36px 36px;
 }
 
 /* Custom subtle scrollbars */
@@ -49,23 +78,23 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #CBD5E1;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #94A3B8;
 }
 
 @keyframes pulseSubtle {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.7; }
+  50% { opacity: 0.72; }
 }
 
 .animate-pulse-subtle {
   animation: pulseSubtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
-/* Custom styles for printing report cards & blocking printing during active tests */
+/* Print protection for active assessments & clean printing for report cards */
 @media print {
   body {
     background: white !important;
@@ -83,3 +112,6 @@
   }
 }
 
+.exam-print-blocked-notice {
+  display: none;
+}

@@ -47,12 +47,11 @@ export const AutoExpandingTextarea: React.FC<AutoExpandingTextareaProps> = ({
           adjustHeight();
         }}
         placeholder={placeholder}
-        className={`w-full p-3.5 sm:p-4 rounded-xl text-slate-800 bg-white border border-slate-300 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 outline-none transition-all resize-none text-base leading-relaxed placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed ${className}`}
+        className={`w-full p-3.5 sm:p-4 rounded-xl text-slate-900 bg-white border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none transition-all resize-none text-base leading-relaxed placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed ${className}`}
       />
-      <div className="flex items-center justify-between text-xs text-slate-500 mt-1.5 px-1">
-        <span>Dynamic expansion active • No line limit</span>
+      <div className="flex items-center justify-end text-xs font-mono tabular-nums text-slate-500 mt-1.5 px-1">
         <span>
-          {value.trim() ? value.trim().split(/\s+/).length : 0} words • {value.length} chars
+          {value.trim() ? value.trim().split(/\s+/).length : 0} words · {value.length} chars
         </span>
       </div>
     </div>

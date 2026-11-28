@@ -21,19 +21,19 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/45 backdrop-blur-xs animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+        className="relative w-full max-w-2xl max-h-[90vh] bg-white rounded-2xl shadow-[0_24px_60px_-16px_rgba(15,23,42,0.22)] border border-slate-200 flex flex-col overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100 bg-slate-50/70">
+        <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100 bg-[#FAFBFD]">
           <div className="flex items-center gap-3">
             <Logo size="sm" />
             <div>
-              <h3 className="text-base font-extrabold text-slate-900 font-display">
+              <h3 className="text-base font-extrabold text-slate-950 font-display">
                 Trust, Privacy &amp; Legal Center
               </h3>
               <p className="text-xs text-slate-500">
@@ -42,8 +42,9 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-full transition-colors cursor-pointer"
+            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
             aria-label="Close modal"
           >
             <X className="w-5 h-5" />
@@ -51,13 +52,14 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-200 bg-white px-6 gap-2 sm:gap-4 overflow-x-auto text-xs font-bold">
+        <div className="flex border-b border-slate-200 bg-white px-6 gap-2 sm:gap-5 overflow-x-auto text-xs font-bold">
           <button
+            type="button"
             onClick={() => setActiveTab('privacy')}
-            className={`py-3 px-2 border-b-2 transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+            className={`py-3 px-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
               activeTab === 'privacy'
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                ? 'border-blue-700 text-blue-700'
+                : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
             <Lock className="w-3.5 h-3.5" />

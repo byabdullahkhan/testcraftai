@@ -681,24 +681,24 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
   if (!user) {
     return (
       <div className="max-w-md mx-auto py-16 px-4 text-center">
-        <div className="bg-white rounded-3xl p-8 sm:p-10 border border-slate-200 shadow-xl">
+        <div className="bg-white rounded-2xl p-8 sm:p-10 border border-slate-200 shadow-[0_18px_48px_-16px_rgba(15,23,42,0.10)]">
           <div className="flex justify-center mb-5">
             <Logo size="lg" />
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold border border-blue-200 mb-3">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 font-mono block mb-2">
             Authentication Required
           </span>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-display mb-2">
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-display mb-2">
             Sign In to Make Tests
           </h2>
           <p className="text-slate-600 text-sm mb-6 leading-relaxed">
-            Please sign in with your username or click Get Started to design and upload test papers.
+            Please sign in to design, AI-extract, and publish protected test papers.
           </p>
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <button
               type="button"
               onClick={() => openAuthModal('signin')}
-              className="w-full h-14 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-base shadow-md shadow-blue-600/20 transition-all cursor-pointer"
+              className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm transition-colors cursor-pointer"
             >
               Sign In or Get Started
             </button>
@@ -706,7 +706,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               <button
                 type="button"
                 onClick={onBackToHome}
-                className="w-full h-11 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-bold text-xs transition-colors cursor-pointer"
+                className="w-full h-10 rounded-xl text-slate-600 hover:text-slate-950 hover:bg-slate-100 font-semibold text-xs transition-colors cursor-pointer"
               >
                 Return to Home
               </button>
@@ -723,22 +723,27 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
     return (
       <div className="max-w-3xl mx-auto py-12 px-4 sm:px-6">
-        <div className="bg-white rounded-3xl p-8 sm:p-10 shadow-xl border border-slate-200 text-center">
-          <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-sm">
-            <CheckSquare className="w-8 h-8" />
+        <div className="bg-white rounded-2xl p-7 sm:p-10 shadow-[0_18px_48px_-16px_rgba(15,23,42,0.08)] border border-slate-200 text-center">
+          <div className="w-14 h-14 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-xl flex items-center justify-center mx-auto mb-5">
+            <CheckSquare className="w-7 h-7" />
           </div>
 
-          <h2 className="text-3xl font-extrabold text-slate-900 font-display mb-2 [text-wrap:balance]">
-            Test Uploaded Successfully!
+          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 font-mono block mb-1.5">
+            Published &amp; Active
+          </span>
+          <h2 className="text-3xl font-extrabold text-slate-950 font-display mb-2 [text-wrap:balance]">
+            Test Uploaded Successfully
           </h2>
-          <p className="text-slate-600 max-w-lg mx-auto mb-8 text-base">
-            Your test is now live. Share the unique link below with your students. Each student can take this test once and their answers will be automatically evaluated.
+          <p className="text-slate-600 max-w-lg mx-auto mb-8 text-sm leading-relaxed">
+            Share the unique link below with your students. Each candidate can attempt this test once and results grade automatically.
           </p>
 
-          {/* Test Summary Card */}
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 text-left mb-8 max-w-xl mx-auto">
+          {/* Hairline-divided Test Overview */}
+          <div className="bg-[#FAFBFD] border border-slate-200 rounded-xl p-6 text-left mb-7 max-w-xl mx-auto">
             <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-200">
-              <span className="text-sm font-bold text-slate-700">Test overview</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 font-mono">
+                Assessment Overview
+              </span>
               <span className="text-xs font-semibold text-blue-700 font-mono truncate">
                 /test/{createdTest.slug || createdTest.id}
               </span>
@@ -746,28 +751,28 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <span className="text-slate-500 block text-xs">Title</span>
-                <span className="font-bold text-slate-900 text-base">{createdTest.title}</span>
+                <span className="font-bold text-slate-950">{createdTest.title}</span>
               </div>
               <div>
                 <span className="text-slate-500 block text-xs">Subject</span>
-                <span className="font-medium text-slate-800">{createdTest.subject}</span>
+                <span className="font-semibold text-slate-800">{createdTest.subject}</span>
               </div>
               <div>
-                <span className="text-slate-500 block text-xs">Total Questions</span>
-                <span className="font-bold text-slate-900">{createdTest.questions.length} Questions</span>
+                <span className="text-slate-500 block text-xs">Questions</span>
+                <span className="font-bold text-slate-900 tabular-nums">{createdTest.questions.length} Questions</span>
               </div>
               <div>
                 <span className="text-slate-500 block text-xs">Total Marks</span>
-                <span className="font-bold text-blue-600">{createdTest.totalMarks} Marks</span>
+                <span className="font-bold text-blue-700 tabular-nums">{createdTest.totalMarks} Marks</span>
               </div>
               <div>
                 <span className="text-slate-500 block text-xs">Time Limit</span>
-                <span className="font-medium text-slate-800">
-                  {createdTest.timeLimitMinutes ? `${createdTest.timeLimitMinutes} Minutes` : 'No time limit'}
+                <span className="font-medium text-slate-800 tabular-nums">
+                  {createdTest.timeLimitMinutes ? `${createdTest.timeLimitMinutes} Minutes` : 'Untimed'}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block text-xs">Link Window (From Upload)</span>
+                <span className="text-slate-500 block text-xs">Link Window</span>
                 <span className="font-medium text-slate-800 tabular-nums">
                   {createdTest.expiresAt
                     ? `Closes ${new Date(createdTest.expiresAt).toLocaleTimeString([], {
@@ -781,14 +786,14 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 <span className="text-slate-500 block text-xs">Grading Mode</span>
                 <span className="font-semibold text-blue-700">
                   {createdTest.enableCompetitiveScoring
-                    ? 'Accuracy + Speed Competition'
+                    ? 'Accuracy + Speed'
                     : 'Standard Accuracy'}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block text-xs">AI &amp; Security</span>
-                <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Copy/Screenshot Shield &amp; Live Monitor
+                <span className="text-slate-500 block text-xs">Security</span>
+                <span className="text-emerald-700 font-semibold inline-flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Copy Shield &amp; Live Monitor
                 </span>
               </div>
             </div>
@@ -796,23 +801,24 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
           {/* Shareable Link Box */}
           <div className="max-w-xl mx-auto mb-8">
-            <label className="block text-left text-xs font-semibold text-slate-600 mb-2">
-              Test link (copy &amp; share with students)
+            <label className="block text-left text-xs font-semibold text-slate-700 mb-1.5">
+              Student test link (copy &amp; share)
             </label>
-            <div className="flex items-center gap-2 bg-white border border-blue-200 rounded-2xl p-2 shadow-sm">
+            <div className="flex items-center gap-2 bg-white border border-blue-300 rounded-xl p-1.5 shadow-2xs">
               <input
                 type="text"
                 readOnly
                 value={shareUrl}
-                className="flex-1 px-3 py-2 text-sm text-slate-800 font-mono bg-transparent outline-none truncate select-all"
+                className="flex-1 px-3 py-2 text-xs sm:text-sm text-slate-800 font-mono bg-transparent outline-none truncate select-all"
               />
               <button
+                type="button"
                 id="btn-copy-test-link"
                 onClick={() => handleCopyLink(createdTest.id)}
-                className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm cursor-pointer shrink-0 whitespace-nowrap ${
+                className={`flex items-center gap-2 px-4 h-10 rounded-lg font-bold text-xs sm:text-sm transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                   copiedLink
                     ? 'bg-emerald-600 text-white'
-                    : 'bg-blue-600 text-white hover:bg-blue-700'
+                    : 'bg-blue-700 text-white hover:bg-blue-800'
                 }`}
               >
                 {copiedLink ? (
@@ -829,17 +835,18 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               </button>
             </div>
 
-            <p className="text-xs text-slate-500 mt-2.5 text-left">
-              Share this single link with your students. Anyone with this link can open and attempt the test on any device (phone, tablet, or PC).
+            <p className="text-xs text-slate-500 mt-2 text-left">
+              Anyone with this link can attempt the test once on phone, tablet, or desktop.
             </p>
           </div>
 
           {/* Action buttons */}
-          <div className="flex flex-wrap items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
+              type="button"
               id="btn-open-as-student"
               onClick={() => onGoToTest(createdTest.id)}
-              className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold text-sm bg-slate-900 text-white hover:bg-slate-800 transition-colors shadow-md cursor-pointer whitespace-nowrap"
+              className="flex items-center justify-center gap-2 px-5 h-11 rounded-xl font-bold text-sm bg-slate-900 text-white hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
             >
               <ExternalLink className="w-4 h-4" />
               Preview Test
@@ -847,20 +854,22 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
             {onGoToPreviousProjects && (
               <button
+                type="button"
                 id="btn-view-previous-projects"
                 onClick={onGoToPreviousProjects}
-                className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold text-sm bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-md shadow-blue-600/20 whitespace-nowrap cursor-pointer"
+                className="flex items-center justify-center gap-2 px-5 h-11 rounded-xl font-bold text-sm bg-blue-700 text-white hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <FolderClock className="w-4 h-4" />
-                Go to Previous Projects
+                Previous Projects
               </button>
             )}
 
             {onBackToHome && (
               <button
+                type="button"
                 id="btn-back-home-success"
                 onClick={onBackToHome}
-                className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold text-sm border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+                className="flex items-center justify-center gap-2 px-4 h-11 rounded-xl font-semibold text-sm border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Home
@@ -868,6 +877,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
             )}
 
             <button
+              type="button"
               id="btn-create-another-test"
               onClick={() => {
                 setCreatedTest(null);
@@ -878,10 +888,10 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 clearSelectedDocFile();
                 setCreatorStep('choose');
               }}
-              className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold text-sm bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors whitespace-nowrap"
+              className="flex items-center justify-center gap-2 px-4 h-11 rounded-xl font-semibold text-sm bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors whitespace-nowrap cursor-pointer"
             >
               <PlusCircle className="w-4 h-4" />
-              Create Another Test
+              Create Another
             </button>
           </div>
         </div>
@@ -889,31 +899,34 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
     );
   }
 
-  // CHOOSER SCREEN: 2 options when someone clicks "Start Making a Test"
+  // CHOOSER SCREEN: Unified Architectural Split
   if (creatorStep === 'choose') {
     return (
-      <div className="max-w-5xl mx-auto py-12 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-5xl mx-auto py-10 sm:py-14 px-5 sm:px-6 lg:px-8">
         <div className="mb-8">
           {onBackToHome && (
             <button
               id="btn-chooser-back-home"
               type="button"
               onClick={onBackToHome}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs shadow-2xs transition-colors cursor-pointer mb-4 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-950 transition-colors cursor-pointer mb-4 whitespace-nowrap"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              Home
+              Back to Home
             </button>
           )}
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight font-display [text-wrap:balance]">
-            How Would You Like to Make Your Test?
+          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 font-mono block mb-1.5">
+            Test Creation Studio
+          </span>
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-950 tracking-tight font-display [text-wrap:balance]">
+            How Would You Like to Build Your Test?
           </h1>
           <p className="text-slate-600 text-sm sm:text-base mt-2 max-w-2xl">
-            Upload any test file or photo for automatic word-by-word AI extraction, or build every question by hand from scratch.
+            Let Gemini AI extract and verify questions from any document or photo, or craft every question manually from scratch.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_12px_36px_-14px_rgba(15,23,42,0.08)] grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 overflow-hidden">
           {/* Option 1: Upload Test / Document */}
           <button
             id="btn-choose-upload-test"
@@ -922,23 +935,23 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               setErrorMessage(null);
               setCreatorStep('upload');
             }}
-            className="group text-left bg-white rounded-3xl p-7 sm:p-8 border border-blue-200 hover:border-blue-500 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-6"
+            className="group text-left p-7 sm:p-9 hover:bg-[#FAFBFD] transition-colors cursor-pointer flex flex-col justify-between gap-7"
           >
             <div>
               <div className="flex items-center justify-between gap-3 mb-5">
-                <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0">
-                  <Upload className="w-6 h-6" aria-hidden="true" />
+                <div className="w-11 h-11 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
+                  <Upload className="w-5 h-5" aria-hidden="true" />
                 </div>
-                <span className="text-xs font-bold text-blue-700">
-                  AI Auto-Builder
+                <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 font-mono">
+                  Recommended · AI Builder
                 </span>
               </div>
 
-              <h2 className="text-xl font-extrabold text-slate-900 font-display group-hover:text-blue-700 transition-colors">
+              <h2 className="text-xl font-extrabold text-slate-950 font-display group-hover:text-blue-700 transition-colors">
                 Upload Test or Document
               </h2>
               <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-                Upload any PDF, Word doc, text sheet, or image. AI reads every word automatically without asking you to classify the format, fills in all verified answers, and lets you customize everything.
+                Upload any PDF, Word file, text sheet, or photo. AI inspects every word, classifies question types, generates verified answers, and lets you customize marks.
               </p>
 
               <ul className="mt-5 space-y-2 text-xs text-slate-700 font-medium">
@@ -948,17 +961,17 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                  <span>Select which questions to include &amp; set marks per question</span>
+                  <span>Select which questions to include &amp; customize marks</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                  <span>Edit answers, timers, link window &amp; speed grading</span>
+                  <span>Edit answers, timers, link window &amp; speed scoring</span>
                 </li>
               </ul>
             </div>
 
-            <div className="inline-flex items-center gap-2 text-sm font-bold text-blue-600 group-hover:translate-x-0.5 transition-transform">
-              <span>Open Upload Test Page</span>
+            <div className="inline-flex items-center gap-2 text-sm font-bold text-blue-700 group-hover:translate-x-0.5 transition-transform">
+              <span>Open Upload Studio</span>
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </div>
           </button>
@@ -971,23 +984,23 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               setErrorMessage(null);
               setCreatorStep('manual');
             }}
-            className="group text-left bg-white rounded-3xl p-7 sm:p-8 border border-slate-200 hover:border-slate-500 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-6"
+            className="group text-left p-7 sm:p-9 hover:bg-[#FAFBFD] transition-colors cursor-pointer flex flex-col justify-between gap-7"
           >
             <div>
               <div className="flex items-center justify-between gap-3 mb-5">
-                <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 text-slate-800 flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white transition-colors">
-                  <PenLine className="w-6 h-6" aria-hidden="true" />
+                <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-900 transition-colors">
+                  <PenLine className="w-5 h-5" aria-hidden="true" />
                 </div>
-                <span className="text-xs font-semibold text-slate-500">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 font-mono">
                   Full Manual Control
                 </span>
               </div>
 
-              <h2 className="text-xl font-extrabold text-slate-900 font-display">
+              <h2 className="text-xl font-extrabold text-slate-950 font-display group-hover:text-blue-700 transition-colors">
                 Make Test Manually
               </h2>
               <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-                Craft each question yourself or start from a quick preset. Ideal when you are authoring original MCQs, True/False items, or conceptual theory rubrics from scratch.
+                Craft each question yourself or start from a quick template. Ideal for writing original MCQs, True/False items, and AI-evaluated theory rubrics.
               </p>
 
               <ul className="mt-5 space-y-2 text-xs text-slate-700 font-medium">
@@ -1001,7 +1014,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                  <span>Quick-start presets, timers &amp; competitive grading</span>
+                  <span>Quick-start templates, timers &amp; competitive grading</span>
                 </li>
               </ul>
             </div>
@@ -1019,12 +1032,12 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
   const isUploadMode = creatorStep === 'upload';
 
   return (
-    <div className="max-w-5xl mx-auto pt-8 pb-36 px-4 sm:px-6 lg:px-8">
-      {/* Top Header & Intro */}
-      <div className="mb-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5 mb-2">
+    <div className="max-w-5xl mx-auto pt-8 pb-32 px-5 sm:px-6 lg:px-8">
+      {/* Top Studio Header */}
+      <div className="mb-8 pb-6 border-b border-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 id="btn-creator-back-mode"
                 type="button"
@@ -1032,70 +1045,85 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   setErrorMessage(null);
                   setCreatorStep('choose');
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs shadow-2xs transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-950 transition-colors shrink-0 cursor-pointer whitespace-nowrap"
               >
                 <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                All Creation Options
+                Creation Modes
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setErrorMessage(null);
-                  setCreatorStep(isUploadMode ? 'manual' : 'upload');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold text-xs transition-colors shrink-0 cursor-pointer whitespace-nowrap"
-              >
-                {isUploadMode ? (
-                  <>
-                    <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
-                    Switch to Manual Builder
-                  </>
-                ) : (
-                  <>
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    Switch to Upload Document
-                  </>
-                )}
-              </button>
+              <span className="text-slate-300" aria-hidden="true">/</span>
+
+              {/* Clean Segmented Mode Switcher */}
+              <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setCreatorStep('upload');
+                  }}
+                  className={`px-3 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    isUploadMode
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Upload Document
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setCreatorStep('manual');
+                  }}
+                  className={`px-3 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    !isUploadMode
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Manual Builder
+                </button>
+              </div>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight font-display [text-wrap:balance]">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight font-display [text-wrap:balance] pt-1">
               {isUploadMode ? 'Upload Document & Customize Test' : 'Make Test Manually'}
             </h1>
-            <p className="text-slate-600 text-xs sm:text-sm mt-1">
+            <p className="text-slate-600 text-xs sm:text-sm">
               {isUploadMode
-                ? 'Upload any file or photo. AI reads every word automatically, fills all answers, and lets you select questions, set marks, and edit everything.'
+                ? 'Upload any file or photo. AI reads every word automatically, fills verified answers, and lets you select questions and marks.'
                 : 'Craft customized exams with MCQs, True/False, and AI-evaluated theory questions.'}
             </p>
           </div>
 
           {/* Quick presets (Manual mode only) */}
           {!isUploadMode && (
-            <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-2xl border border-slate-200 text-xs font-semibold">
-              <span className="text-slate-500 pl-2 pr-1 font-medium">Quick Start:</span>
+            <div className="flex items-center gap-2 bg-white p-1.5 rounded-xl border border-slate-200 text-xs font-semibold">
+              <span className="text-slate-500 pl-2 pr-1 font-medium">Templates:</span>
               <button
+                type="button"
                 id="btn-preset-all-mcq"
                 onClick={() => handleApplyPreset('all_mcq')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-blue-50 text-slate-800 hover:text-blue-700 border border-slate-200 hover:border-blue-300 font-semibold shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-700 border border-slate-200 hover:border-blue-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <CheckSquare className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                <CheckSquare className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
                 Whole MCQs
               </button>
               <button
+                type="button"
                 id="btn-preset-mixed"
                 onClick={() => handleApplyPreset('mixed')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-blue-50 text-slate-800 hover:text-blue-700 border border-slate-200 hover:border-blue-300 font-semibold shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-700 border border-slate-200 hover:border-blue-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-                Custom Mix (MCQ + Theory)
+                <Sparkles className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                Mixed Exam
               </button>
             </div>
           )}
         </div>
 
         {errorMessage && (
-          <div className="p-4 mb-6 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center gap-3">
+          <div className="p-4 mt-5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm font-semibold flex items-center gap-3">
             <AlertCircle className="w-5 h-5 shrink-0 text-rose-600" />
             <span>{errorMessage}</span>
           </div>
@@ -1104,15 +1132,15 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
       {/* Dedicated Zero-Question AI Document & Image Upload Section (Upload mode only) */}
       {isUploadMode && (
-        <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-sm mb-8">
+        <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-2xs mb-8">
           <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
             <div>
-              <h2 className="text-lg font-bold text-slate-900 font-display flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-blue-600" aria-hidden="true" />
+              <h2 className="text-lg font-extrabold text-slate-950 font-display flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-blue-700" aria-hidden="true" />
                 <span>Upload Any Exam Paper, Document, or Photo</span>
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
-                No configuration needed — AI reads every word in your file, detects the exact question format on its own, and generates verified answers ready for your review.
+                Zero configuration needed — AI reads every word in your file, detects question formats automatically, and populates verified answers.
               </p>
             </div>
             {selectedDocFile && (
@@ -1120,7 +1148,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 type="button"
                 onClick={clearSelectedDocFile}
                 disabled={isAnalyzingDoc}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
                 Clear File
@@ -1141,24 +1169,24 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               const file = e.dataTransfer.files?.[0];
               handleSelectDocFile(file);
             }}
-            className={`rounded-2xl border-2 border-dashed p-5 sm:p-6 transition-all ${
+            className={`rounded-xl border-2 border-dashed p-5 sm:p-7 transition-colors ${
               isDraggingDoc
-                ? 'border-blue-500 bg-blue-50/50'
+                ? 'border-blue-600 bg-blue-50/50'
                 : selectedDocFile
-                ? 'border-slate-300 bg-slate-50/70'
-                : 'border-slate-300 bg-slate-50/40 hover:border-blue-400 hover:bg-slate-50'
+                ? 'border-slate-300 bg-[#FAFBFD]'
+                : 'border-slate-300 bg-[#FAFBFD] hover:border-blue-500 hover:bg-blue-50/20'
             }`}
           >
             {!selectedDocFile ? (
-              <label className="flex flex-col items-center justify-center text-center cursor-pointer py-4">
-                <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3 border border-blue-100">
-                  <Upload className="w-6 h-6" aria-hidden="true" />
+              <label className="flex flex-col items-center justify-center text-center cursor-pointer py-5">
+                <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-3 border border-blue-200">
+                  <Upload className="w-5 h-5" aria-hidden="true" />
                 </div>
-                <span className="text-sm font-bold text-slate-900">
+                <span className="text-sm font-bold text-slate-950">
                   Drop any document or photo here, or click to browse
                 </span>
                 <span className="text-xs text-slate-500 mt-1">
-                  Supports Images (PNG, JPG, WEBP), PDF, Word (.docx), and Text (.txt, .md, .csv) · Max 18 MB
+                  Supports PNG, JPG, WEBP, PDF, Word (.docx), and Text (.txt, .md, .csv) · Max 18 MB
                 </span>
                 <input
                   id="input-ai-document-upload"
@@ -1182,7 +1210,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                       className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
                     />
                   ) : (
-                    <div className="w-14 h-14 rounded-xl bg-blue-50 text-blue-600 border border-blue-200 flex items-center justify-center shrink-0">
+                    <div className="w-14 h-14 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center shrink-0">
                       {selectedDocFile.type.startsWith('image/') ? (
                         <ImageIcon className="w-6 h-6" aria-hidden="true" />
                       ) : (
@@ -1191,11 +1219,11 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     </div>
                   )}
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-slate-900 truncate">
+                    <p className="text-sm font-bold text-slate-950 truncate">
                       {selectedDocFile.name}
                     </p>
-                    <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                      {(selectedDocFile.size / 1024).toFixed(0)} KB · Ready for full word-by-word AI analysis
+                    <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                      {(selectedDocFile.size / 1024).toFixed(0)} KB · Ready for AI inspection
                     </p>
                   </div>
                 </div>
@@ -1221,10 +1249,10 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     type="button"
                     disabled={isAnalyzingDoc || isSubmitting}
                     onClick={handleAnalyzeDocument}
-                    className={`h-11 px-6 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
+                    className={`h-11 px-5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
                       isAnalyzingDoc || isSubmitting
                         ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                        : 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm'
+                        : 'bg-blue-700 hover:bg-blue-800 text-white'
                     }`}
                   >
                     {isAnalyzingDoc ? (
@@ -1244,14 +1272,14 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
             )}
           </div>
 
-          {/* Analyzing Status Card */}
+          {/* Analyzing Status Banner */}
           {isAnalyzingDoc && (
-            <div className="mt-5 p-4 rounded-xl bg-blue-50/70 border border-blue-200 flex items-center gap-3.5">
-              <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" aria-hidden="true" />
+            <div className="mt-4 p-4 rounded-xl bg-blue-50/70 border border-blue-200 flex items-center gap-3.5">
+              <Loader2 className="w-5 h-5 text-blue-700 animate-spin shrink-0" aria-hidden="true" />
               <div className="text-xs text-blue-950 space-y-0.5">
                 <p className="font-bold">Deep Word-by-Word Document Inspection in Progress</p>
                 <p className="text-blue-800">
-                  Reading every line, detecting question formats automatically, verifying all answers, and preparing editable cards...
+                  Reading every line, detecting question formats, verifying answers, and preparing editable question cards...
                 </p>
               </div>
             </div>
@@ -1260,10 +1288,10 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
           {/* Analysis Status Banner */}
           {analysisResultMeta && questions.length > 0 && (
             <div
-              className={`mt-5 p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+              className={`mt-4 p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
                 analysisResultMeta.usedAiBackend === false
                   ? 'bg-amber-50 border-amber-200'
-                  : 'bg-emerald-50 border-emerald-200'
+                  : 'bg-emerald-50/80 border-emerald-200'
               }`}
             >
               <div className="flex items-start gap-3">
@@ -1273,7 +1301,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
                 )}
                 <div>
-                  <p className="text-sm font-bold text-slate-900">
+                  <p className="text-sm font-bold text-slate-950">
                     {analysisResultMeta.usedAiBackend === false
                       ? `Prepared ${questions.length} question${questions.length === 1 ? '' : 's'} with browser offline parser (AI server unreachable)`
                       : `AI read every word and prepared ${questions.length} question${questions.length === 1 ? '' : 's'} with verified answers`}
@@ -1288,7 +1316,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 type="button"
                 onClick={handlePublishTest}
                 disabled={isSubmitting || selectedQuestions.length === 0}
-                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                className="px-4 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Upload Selected ({selectedQuestions.length})</span>
@@ -1302,693 +1330,688 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
       {(!isUploadMode || questions.length > 0) && (
         <>
           {/* Test General Settings Card */}
-      <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-sm mb-8">
-        <h2 className="text-lg font-bold text-slate-900 font-display mb-4 flex items-center gap-2">
-          <Settings2 className="w-5 h-5 text-blue-600" />
-          Test Details & Parameters
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-              Test title *
-            </label>
-            <input
-              id="input-test-title"
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Physics Chapter 4 Quiz, Computer Science Midterm"
-              className="w-full h-12 px-4 rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 outline-none text-slate-800 text-sm font-medium transition-all"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-              Subject or course
-            </label>
-            <input
-              id="input-test-subject"
-              type="text"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="e.g. Science, Mathematics, History, English"
-              className="w-full h-12 px-4 rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 outline-none text-slate-800 text-sm font-medium transition-all"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-semibold text-slate-600">
-                Teacher or instructor name
-              </label>
-              {userProfile?.username && (
-                <span className="text-xs font-mono font-semibold text-blue-600">
-                  @{userProfile.username.replace(/^@/, '')}
-                </span>
-              )}
-            </div>
-            <input
-              id="input-test-creator"
-              type="text"
-              value={creatorName}
-              onChange={(e) => setCreatorName(e.target.value)}
-              placeholder="e.g. Prof. Anderson"
-              className="w-full h-12 px-4 rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 outline-none text-slate-800 text-sm font-medium transition-all"
-            />
-          </div>
-
-          {/* Time Limit Setting */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-              Test duration &amp; timer
-            </label>
-            <div className="w-full flex items-center gap-3">
-              <button
-                type="button"
-                id="btn-toggle-timelimit"
-                onClick={() => setHasTimeLimit(!hasTimeLimit)}
-                className={`h-12 px-4 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
-                  hasTimeLimit
-                    ? 'bg-blue-50 border-blue-300 text-blue-700'
-                    : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                <Clock className="w-4 h-4" aria-hidden="true" />
-                {hasTimeLimit ? 'Timed Test' : 'No Time Limit'}
-              </button>
-
-              {hasTimeLimit ? (
-                <div className="flex-1 flex items-center justify-between h-12 px-3.5 rounded-xl border border-slate-300 bg-white focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
-                  <input
-                    id="input-time-limit"
-                    type="number"
-                    min="1"
-                    max="300"
-                    value={timeLimitMinutes}
-                    onChange={(e) => setTimeLimitMinutes(Number(e.target.value))}
-                    aria-label="Test duration in minutes"
-                    className="w-full h-full bg-transparent outline-none text-sm font-bold text-slate-800 tabular-nums"
-                  />
-                  <span className="text-xs font-medium text-slate-500 pl-2 shrink-0">Minutes</span>
-                </div>
-              ) : (
-                <div className="flex-1 h-12 px-3.5 rounded-xl border border-dashed border-slate-200 bg-slate-50 flex items-center text-xs text-slate-400">
-                  <span>Untimed examination</span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-            Instructions for students
-          </label>
-          <textarea
-            id="input-test-instructions"
-            rows={2}
-            value={instructions}
-            onChange={(e) => setInstructions(e.target.value)}
-            placeholder="Important guidelines for students before taking the test..."
-            className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 outline-none text-slate-800 text-sm transition-all resize-none"
-          />
-        </div>
-
-        {/* Live Link Window + Optional Competitive Speed Grading */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-5 pt-5 border-t border-slate-200">
-          {/* 1. Timed Link Availability Window */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-                <span className="text-sm font-bold text-slate-900">
-                  Link Expiration Window
-                </span>
-              </div>
-              <button
-                type="button"
-                id="btn-toggle-link-window"
-                onClick={() => setHasLinkWindow(!hasLinkWindow)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
-                  hasLinkWindow
-                    ? 'bg-blue-600 border-blue-600 text-white'
-                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {hasLinkWindow ? 'Auto-Close ON' : 'Open Forever'}
-              </button>
-            </div>
-
-            {hasLinkWindow ? (
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[15, 30, 60, 120].map((mins) => (
-                    <button
-                      key={mins}
-                      type="button"
-                      onClick={() => setLinkDurationMinutes(mins)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer whitespace-nowrap ${
-                        linkDurationMinutes === mins
-                          ? 'bg-blue-50 border-blue-400 text-blue-700'
-                          : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'
-                      }`}
-                    >
-                      {mins >= 60 ? `${mins / 60} Hour${mins > 60 ? 's' : ''}` : `${mins} Mins`}
-                    </button>
-                  ))}
-                  <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 py-1">
-                    <input
-                      id="input-link-window-minutes"
-                      type="number"
-                      min={1}
-                      max={43200}
-                      value={linkDurationMinutes}
-                      onChange={(e) => setLinkDurationMinutes(Math.max(1, Number(e.target.value) || 1))}
-                      aria-label="Link window duration in minutes"
-                      className="w-14 text-xs font-bold text-slate-900 outline-none tabular-nums"
-                    />
-                    <span className="text-[11px] text-slate-500">min</span>
-                  </div>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Countdown starts immediately when you upload. After{' '}
-                  <strong className="text-slate-900 tabular-nums">{linkDurationMinutes} minutes</strong>, active attempts auto-submit and the link closes permanently.
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Optional: Turn ON to lock the test link after a set window from upload time (e.g. 1 hour) and auto-submit active candidates.
-              </p>
-            )}
-          </div>
-
-          {/* 2. Optional Competitive Speed + Accuracy Grading */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Zap className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-                <span className="text-sm font-bold text-slate-900">
-                  Competitive Speed Grading
-                </span>
-              </div>
-              <button
-                type="button"
-                id="btn-toggle-competitive-scoring"
-                onClick={() => setEnableCompetitiveScoring(!enableCompetitiveScoring)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
-                  enableCompetitiveScoring
-                    ? 'bg-blue-600 border-blue-600 text-white'
-                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {enableCompetitiveScoring ? 'Activated (ON)' : 'Optional (OFF)'}
-              </button>
-            </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              {enableCompetitiveScoring
-                ? 'Active: Candidates are scored both on standard test accuracy and on speed + accuracy so faster accurate answers rank higher.'
-                : 'Off by default: Candidates are graded by standard test score. Click to activate dual speed + accuracy ranking.'}
-            </p>
-          </div>
-        </div>
-
-        {/* Mandatory Always-On Security Read-Only Note (No Toggle) */}
-        <div className="mt-4 flex items-center gap-2.5 pt-4 border-t border-slate-100 text-xs text-slate-600">
-          <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-          <span>
-            <strong className="text-slate-900">Mandatory Exam Security Active:</strong> Copy/paste prevention, screenshot/print blocking, focus blur shield, and live tab-switch alerts to your monitor are automatically enforced on every test.
-          </span>
-        </div>
-      </div>
-
-      {/* Questions Section */}
-      <div className="mb-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-xl font-extrabold text-slate-900 font-display tabular-nums">
-              {isUploadMode
-                ? `Selected Questions (${selectedQuestions.length} of ${questions.length})`
-                : `Questions (${questions.length})`}
+          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-2xs mb-8">
+            <h2 className="text-lg font-extrabold text-slate-950 font-display mb-5 flex items-center gap-2">
+              <Settings2 className="w-5 h-5 text-blue-700" />
+              Test Details &amp; Parameters
             </h2>
-            <span className="text-xs font-bold text-blue-700 font-mono tabular-nums">
-              Total: {totalCalculatedMarks} Marks
-            </span>
-          </div>
 
-          {isUploadMode && questions.length > 0 ? (
-            <div className="flex items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={handleSelectAllQuestions}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
-              >
-                Select All
-              </button>
-              <button
-                type="button"
-                onClick={handleDeselectAllQuestions}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-600 cursor-pointer whitespace-nowrap"
-              >
-                Deselect All
-              </button>
-            </div>
-          ) : (
-            <span className="text-xs text-slate-500">
-              {questions.length === 0
-                ? 'Add your first question to activate test upload'
-                : 'Add as many questions as you need'}
-            </span>
-          )}
-        </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Test title *
+                </label>
+                <input
+                  id="input-test-title"
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Physics Chapter 4 Quiz, Computer Science Midterm"
+                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
+                />
+              </div>
 
-        {/* Empty state */}
-        {questions.length === 0 && (
-          <div className="bg-white rounded-3xl p-10 border border-dashed border-slate-300 text-center mb-6">
-            <div className="w-14 h-14 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-              <FileCheck className="w-7 h-7" />
-            </div>
-            <h3 className="text-lg font-bold text-slate-900 mb-1">
-              {isUploadMode ? 'No Questions Analyzed Yet' : 'No Questions Added Yet'}
-            </h3>
-            <p className="text-slate-500 text-sm max-w-md mx-auto mb-6">
-              {isUploadMode
-                ? 'Upload a document or image above to extract & solve questions automatically, or add questions manually below.'
-                : 'Choose a question type below to begin. You can mix MCQs, True/False, and Theory questions in any combination.'}
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button
-                id="btn-add-initial-mcq"
-                type="button"
-                onClick={() => handleAddQuestion('mcq')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-white text-blue-700 border border-blue-200 hover:border-blue-500 hover:bg-blue-50/50 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <CheckSquare className="w-4 h-4 text-blue-600" aria-hidden="true" />
-                <span>+ Multiple Choice (MCQ)</span>
-              </button>
-              <button
-                id="btn-add-initial-tf"
-                type="button"
-                onClick={() => handleAddQuestion('true_false')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-white text-emerald-700 border border-emerald-200 hover:border-emerald-500 hover:bg-emerald-50/50 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <ToggleLeft className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-                <span>+ True / False</span>
-              </button>
-              <button
-                id="btn-add-initial-theory"
-                type="button"
-                onClick={() => handleAddQuestion('theory')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-white text-purple-700 border border-purple-200 hover:border-purple-500 hover:bg-purple-50/50 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <BookOpen className="w-4 h-4 text-purple-600" aria-hidden="true" />
-                <span>+ Theory (AI Graded)</span>
-              </button>
-            </div>
-          </div>
-        )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Subject or course
+                </label>
+                <input
+                  id="input-test-subject"
+                  type="text"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="e.g. Science, Mathematics, History, English"
+                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
+                />
+              </div>
 
-        {/* Questions list */}
-        <div className="space-y-6">
-          {questions.map((question, qIndex) => {
-            const isMcq = question.type === 'mcq';
-            const isTf = question.type === 'true_false';
-            const isTheory = question.type === 'theory';
-            const isIncluded = !excludedQuestionIds.has(question.id);
-
-            const correctCount = (question.correctOptionIds || []).length;
-            const isMultipleCorrect = isMcq && correctCount > 1;
-
-            return (
-              <div
-                key={question.id}
-                id={`card-question-${qIndex + 1}`}
-                className={`bg-white rounded-2xl p-6 sm:p-7 border shadow-sm transition-all ${
-                  isUploadMode && !isIncluded
-                    ? 'border-slate-200 opacity-55'
-                    : 'border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                {/* Question Header */}
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {isUploadMode && (
-                      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={isIncluded}
-                          onChange={() => handleToggleQuestionIncluded(question.id)}
-                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                        />
-                        <span>{isIncluded ? 'Included' : 'Excluded'}</span>
-                      </label>
-                    )}
-
-                    <span className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-extrabold font-display tabular-nums">
-                      {qIndex + 1}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Teacher or instructor name
+                  </label>
+                  {userProfile?.username && (
+                    <span className="text-xs font-mono font-semibold text-blue-700">
+                      @{userProfile.username.replace(/^@/, '')}
                     </span>
+                  )}
+                </div>
+                <input
+                  id="input-test-creator"
+                  type="text"
+                  value={creatorName}
+                  onChange={(e) => setCreatorName(e.target.value)}
+                  placeholder="e.g. Prof. Anderson"
+                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
+                />
+              </div>
 
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-xs font-bold ${
-                        isMcq ? 'text-blue-700' : isTf ? 'text-emerald-700' : 'text-purple-700'
-                      }`}
-                    >
-                      {isMcq && <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />}
-                      {isTf && <ToggleLeft className="w-3.5 h-3.5" aria-hidden="true" />}
-                      {isTheory && <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}
-                      <span>
-                        {isMcq ? 'Multiple Choice (MCQ)' : isTf ? 'True / False' : 'Theory (AI Evaluated)'}
-                      </span>
-                    </span>
+              {/* Time Limit Setting */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Test duration &amp; timer
+                </label>
+                <div className="w-full flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    id="btn-toggle-timelimit"
+                    onClick={() => setHasTimeLimit(!hasTimeLimit)}
+                    className={`h-11 px-4 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
+                      hasTimeLimit
+                        ? 'bg-blue-50 border-blue-300 text-blue-700'
+                        : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Clock className="w-4 h-4" aria-hidden="true" />
+                    {hasTimeLimit ? 'Timed Test' : 'No Time Limit'}
+                  </button>
 
-                    {isMultipleCorrect && (
-                      <>
-                        <span aria-hidden="true" className="text-slate-300">·</span>
-                        <span className="text-xs font-bold text-amber-700 tabular-nums">
-                          {correctCount} Correct Options
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Marks input & Delete */}
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-1.5">
-                      <label className="text-xs font-semibold text-slate-500">Marks:</label>
+                  {hasTimeLimit ? (
+                    <div className="flex-1 flex items-center justify-between h-11 px-3.5 rounded-xl border border-slate-300 bg-white focus-within:border-blue-700 focus-within:ring-3 focus-within:ring-blue-100 transition-colors">
                       <input
+                        id="input-time-limit"
                         type="number"
                         min="1"
-                        max="50"
-                        value={question.marks}
-                        onChange={(e) => handleUpdateQuestion(qIndex, { marks: Math.max(1, Number(e.target.value)) })}
-                        className="w-16 px-2.5 py-1 rounded-lg border border-slate-300 font-bold text-sm text-center outline-none focus:border-blue-600 tabular-nums"
+                        max="300"
+                        value={timeLimitMinutes}
+                        onChange={(e) => setTimeLimitMinutes(Number(e.target.value))}
+                        aria-label="Test duration in minutes"
+                        className="w-full h-full bg-transparent outline-none text-sm font-bold text-slate-900 tabular-nums font-mono"
+                      />
+                      <span className="text-xs font-medium text-slate-500 pl-2 shrink-0">Minutes</span>
+                    </div>
+                  ) : (
+                    <div className="flex-1 h-11 px-3.5 rounded-xl border border-dashed border-slate-200 bg-[#FAFBFD] flex items-center text-xs text-slate-500">
+                      <span>Untimed examination</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Instructions for students
+              </label>
+              <textarea
+                id="input-test-instructions"
+                rows={2}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder="Important guidelines for students before taking the test..."
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm transition-colors resize-none"
+              />
+            </div>
+
+            {/* Hairline-divided Link Window + Competitive Grading Controls */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-5 pt-5 border-t border-slate-200">
+              {/* 1. Timed Link Availability Window */}
+              <div className="p-4 rounded-xl bg-[#FAFBFD] border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                    <span className="text-sm font-bold text-slate-900">
+                      Link Expiration Window
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-toggle-link-window"
+                    onClick={() => setHasLinkWindow(!hasLinkWindow)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                      hasLinkWindow
+                        ? 'bg-blue-700 border-blue-700 text-white'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {hasLinkWindow ? 'Auto-Close ON' : 'Open Forever'}
+                  </button>
+                </div>
+
+                {hasLinkWindow ? (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[15, 30, 60, 120].map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => setLinkDurationMinutes(mins)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer whitespace-nowrap font-mono ${
+                            linkDurationMinutes === mins
+                              ? 'bg-blue-50 border-blue-500 text-blue-700'
+                              : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
+                        </button>
+                      ))}
+                      <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 py-1">
+                        <input
+                          id="input-link-window-minutes"
+                          type="number"
+                          min={1}
+                          max={43200}
+                          value={linkDurationMinutes}
+                          onChange={(e) => setLinkDurationMinutes(Math.max(1, Number(e.target.value) || 1))}
+                          aria-label="Link window duration in minutes"
+                          className="w-14 text-xs font-bold text-slate-900 outline-none tabular-nums font-mono"
+                        />
+                        <span className="text-[11px] text-slate-500">min</span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Countdown starts at upload. After{' '}
+                      <strong className="text-slate-900 tabular-nums">{linkDurationMinutes} minutes</strong>, active attempts submit automatically and the link closes permanently.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Optional: Automatically lock the test link after a set window from upload time and auto-submit active candidates.
+                  </p>
+                )}
+              </div>
+
+              {/* 2. Optional Competitive Speed + Accuracy Grading */}
+              <div className="p-4 rounded-xl bg-[#FAFBFD] border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                    <span className="text-sm font-bold text-slate-900">
+                      Competitive Speed Grading
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-toggle-competitive-scoring"
+                    onClick={() => setEnableCompetitiveScoring(!enableCompetitiveScoring)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                      enableCompetitiveScoring
+                        ? 'bg-blue-700 border-blue-700 text-white'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {enableCompetitiveScoring ? 'Activated (ON)' : 'Optional (OFF)'}
+                  </button>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {enableCompetitiveScoring
+                    ? 'Active: Candidates are scored on standard test accuracy plus speed + accuracy so faster accurate answers rank higher.'
+                    : 'Off by default: Candidates are graded by standard test accuracy. Turn ON anytime to enable speed + accuracy rankings.'}
+                </p>
+              </div>
+            </div>
+
+            {/* Always-On Security Note */}
+            <div className="mt-4 flex items-center gap-2.5 pt-4 border-t border-slate-100 text-xs text-slate-600">
+              <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+              <span>
+                <strong className="text-slate-900">Mandatory Exam Security Active:</strong> Copy/paste prevention, print/screenshot blocking, focus blur shield, and live tab-switch alerts are automatically enabled.
+              </span>
+            </div>
+          </div>
+
+          {/* Questions Section */}
+          <div className="mb-8">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-xl font-extrabold text-slate-950 font-display tabular-nums">
+                  {isUploadMode
+                    ? `Selected Questions (${selectedQuestions.length} of ${questions.length})`
+                    : `Questions (${questions.length})`}
+                </h2>
+                <span className="text-xs font-bold text-blue-700 font-mono tabular-nums">
+                  Total: {totalCalculatedMarks} Marks
+                </span>
+              </div>
+
+              {isUploadMode && questions.length > 0 ? (
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllQuestions}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeselectAllQuestions}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-600 cursor-pointer whitespace-nowrap"
+                  >
+                    Deselect All
+                  </button>
+                </div>
+              ) : (
+                <span className="text-xs text-slate-500">
+                  {questions.length === 0
+                    ? 'Add your first question to activate test upload'
+                    : 'Add as many questions as you need'}
+                </span>
+              )}
+            </div>
+
+            {/* Empty state */}
+            {questions.length === 0 && (
+              <div className="bg-white rounded-2xl p-10 border border-dashed border-slate-300 text-center mb-6">
+                <div className="w-12 h-12 bg-blue-50 text-blue-700 border border-blue-200 rounded-xl flex items-center justify-center mx-auto mb-4">
+                  <FileCheck className="w-6 h-6" />
+                </div>
+                <h3 className="text-lg font-extrabold text-slate-950 font-display mb-1">
+                  {isUploadMode ? 'No Questions Analyzed Yet' : 'No Questions Added Yet'}
+                </h3>
+                <p className="text-slate-500 text-sm max-w-md mx-auto mb-6">
+                  {isUploadMode
+                    ? 'Upload a document or image above to extract & solve questions automatically, or add questions manually below.'
+                    : 'Choose a question format below to start authoring your assessment.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    id="btn-add-initial-mcq"
+                    type="button"
+                    onClick={() => handleAddQuestion('mcq')}
+                    className="inline-flex items-center gap-2 px-4 h-10 rounded-xl text-xs font-bold bg-white text-blue-700 border border-blue-200 hover:border-blue-500 hover:bg-blue-50/40 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <CheckSquare className="w-4 h-4 text-blue-700" aria-hidden="true" />
+                    <span>+ Multiple Choice (MCQ)</span>
+                  </button>
+                  <button
+                    id="btn-add-initial-tf"
+                    type="button"
+                    onClick={() => handleAddQuestion('true_false')}
+                    className="inline-flex items-center gap-2 px-4 h-10 rounded-xl text-xs font-bold bg-white text-emerald-700 border border-emerald-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <ToggleLeft className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                    <span>+ True / False</span>
+                  </button>
+                  <button
+                    id="btn-add-initial-theory"
+                    type="button"
+                    onClick={() => handleAddQuestion('theory')}
+                    className="inline-flex items-center gap-2 px-4 h-10 rounded-xl text-xs font-bold bg-white text-purple-700 border border-purple-200 hover:border-purple-500 hover:bg-purple-50/40 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <BookOpen className="w-4 h-4 text-purple-600" aria-hidden="true" />
+                    <span>+ Theory (AI Graded)</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Questions list */}
+            <div className="space-y-5">
+              {questions.map((question, qIndex) => {
+                const isMcq = question.type === 'mcq';
+                const isTf = question.type === 'true_false';
+                const isTheory = question.type === 'theory';
+                const isIncluded = !excludedQuestionIds.has(question.id);
+
+                const correctCount = (question.correctOptionIds || []).length;
+                const isMultipleCorrect = isMcq && correctCount > 1;
+
+                return (
+                  <div
+                    key={question.id}
+                    id={`card-question-${qIndex + 1}`}
+                    className={`bg-white rounded-2xl p-6 sm:p-7 border shadow-2xs transition-colors ${
+                      isUploadMode && !isIncluded
+                        ? 'border-slate-200 opacity-55'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    {/* Question Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {isUploadMode && (
+                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={isIncluded}
+                              onChange={() => handleToggleQuestionIncluded(question.id)}
+                              className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-500"
+                            />
+                            <span>{isIncluded ? 'Included' : 'Excluded'}</span>
+                          </label>
+                        )}
+
+                        <span className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-extrabold font-mono tabular-nums">
+                          {qIndex + 1}
+                        </span>
+
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-xs font-bold ${
+                            isMcq ? 'text-blue-700' : isTf ? 'text-emerald-700' : 'text-purple-700'
+                          }`}
+                        >
+                          {isMcq && <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />}
+                          {isTf && <ToggleLeft className="w-3.5 h-3.5" aria-hidden="true" />}
+                          {isTheory && <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}
+                          <span>
+                            {isMcq ? 'Multiple Choice' : isTf ? 'True / False' : 'Theory (AI Evaluated)'}
+                          </span>
+                        </span>
+
+                        {isMultipleCorrect && (
+                          <>
+                            <span aria-hidden="true" className="text-slate-300">·</span>
+                            <span className="text-xs font-bold text-amber-700 tabular-nums">
+                              {correctCount} Correct Options
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Marks input & Delete */}
+                      <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-1.5">
+                          <label className="text-xs font-semibold text-slate-500">Marks:</label>
+                          <input
+                            type="number"
+                            min="1"
+                            max="50"
+                            value={question.marks}
+                            onChange={(e) => handleUpdateQuestion(qIndex, { marks: Math.max(1, Number(e.target.value)) })}
+                            className="w-16 px-2.5 py-1 rounded-lg border border-slate-300 font-bold text-sm text-center outline-none focus:border-blue-700 tabular-nums font-mono"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteQuestion(qIndex)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                          title="Delete question"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Question Text */}
+                    <div className="mb-4">
+                      <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                        Question statement
+                      </label>
+                      <input
+                        type="text"
+                        value={question.questionText}
+                        onChange={(e) => handleUpdateQuestion(qIndex, { questionText: e.target.value })}
+                        placeholder="Enter question text here..."
+                        className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
                       />
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteQuestion(qIndex)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                      title="Delete question"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
+                    {/* MCQ Specific Controls */}
+                    {isMcq && (
+                      <div className="mt-4 pt-4 border-t border-slate-100">
+                        <div className="flex flex-wrap items-center justify-between gap-3 mb-3 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-slate-600">Options:</span>
+                            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+                              {[2, 3, 4, 5, 6].map((num) => (
+                                <button
+                                  key={num}
+                                  type="button"
+                                  onClick={() => handleSetOptionsCount(qIndex, num)}
+                                  className={`px-2.5 py-1 rounded-md font-bold font-mono transition-colors cursor-pointer ${
+                                    (question.options || []).length === num
+                                      ? 'bg-white text-blue-700 shadow-2xs'
+                                      : 'text-slate-600 hover:text-slate-900'
+                                  }`}
+                                >
+                                  {num}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
 
-                {/* Question Text */}
-                <div className="mb-4">
-                  <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                    Question statement
-                  </label>
-                  <input
-                    type="text"
-                    value={question.questionText}
-                    onChange={(e) => handleUpdateQuestion(qIndex, { questionText: e.target.value })}
-                    placeholder="Enter question text here..."
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 outline-none text-slate-800 text-sm font-medium transition-all"
-                  />
-                </div>
-
-                {/* ----------------- MCQ Specific Controls ----------------- */}
-                {isMcq && (
-                  <div className="mt-4 pt-4 border-t border-slate-100">
-                    {/* Options count selector */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 mb-3 text-xs">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-slate-600">Total Options:</span>
-                        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
-                          {[2, 3, 4, 5, 6].map((num) => (
-                            <button
-                              key={num}
-                              type="button"
-                              onClick={() => handleSetOptionsCount(qIndex, num)}
-                              className={`px-2.5 py-1 rounded-md font-bold transition-all ${
-                                (question.options || []).length === num
-                                  ? 'bg-white text-blue-600 shadow-xs'
-                                  : 'text-slate-600 hover:text-slate-900'
-                              }`}
-                            >
-                              {num}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleSetOptionsCount(qIndex, (question.options || []).length + 1)}
-                        className="text-blue-600 font-bold hover:underline"
-                      >
-                        + Add Custom Option
-                      </button>
-                    </div>
-
-                    {/* Notice for correct answer configuration */}
-                    <div className="mb-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Check className="w-4 h-4 text-emerald-600" />
-                        <span>Click the checkmark next to an option to mark it as correct. Pick 1, 2, or more!</span>
-                      </div>
-
-                      {/* Multiple correct partial marking setting */}
-                      {isMultipleCorrect && (
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-700">If 1 is correct & 1 is wrong:</span>
-                          <select
-                            value={question.partialMarkingRule || 'half'}
-                            onChange={(e) => handleUpdateQuestion(qIndex, { partialMarkingRule: e.target.value as any })}
-                            className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 outline-none"
+                          <button
+                            type="button"
+                            onClick={() => handleSetOptionsCount(qIndex, (question.options || []).length + 1)}
+                            className="text-blue-700 font-bold hover:underline cursor-pointer"
                           >
-                            <option value="half">Award Half Marks (50%)</option>
-                            <option value="zero">Award 0 Marks (No credit)</option>
-                          </select>
+                            + Add Option
+                          </button>
                         </div>
-                      )}
-                    </div>
 
-                    {/* Option items list */}
-                    <div className="space-y-2.5">
-                      {(question.options || []).map((opt, optIndex) => {
-                        const isCorrect = (question.correctOptionIds || []).includes(opt.id);
+                        <div className="mb-3 px-3 py-2 rounded-lg bg-[#FAFBFD] border border-slate-200/80 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Click the checkmark next to an option to set it as correct (pick 1 or more).</span>
+                          </div>
 
-                        return (
-                          <div
-                            key={opt.id}
-                            className={`flex items-center gap-3 p-2.5 rounded-xl border transition-all ${
-                              isCorrect
-                                ? 'bg-emerald-50/70 border-emerald-300'
-                                : 'bg-white border-slate-200'
+                          {isMultipleCorrect && (
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-slate-700">Partial rule:</span>
+                              <select
+                                value={question.partialMarkingRule || 'half'}
+                                onChange={(e) => handleUpdateQuestion(qIndex, { partialMarkingRule: e.target.value as any })}
+                                className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 outline-none"
+                              >
+                                <option value="half">Award Half Marks (50%)</option>
+                                <option value="zero">Award 0 Marks (No credit)</option>
+                              </select>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          {(question.options || []).map((opt, optIndex) => {
+                            const isCorrect = (question.correctOptionIds || []).includes(opt.id);
+
+                            return (
+                              <div
+                                key={opt.id}
+                                className={`flex items-center gap-3 p-2 rounded-xl border transition-colors ${
+                                  isCorrect
+                                    ? 'bg-emerald-50/70 border-emerald-300'
+                                    : 'bg-white border-slate-200'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleCorrectOption(qIndex, opt.id, true)}
+                                  className={`w-6 h-6 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                                    isCorrect
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'border border-slate-300 text-transparent hover:border-emerald-500'
+                                  }`}
+                                  title={isCorrect ? 'Correct Option' : 'Click to set as correct'}
+                                >
+                                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                </button>
+
+                                <span className="text-xs font-bold text-slate-400 font-mono w-5 shrink-0">
+                                  {String.fromCharCode(65 + optIndex)}.
+                                </span>
+
+                                <input
+                                  type="text"
+                                  value={opt.text}
+                                  onChange={(e) => {
+                                    const newOpts = [...(question.options || [])];
+                                    newOpts[optIndex] = { ...newOpts[optIndex], text: e.target.value };
+                                    handleUpdateQuestion(qIndex, { options: newOpts });
+                                  }}
+                                  placeholder={`Option ${optIndex + 1} text`}
+                                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 outline-none focus:border-blue-700"
+                                />
+
+                                {isCorrect && (
+                                  <span className="text-xs font-bold text-emerald-700 shrink-0 whitespace-nowrap pr-1">
+                                    Correct
+                                  </span>
+                                )}
+
+                                {(question.options || []).length > 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const filtered = (question.options || []).filter((_, i) => i !== optIndex);
+                                      handleUpdateQuestion(qIndex, { options: filtered });
+                                    }}
+                                    className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer"
+                                    title="Remove option"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* True/False Specific Controls */}
+                    {isTf && (
+                      <div className="mt-4 pt-4 border-t border-slate-100">
+                        <label className="block text-xs font-semibold text-slate-600 mb-2">
+                          Correct answer:
+                        </label>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateQuestion(qIndex, { correctBoolean: true })}
+                            className={`flex items-center gap-2 px-5 h-10 rounded-xl text-sm font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                              question.correctBoolean === true
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                             }`}
                           >
-                            {/* Toggle Correct Button */}
-                            <button
-                              type="button"
-                              onClick={() => handleToggleCorrectOption(qIndex, opt.id, true)}
-                              className={`w-6 h-6 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
-                                isCorrect
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'border border-slate-300 text-transparent hover:border-emerald-400'
-                              }`}
-                              title={isCorrect ? 'Correct Option' : 'Click to set as correct'}
-                            >
-                              <Check className="w-3.5 h-3.5 stroke-[3]" />
-                            </button>
+                            <Check className="w-4 h-4" /> True
+                          </button>
 
-                            <span className="text-xs font-bold text-slate-400 w-5">
-                              {String.fromCharCode(65 + optIndex)}.
-                            </span>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateQuestion(qIndex, { correctBoolean: false })}
+                            className={`flex items-center gap-2 px-5 h-10 rounded-xl text-sm font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                              question.correctBoolean === false
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <Check className="w-4 h-4" /> False
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
-                            <input
-                              type="text"
-                              value={opt.text}
-                              onChange={(e) => {
-                                const newOpts = [...(question.options || [])];
-                                newOpts[optIndex] = { ...newOpts[optIndex], text: e.target.value };
-                                handleUpdateQuestion(qIndex, { options: newOpts });
-                              }}
-                              placeholder={`Option ${optIndex + 1} text`}
-                              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-800 outline-none focus:border-blue-600"
-                            />
+                    {/* Theory Specific Controls */}
+                    {isTheory && (
+                      <div className="mt-4 pt-4 border-t border-slate-100">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Teacher&apos;s model / reference answer (concept &amp; rubric)
+                          </label>
+                          <span className="text-xs font-semibold text-purple-700 flex items-center gap-1">
+                            <Sparkles className="w-3.5 h-3.5" /> Evaluated conceptually by Gemini AI
+                          </span>
+                        </div>
 
-                            {isCorrect && (
-                              <span className="text-xs font-bold text-emerald-700 shrink-0 whitespace-nowrap">
-                                Correct
-                              </span>
-                            )}
+                        <AutoExpandingTextarea
+                          value={question.modelAnswer || ''}
+                          onChange={(val) => handleUpdateQuestion(qIndex, { modelAnswer: val })}
+                          placeholder="Enter the core concepts, principles, and key facts. The AI evaluates meaning without requiring identical wording..."
+                          minRows={3}
+                        />
 
-                            {(question.options || []).length > 2 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const filtered = (question.options || []).filter((_, i) => i !== optIndex);
-                                  handleUpdateQuestion(qIndex, { options: filtered });
-                                }}
-                                className="text-slate-400 hover:text-rose-500 p-1"
-                                title="Remove option"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                        <p className="text-xs text-slate-500 mt-2">
+                          Students receive full conceptual credit when their explanation expresses these core ideas using their own wording.
+                        </p>
+                      </div>
+                    )}
                   </div>
-                )}
+                );
+              })}
+            </div>
 
-                {/* ----------------- True/False Specific Controls ----------------- */}
-                {isTf && (
-                  <div className="mt-4 pt-4 border-t border-slate-100">
-                    <label className="block text-xs font-semibold text-slate-600 mb-2">
-                      Select correct answer:
-                    </label>
-                    <div className="flex items-center gap-4">
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateQuestion(qIndex, { correctBoolean: true })}
-                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold border transition-all cursor-pointer whitespace-nowrap ${
-                          question.correctBoolean === true
-                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <Check className="w-4 h-4" /> True
-                      </button>
+            {/* Add Question Selector Bar */}
+            {questions.length > 0 && (
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 bg-white p-4 rounded-xl border border-slate-200">
+                <span className="text-xs font-semibold text-slate-600 mr-1">
+                  Add question:
+                </span>
 
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateQuestion(qIndex, { correctBoolean: false })}
-                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold border transition-all cursor-pointer whitespace-nowrap ${
-                          question.correctBoolean === false
-                            ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <Check className="w-4 h-4" /> False
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  id="btn-add-mcq"
+                  onClick={() => handleAddQuestion('mcq')}
+                  className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl text-xs font-bold bg-[#FAFBFD] text-blue-700 border border-blue-200 hover:border-blue-500 hover:bg-blue-50/40 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <CheckSquare className="w-4 h-4 text-blue-700" aria-hidden="true" />
+                  <span>+ Multiple Choice</span>
+                </button>
 
-                {/* ----------------- Theory Specific Controls ----------------- */}
-                {isTheory && (
-                  <div className="mt-4 pt-4 border-t border-slate-100">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                      <label className="block text-xs font-semibold text-slate-600">
-                        Teacher's model / reference answer (concept &amp; rubric)
-                      </label>
-                      <span className="text-xs font-semibold text-purple-700 flex items-center gap-1">
-                        <Sparkles className="w-3.5 h-3.5" /> Evaluated conceptually by Gemini AI
-                      </span>
-                    </div>
+                <button
+                  type="button"
+                  id="btn-add-tf"
+                  onClick={() => handleAddQuestion('true_false')}
+                  className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl text-xs font-bold bg-[#FAFBFD] text-emerald-700 border border-emerald-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ToggleLeft className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                  <span>+ True / False</span>
+                </button>
 
-                    <AutoExpandingTextarea
-                      value={question.modelAnswer || ''}
-                      onChange={(val) => handleUpdateQuestion(qIndex, { modelAnswer: val })}
-                      placeholder="Enter the core concepts, principles, and key facts. The AI will evaluate students conceptually without requiring identical wording..."
-                      minRows={3}
-                    />
-
-                    <p className="text-xs text-slate-500 mt-2">
-                      Tip: Students will not be penalized for using different synonyms or phrasings as long as the underlying concept matches this model answer.
-                    </p>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  id="btn-add-theory"
+                  onClick={() => handleAddQuestion('theory')}
+                  className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl text-xs font-bold bg-[#FAFBFD] text-purple-700 border border-purple-200 hover:border-purple-500 hover:bg-purple-50/40 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <BookOpen className="w-4 h-4 text-purple-600" aria-hidden="true" />
+                  <span>+ Theory (AI Graded)</span>
+                </button>
               </div>
-            );
-          })}
-        </div>
+            )}
+          </div>
 
-        {/* Add Question Selector Buttons - only shown when questions already exist */}
-        {questions.length > 0 && (
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-            <span className="text-xs font-semibold text-slate-700 mr-1">
-              Add another question:
-            </span>
-
-            <button
-              type="button"
-              id="btn-add-mcq"
-              onClick={() => handleAddQuestion('mcq')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-white text-blue-700 border border-blue-200 hover:border-blue-500 hover:bg-blue-50/50 transition-all cursor-pointer whitespace-nowrap"
-            >
-              <CheckSquare className="w-4 h-4 text-blue-600" aria-hidden="true" />
-              <span>+ Multiple Choice (MCQ)</span>
-            </button>
-
-            <button
-              type="button"
-              id="btn-add-tf"
-              onClick={() => handleAddQuestion('true_false')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-white text-emerald-700 border border-emerald-200 hover:border-emerald-500 hover:bg-emerald-50/50 transition-all cursor-pointer whitespace-nowrap"
-            >
-              <ToggleLeft className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-              <span>+ True / False</span>
-            </button>
+          {/* Crisp Light-Mode Frosted Action Dock */}
+          <div className="sticky bottom-3 z-30 bg-white/95 backdrop-blur-md text-slate-900 rounded-2xl p-3.5 sm:p-4 border border-slate-200 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.16)] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-3 tabular-nums">
+                <span className="font-extrabold text-base sm:text-lg font-display text-slate-950">
+                  {selectedQuestions.length} Question{selectedQuestions.length === 1 ? '' : 's'}
+                </span>
+                <span className="text-slate-300">·</span>
+                <span className="text-blue-700 font-bold text-sm font-mono">
+                  {totalCalculatedMarks} Marks
+                </span>
+                <span className="text-slate-300 hidden sm:inline">·</span>
+                <span className="text-slate-600 text-xs hidden sm:inline">
+                  {hasTimeLimit ? `${timeLimitMinutes} mins timer` : 'Untimed'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5 hidden sm:block">
+                {selectedQuestions.length === 0
+                  ? isUploadMode && questions.length > 0
+                    ? 'Select at least 1 question to enable publishing'
+                    : 'Add at least 1 question to publish your test'
+                  : 'Ready to publish and generate student test link'}
+              </p>
+            </div>
 
             <button
+              id="btn-upload-test"
               type="button"
-              id="btn-add-theory"
-              onClick={() => handleAddQuestion('theory')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-white text-purple-700 border border-purple-200 hover:border-purple-500 hover:bg-purple-50/50 transition-all cursor-pointer whitespace-nowrap"
+              disabled={selectedQuestions.length === 0 || isSubmitting}
+              onClick={handlePublishTest}
+              className={`flex items-center gap-2 px-5 h-11 rounded-xl font-bold text-sm transition-colors whitespace-nowrap shrink-0 ${
+                selectedQuestions.length === 0 || isSubmitting
+                  ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                  : 'bg-blue-700 hover:bg-blue-800 text-white cursor-pointer'
+              }`}
             >
-              <BookOpen className="w-4 h-4 text-purple-600" aria-hidden="true" />
-              <span>+ Theory (AI Graded)</span>
+              {isSubmitting ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  Uploading Test...
+                </>
+              ) : (
+                <>
+                  <Share2 className="w-4 h-4" />
+                  Upload &amp; Generate Test Link
+                </>
+              )}
             </button>
           </div>
-        )}
-      </div>
-
-      {/* Bottom Sticky Action Bar: Upload / Publish Test */}
-      <div className="sticky bottom-3 z-30 bg-slate-900 text-white rounded-2xl p-3.5 sm:p-4 shadow-xl flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-3 tabular-nums">
-            <span className="font-extrabold text-base sm:text-lg font-display">
-              {selectedQuestions.length} Question{selectedQuestions.length === 1 ? '' : 's'}
-            </span>
-            <span className="text-slate-400">·</span>
-            <span className="text-blue-400 font-bold text-sm">
-              {totalCalculatedMarks} Total Marks
-            </span>
-            <span className="text-slate-400 hidden sm:inline">·</span>
-            <span className="text-slate-300 text-xs hidden sm:inline">
-              {hasTimeLimit ? `${timeLimitMinutes} mins timer` : 'Untimed'}
-            </span>
-          </div>
-          <p className="text-xs text-slate-400 mt-0.5 hidden sm:block">
-            {selectedQuestions.length === 0
-              ? isUploadMode && questions.length > 0
-                ? 'Select at least 1 question to enable uploading test'
-                : 'Add at least 1 question to enable uploading test'
-              : 'Ready to publish and generate student link'}
-          </p>
-        </div>
-
-        <button
-          id="btn-upload-test"
-          type="button"
-          disabled={selectedQuestions.length === 0 || isSubmitting}
-          onClick={handlePublishTest}
-          className={`flex items-center gap-2 px-5 py-2.5 sm:py-3 rounded-xl font-bold text-sm transition-all whitespace-nowrap shrink-0 ${
-            selectedQuestions.length === 0 || isSubmitting
-              ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-              : 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
-          }`}
-        >
-          {isSubmitting ? (
-            <>
-              <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              Uploading Test...
-            </>
-          ) : (
-            <>
-              <Share2 className="w-4 h-4" />
-              Upload &amp; Generate Test Link
-            </>
-          )}
-        </button>
-      </div>
         </>
       )}
     </div>

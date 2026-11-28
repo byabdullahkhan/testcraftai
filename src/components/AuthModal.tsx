@@ -133,47 +133,48 @@ export const AuthModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs animate-in fade-in duration-150"
       onClick={closeAuthModal}
     >
       <div
-        className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden max-h-[92vh] overflow-y-auto"
+        className="relative w-full max-w-md bg-white rounded-2xl shadow-[0_24px_60px_-16px_rgba(15,23,42,0.22)] border border-slate-200 overflow-hidden max-h-[92vh] overflow-y-auto"
         onClick={e => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="flex items-center justify-between px-6 pt-6 pb-2">
-          <div className="flex items-center gap-2 text-blue-600 font-semibold text-xs">
+        <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2 text-blue-700 font-semibold text-xs">
             <Logo size="xs" />
             <span>TestCraft AI Workspace</span>
           </div>
 
           <button
+            type="button"
             onClick={closeAuthModal}
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
+            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
             aria-label="Close modal"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 pt-2 space-y-4">
+        <div className="p-6 space-y-4">
           <div>
-            <h2 className="text-2xl font-extrabold text-slate-900 font-display">Sign In</h2>
+            <h2 className="text-2xl font-extrabold text-slate-950 font-display">Sign In</h2>
             <p className="text-xs text-slate-500 mt-1 leading-relaxed">
               Continue with Google or sign in with your email address.
             </p>
           </div>
 
           {error && (
-            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold leading-relaxed flex items-start gap-2 animate-in fade-in">
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold leading-relaxed flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           {successMessage && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold leading-relaxed flex items-start gap-2 animate-in fade-in">
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold leading-relaxed flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
               <span>{successMessage}</span>
             </div>
@@ -185,16 +186,16 @@ export const AuthModal: React.FC = () => {
             id="btn-google-signin"
             disabled={googleLoading || emailLoading}
             onClick={handleGoogleSignIn}
-            className="w-full h-12 px-5 rounded-2xl bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 font-bold text-sm border border-slate-300 hover:border-blue-400 shadow-xs transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            className="w-full h-11 px-5 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 font-bold text-sm border border-slate-300 hover:border-blue-500 transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             {googleLoading ? (
               <>
-                <div className="w-5 h-5 border-2 border-slate-300 border-t-blue-600 rounded-full animate-spin" />
+                <div className="w-4 h-4 border-2 border-slate-300 border-t-blue-700 rounded-full animate-spin" />
                 <span>Connecting to Google...</span>
               </>
             ) : (
               <>
-                <svg className="w-5 h-5" viewBox="0 0 24 24">
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
                   <path
                     fill="#4285F4"
                     d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -218,18 +219,18 @@ export const AuthModal: React.FC = () => {
           </button>
 
           {/* Divider */}
-          <div className="relative flex items-center py-1">
+          <div className="relative flex items-center py-0.5">
             <div className="flex-grow border-t border-slate-200" />
-            <span className="shrink-0 mx-3 text-xs font-medium text-slate-400">
-              or continue with email
+            <span className="shrink-0 mx-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              or email
             </span>
             <div className="flex-grow border-t border-slate-200" />
           </div>
 
           {/* 2. Direct Email & Password Sign-In Form */}
-          <form onSubmit={handleEmailSubmit} className="space-y-3">
+          <form onSubmit={handleEmailSubmit} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Email Address</label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -238,19 +239,19 @@ export const AuthModal: React.FC = () => {
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none text-sm text-slate-900"
+                  className="w-full h-11 pl-10 pr-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-sm text-slate-900 transition-colors"
                 />
               </div>
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-bold text-slate-700">Password</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700">Password</label>
                 <button
                   type="button"
                   disabled={resetLoading}
                   onClick={handleForgotPassword}
-                  className="text-[11px] font-bold text-blue-600 hover:text-blue-700 cursor-pointer"
+                  className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
                 >
                   {resetLoading ? 'Sending...' : 'Forgot password?'}
                 </button>
@@ -264,7 +265,7 @@ export const AuthModal: React.FC = () => {
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none text-sm text-slate-900"
+                  className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-sm text-slate-900 transition-colors"
                 />
                 <button
                   type="button"
@@ -280,7 +281,7 @@ export const AuthModal: React.FC = () => {
             <button
               type="submit"
               disabled={emailLoading || googleLoading}
-              className="w-full py-3 px-5 rounded-2xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-sm shadow-sm shadow-blue-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="w-full h-11 px-5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {emailLoading ? (
                 <>
@@ -297,8 +298,8 @@ export const AuthModal: React.FC = () => {
           </form>
 
           {/* Privacy Note */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-2.5 text-xs text-slate-600">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+          <div className="pt-3 border-t border-slate-100 flex items-start gap-2.5 text-xs text-slate-500 leading-relaxed">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <span>
               Sign in is required to create tests, manage projects, and access your private classroom monitor and student reports.
             </span>

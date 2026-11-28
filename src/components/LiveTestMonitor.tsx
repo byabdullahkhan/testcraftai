@@ -288,42 +288,42 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
   return (
     <section
       aria-label={`Live classroom monitor for ${testTitle}`}
-      className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6"
+      className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-6"
     >
       {/* Top Control Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 mb-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-blue-700 mb-1">
             <Activity className="w-4 h-4" aria-hidden="true" />
             <span>Live Test Monitor</span>
             <span aria-hidden="true" className="text-slate-300">·</span>
-            <span className="text-slate-600 tabular-nums">
+            <span className="text-slate-600 font-mono tabular-nums">
               {activeCount} active · {submittedCount} submitted
             </span>
             {tabAlertCount > 0 && (
               <>
                 <span aria-hidden="true" className="text-slate-300">·</span>
-                <span className="text-rose-700 font-bold tabular-nums">
+                <span className="text-rose-700 font-bold font-mono tabular-nums">
                   {tabAlertCount} tab alert{tabAlertCount === 1 ? '' : 's'}
                 </span>
               </>
             )}
           </div>
-          <h3 className="text-xl font-extrabold text-slate-900 font-display">
+          <h3 className="text-xl font-extrabold text-slate-950 font-display tracking-tight">
             Live Progress, AI Profiles &amp; Rankings
           </h3>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {/* Timed Access Window Readout */}
           {msRemaining !== null && (
             <div
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold tabular-nums whitespace-nowrap ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold font-mono tabular-nums whitespace-nowrap ${
                 isExpired
                   ? 'bg-rose-50 border-rose-200 text-rose-800'
                   : msRemaining < 300_000
                   ? 'bg-amber-50 border-amber-200 text-amber-800'
-                  : 'bg-slate-50 border-slate-200 text-slate-800'
+                  : 'bg-[#F3F6FA] border-slate-200 text-slate-800'
               }`}
             >
               {isExpired ? (
@@ -333,8 +333,8 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                 </>
               ) : (
                 <>
-                  <Clock className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-                  <span>Link closes in {formatCountdown(msRemaining)}</span>
+                  <Clock className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                  <span>Closes in {formatCountdown(msRemaining)}</span>
                 </>
               )}
             </div>
@@ -348,7 +348,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
             disabled={togglingCompetitive}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               competitiveEnabled
-                ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                ? 'bg-blue-700 border-blue-700 text-white shadow-xs hover:bg-blue-800'
                 : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
             }`}
           >
@@ -361,22 +361,22 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
       </div>
 
       {/* Mode description + Segmented Sort Selector */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3">
-        <p className="text-xs text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F3F6FA] border border-slate-200/80 rounded-xl px-4 py-3">
+        <p className="text-xs text-slate-600 leading-relaxed">
           {competitiveEnabled
             ? 'Dual scoring active: Students are ranked by standard test accuracy and also by competitive speed + accuracy.'
             : 'Standard test grading is active. Turn on Competitive Speed Grading above anytime to also rank who answers fastest and accurately.'}
         </p>
 
         {competitiveEnabled && (
-          <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl shrink-0">
+          <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg shrink-0">
             <button
               type="button"
               onClick={() => setRankViewMode('competition')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 rankViewMode === 'competition'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-blue-700 text-white'
+                  : 'text-slate-600 hover:text-slate-950'
               }`}
             >
               Speed + Accuracy Rank
@@ -384,10 +384,10 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
             <button
               type="button"
               onClick={() => setRankViewMode('accuracy')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 rankViewMode === 'accuracy'
                   ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
+                  : 'text-slate-600 hover:text-slate-950'
               }`}
             >
               Test Accuracy Rank
@@ -398,16 +398,16 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
 
       {/* Empty or Loading State */}
       {isLoading && mergedParticipants.length === 0 ? (
-        <div className="p-10 text-center bg-slate-50 rounded-2xl border border-slate-200">
-          <div className="w-7 h-7 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+        <div className="p-10 text-center bg-[#F8FAFC] rounded-2xl border border-slate-200">
+          <div className="w-7 h-7 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto mb-2.5" />
           <p className="text-xs text-slate-500 font-medium">Connecting live classroom monitor...</p>
         </div>
       ) : mergedParticipants.length === 0 ? (
-        <div className="p-10 text-center bg-slate-50 rounded-2xl border border-slate-200">
-          <Users className="w-10 h-10 text-slate-300 mx-auto mb-2" aria-hidden="true" />
-          <h4 className="text-sm font-bold text-slate-900">Waiting for Candidates to Open the Link</h4>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-            As soon as someone enters their name, AI assigns their avatar (👦/👧/🧑) and animates their question progress, ranks, and any tab switches live here.
+        <div className="p-10 text-center bg-[#F8FAFC] rounded-2xl border border-slate-200">
+          <Users className="w-9 h-9 text-slate-300 mx-auto mb-2.5" aria-hidden="true" />
+          <h4 className="text-sm font-bold text-slate-950 font-display">Waiting for Candidates to Open the Link</h4>
+          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto leading-relaxed">
+            As soon as someone enters their name, AI assigns their avatar (👦/👧/🧑) and updates their question progress, ranks, and any tab switches live here.
           </p>
         </div>
       ) : (
@@ -415,11 +415,11 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
           {/* ============================================================== */}
           {/* 1. ANIMATED QUESTION-LEVEL RACE TRACK                          */}
           {/* ============================================================== */}
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5 bg-[#F8FAFC] border-b border-slate-200">
               <div className="flex items-center gap-2">
-                <Trophy className="w-4 h-4 text-blue-600" aria-hidden="true" />
-                <h4 className="text-sm font-extrabold text-slate-900 font-display">
+                <Trophy className="w-4 h-4 text-blue-700" aria-hidden="true" />
+                <h4 className="text-sm font-extrabold text-slate-950 font-display">
                   Question-Level Progress Track
                 </h4>
               </div>
@@ -429,7 +429,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                 <div
                   role="tablist"
                   aria-label="Filter candidates"
-                  className="inline-flex items-center gap-0.5 p-1 bg-white border border-slate-200 rounded-xl text-xs"
+                  className="inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-200 rounded-lg text-xs"
                 >
                   {[
                     { id: 'all' as const, label: `All (${mergedParticipants.length})` },
@@ -445,10 +445,10 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                       role="tab"
                       aria-selected={statusFilter === tab.id}
                       onClick={() => setStatusFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                      className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                         statusFilter === tab.id
                           ? 'bg-slate-900 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
+                          : 'text-slate-600 hover:text-slate-950'
                       }`}
                     >
                       {tab.label}
@@ -456,7 +456,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                   ))}
                 </div>
 
-                <div className="hidden md:flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+                <div className="hidden md:flex items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
                   <span>Start</span>
                   <span aria-hidden="true">·</span>
                   {visibleStepTicks.map((num) => (
@@ -471,149 +471,149 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
             </div>
 
             {filteredParticipants.length === 0 ? (
-              <div className="bg-white rounded-xl border border-slate-200 px-4 py-6 text-center text-xs text-slate-500">
+              <div className="px-4 py-8 text-center text-xs text-slate-500">
                 No candidates match this filter right now.
               </div>
             ) : (
-            <div className="space-y-3">
-              <AnimatePresence initial={false}>
-                {filteredParticipants.map((p) => {
-                  const totalQ = Math.max(1, p.totalQuestions || trackQuestionCount);
-                  const levelProgress =
-                    p.status === 'submitted'
-                      ? 100
-                      : Math.min(
-                          95,
-                          Math.max(
-                            6,
-                            Math.round(
-                              ((Math.max(p.answeredCount, p.currentQuestionIndex + 0.35)) / totalQ) * 100
+              <div className="divide-y divide-slate-100">
+                <AnimatePresence initial={false}>
+                  {filteredParticipants.map((p) => {
+                    const totalQ = Math.max(1, p.totalQuestions || trackQuestionCount);
+                    const levelProgress =
+                      p.status === 'submitted'
+                        ? 100
+                        : Math.min(
+                            95,
+                            Math.max(
+                              6,
+                              Math.round(
+                                ((Math.max(p.answeredCount, p.currentQuestionIndex + 0.35)) / totalQ) * 100
+                              )
                             )
-                          )
-                        );
-                  const displayRank =
-                    competitiveEnabled && rankViewMode === 'competition'
-                      ? p.rankByCompetition
-                      : p.rankByAccuracy;
+                          );
+                    const displayRank =
+                      competitiveEnabled && rankViewMode === 'competition'
+                        ? p.rankByCompetition
+                        : p.rankByAccuracy;
 
-                  return (
-                    <motion.div
-                      key={p.sessionId}
-                      layout
-                      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-                      className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center gap-3"
-                    >
-                      {/* Student Identity & Rank */}
-                      <div className="flex items-center gap-2.5 sm:w-52 shrink-0 min-w-0">
-                        <span
-                          className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold tabular-nums shrink-0 ${
-                            displayRank === 1
-                              ? 'bg-blue-600 text-white'
-                              : displayRank === 2
-                              ? 'bg-slate-800 text-white'
-                              : 'bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          #{displayRank}
-                        </span>
-                        <span
-                          className="text-xl leading-none select-none shrink-0"
-                          title={`AI profile: ${p.studentGender}`}
-                        >
-                          {p.avatarEmoji || getEmojiForGender(p.studentGender)}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 truncate">
-                            {p.studentName}
-                          </p>
-                          <p className="text-[11px] text-slate-500 tabular-nums truncate">
-                            {p.status === 'submitted'
-                              ? 'Completed'
-                              : `Level Q${Math.min(totalQ, p.currentQuestionIndex + 1)} of ${totalQ}`}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Horizontal Level Bar + Gliding Avatar Marker */}
-                      <div className="flex-1 min-w-0">
-                        <div className="relative h-8 flex items-center">
-                          {/* Subtle 1px Spatial Milestone Guides */}
+                    return (
+                      <motion.div
+                        key={p.sessionId}
+                        layout
+                        transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                        className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center gap-3 hover:bg-slate-50/60 transition-colors"
+                      >
+                        {/* Student Identity & Rank */}
+                        <div className="flex items-center gap-2.5 sm:w-52 shrink-0 min-w-0">
                           <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute left-[6%] top-1.5 bottom-1.5 w-px bg-slate-200/80"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute left-1/2 top-1.5 bottom-1.5 w-px bg-slate-200/80"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute left-[95%] top-1.5 bottom-1.5 w-px bg-emerald-200"
-                          />
-
-                          {/* Track Line */}
-                          <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200/80">
-                            <motion.div
-                              initial={false}
-                              animate={{ scaleX: levelProgress / 100 }}
-                              transition={{ type: 'spring', stiffness: 220, damping: 26 }}
-                              style={{ transformOrigin: 'left center' }}
-                              className={`w-full h-full ${
-                                p.tabSwitchCount > 0
-                                  ? 'bg-amber-500'
-                                  : p.status === 'submitted'
-                                  ? 'bg-emerald-600'
-                                  : 'bg-blue-600'
-                              }`}
-                            />
-                          </div>
-
-                          {/* Gliding Character Marker */}
-                          <div
-                            style={{
-                              left: `${levelProgress}%`,
-                              transform: 'translate(-50%, -50%)',
-                              transition: 'left 450ms cubic-bezier(0.16, 1, 0.3, 1)',
-                            }}
-                            className={`absolute top-1/2 z-10 flex items-center justify-center w-7 h-7 rounded-full bg-white shadow-xs text-base select-none ${
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold font-mono tabular-nums shrink-0 ${
                               displayRank === 1
-                                ? 'border-2 border-blue-500 ring-2 ring-blue-100'
-                                : 'border border-slate-300'
+                                ? 'bg-blue-700 text-white'
+                                : displayRank === 2
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-slate-100 text-slate-700'
                             }`}
-                            title={`${p.studentName}: ${p.answeredCount}/${totalQ} answered`}
+                          >
+                            #{displayRank}
+                          </span>
+                          <span
+                            className="text-xl leading-none select-none shrink-0"
+                            title={`AI profile: ${p.studentGender}`}
                           >
                             {p.avatarEmoji || getEmojiForGender(p.studentGender)}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-950 truncate">
+                              {p.studentName}
+                            </p>
+                            <p className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
+                              {p.status === 'submitted'
+                                ? 'Completed'
+                                : `Level Q${Math.min(totalQ, p.currentQuestionIndex + 1)} of ${totalQ}`}
+                            </p>
                           </div>
                         </div>
-                      </div>
 
-                      {/* Right Metrics: Score & Tab Alert */}
-                      <div className="flex items-center justify-between sm:justify-end gap-3 sm:w-56 shrink-0 text-xs tabular-nums">
-                        <span className="font-bold text-slate-800 whitespace-nowrap">
-                          {p.accuracyScore} / {p.maxScore}
-                          {competitiveEnabled && (
-                            <span className="text-blue-700 font-semibold">
-                              {' '}· {Math.round(p.competitionScore)} pts
+                        {/* Horizontal Level Bar + Gliding Avatar Marker */}
+                        <div className="flex-1 min-w-0">
+                          <div className="relative h-8 flex items-center">
+                            {/* Subtle 1px Spatial Milestone Guides */}
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-[6%] top-1.5 bottom-1.5 w-px bg-slate-200/80"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-1/2 top-1.5 bottom-1.5 w-px bg-slate-200/80"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-[95%] top-1.5 bottom-1.5 w-px bg-emerald-200"
+                            />
+
+                            {/* Track Line */}
+                            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200/80">
+                              <motion.div
+                                initial={false}
+                                animate={{ scaleX: levelProgress / 100 }}
+                                transition={{ type: 'spring', stiffness: 220, damping: 26 }}
+                                style={{ transformOrigin: 'left center' }}
+                                className={`w-full h-full ${
+                                  p.tabSwitchCount > 0
+                                    ? 'bg-amber-500'
+                                    : p.status === 'submitted'
+                                    ? 'bg-emerald-600'
+                                    : 'bg-blue-700'
+                                }`}
+                              />
+                            </div>
+
+                            {/* Gliding Character Marker */}
+                            <div
+                              style={{
+                                left: `${levelProgress}%`,
+                                transform: 'translate(-50%, -50%)',
+                                transition: 'left 450ms cubic-bezier(0.16, 1, 0.3, 1)',
+                              }}
+                              className={`absolute top-1/2 z-10 flex items-center justify-center w-7 h-7 rounded-full bg-white shadow-xs text-base select-none ${
+                                displayRank === 1
+                                  ? 'border-2 border-blue-700 ring-2 ring-blue-100'
+                                  : 'border border-slate-300'
+                              }`}
+                              title={`${p.studentName}: ${p.answeredCount}/${totalQ} answered`}
+                            >
+                              {p.avatarEmoji || getEmojiForGender(p.studentGender)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Right Metrics: Score & Tab Alert */}
+                        <div className="flex items-center justify-between sm:justify-end gap-3 sm:w-56 shrink-0 text-xs font-mono tabular-nums">
+                          <span className="font-bold text-slate-900 whitespace-nowrap">
+                            {p.accuracyScore} / {p.maxScore}
+                            {competitiveEnabled && (
+                              <span className="text-blue-700 font-semibold">
+                                {' '}· {Math.round(p.competitionScore)} pts
+                              </span>
+                            )}
+                          </span>
+
+                          {p.tabSwitchCount > 0 ? (
+                            <span className="inline-flex items-center gap-1 text-rose-700 font-bold whitespace-nowrap">
+                              <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>{p.tabSwitchCount} tab</span>
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 font-medium whitespace-nowrap">
+                              0 tabs
                             </span>
                           )}
-                        </span>
-
-                        {p.tabSwitchCount > 0 ? (
-                          <span className="inline-flex items-center gap-1 text-rose-700 font-bold whitespace-nowrap">
-                            <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>{p.tabSwitchCount} tab</span>
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 font-medium whitespace-nowrap">
-                            0 tabs
-                          </span>
-                        )}
-                      </div>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-            </div>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </AnimatePresence>
+              </div>
             )}
           </div>
 
@@ -622,15 +622,15 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
           {/* ============================================================== */}
           <div>
             <div className="flex items-center justify-between mb-3">
-              <h4 className="text-sm font-extrabold text-slate-900 font-display flex items-center gap-2">
-                <Award className="w-4 h-4 text-blue-600" aria-hidden="true" />
+              <h4 className="text-sm font-extrabold text-slate-950 font-display flex items-center gap-2">
+                <Award className="w-4 h-4 text-blue-700" aria-hidden="true" />
                 <span>
                   {competitiveEnabled && rankViewMode === 'competition'
                     ? 'Live Standings (Speed + Accuracy)'
                     : 'Live Standings (Test Score)'}
                 </span>
               </h4>
-              <span className="text-xs text-slate-500 tabular-nums">
+              <span className="text-xs text-slate-500 font-mono tabular-nums">
                 {filteredParticipants.length} candidate{filteredParticipants.length === 1 ? '' : 's'}
               </span>
             </div>
@@ -638,7 +638,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
             <div className="overflow-x-auto border border-slate-200 rounded-2xl">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600">
+                  <tr className="bg-[#F8FAFC] border-b border-slate-200 text-xs font-bold text-slate-600">
                     <th className="py-3 px-4 whitespace-nowrap">Position</th>
                     <th className="py-3 px-4 whitespace-nowrap">Candidate</th>
                     <th className="py-3 px-4 whitespace-nowrap">Progress</th>
@@ -664,7 +664,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                         transition={{ type: 'spring', stiffness: 300, damping: 28 }}
                         className="bg-white hover:bg-slate-50/80 transition-colors"
                       >
-                        <td className="py-3 px-4 font-extrabold tabular-nums text-slate-900 whitespace-nowrap">
+                        <td className="py-3 px-4 font-extrabold font-mono tabular-nums text-slate-950 whitespace-nowrap">
                           #{activeRank}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
@@ -673,7 +673,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                               {p.avatarEmoji || getEmojiForGender(p.studentGender)}
                             </span>
                             <div>
-                              <span className="font-bold text-slate-900 block">
+                              <span className="font-bold text-slate-950 block">
                                 {p.studentName}
                               </span>
                               <span className="text-xs text-slate-500">
@@ -687,9 +687,9 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-700 tabular-nums whitespace-nowrap">
+                        <td className="py-3 px-4 text-slate-700 font-mono tabular-nums whitespace-nowrap">
                           {p.status === 'submitted' ? (
-                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                            <span className="inline-flex items-center gap-1 font-semibold font-sans text-emerald-700">
                               <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                               Submitted ({p.answeredCount}/{totalQ})
                             </span>
@@ -699,16 +699,16 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                        <td className="py-3 px-4 font-bold text-slate-950 font-mono tabular-nums whitespace-nowrap">
                           {p.accuracyScore} / {p.maxScore} ({p.accuracyPercentage}%)
-                          <span className="block text-[11px] font-medium text-slate-500">
+                          <span className="block text-[11px] font-sans font-medium text-slate-500">
                             Accuracy Rank #{p.rankByAccuracy}
                           </span>
                         </td>
                         {competitiveEnabled && (
-                          <td className="py-3 px-4 font-bold text-blue-700 tabular-nums whitespace-nowrap">
+                          <td className="py-3 px-4 font-bold text-blue-700 font-mono tabular-nums whitespace-nowrap">
                             {Math.round(p.competitionScore)} pts
-                            <span className="block text-[11px] font-medium text-blue-600">
+                            <span className="block text-[11px] font-sans font-medium text-blue-600">
                               Speed Rank #{p.rankByCompetition}
                             </span>
                           </td>
@@ -720,7 +720,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                               <span>
                                 {p.tabSwitchCount} switch{p.tabSwitchCount === 1 ? '' : 'es'}
                                 {p.lastTabSwitchAt && (
-                                  <span className="block text-[11px] font-normal text-rose-600">
+                                  <span className="block text-[11px] font-mono font-normal text-rose-600">
                                     Last at{' '}
                                     {new Date(p.lastTabSwitchAt).toLocaleTimeString([], {
                                       hour: '2-digit',
@@ -732,7 +732,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
                               </span>
                             </div>
                           ) : (
-                            <span className="text-slate-500">Clean (0)</span>
+                            <span className="text-slate-500 font-mono text-xs">Clean (0)</span>
                           )}
                         </td>
                       </motion.tr>
