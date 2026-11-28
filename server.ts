@@ -1064,6 +1064,69 @@ function normalizeAnalyzedQuestions(
     });
 }
 
+
+function countLikelyQuestions(text: string): number {
+  if (!text) return 0;
+  const qMatches = text.match(/\bQ(?:uestion)?\s*\d{1,3}[\).:-]?\s+/gi) || [];
+  const lineMatches = text.match(/(?:^|\n)\s*\d{1,3}[\).:-]\s+/g) || [];
+  return Math.max(qMatches.length, lineMatches.length);
+}
+
+function splitTextForFullAnalysis(text: string, maxChars = 16000, maxQuestions = 6): string[] {
+  const normalizedText = text.replace(/\s+(Q(?:uestion)?\s*\d{1,3}[\).:-]?\s+)/gi, '\n$1');
+  const lines = normalizedText.split(/\n/);
+  const chunks: string[] = [];
+  let current: string[] = [];
+  let currentQuestions = 0;
+  const flush = () => {
+    const chunk = current.join('\n').trim();
+    if (chunk) chunks.push(chunk);
+    current = [];
+    currentQuestions = 0;
+  };
+  for (const line of lines) {
+    const isQuestionStart = /^\s*(?:Q(?:uestion)?\s*)?\d{1,3}[\).:-]\s+/.test(line);
+    if (current.length && ((isQuestionStart && currentQuestions >= maxQuestions) || current.join('\n').length + line.length > maxChars)) {
+      flush();
+    }
+    current.push(line);
+    if (isQuestionStart) currentQuestions += 1;
+  }
+  flush();
+  return chunks.length ? chunks : [text];
+}
+
+function dedupeNormalizedQuestions(questions: Question[]): Question[] {
+  const seen = new Set<string>();
+  const out: Question[] = [];
+  for (const q of questions) {
+    const key = String(q.questionText || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...q, id: `q_doc_${out.length + 1}_${Date.now()}` });
+  }
+  return out;
+}
+
+async function extractPdfTextWithPdfJs(buffer: Buffer): Promise<string> {
+  try {
+    const pdfjsLib: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer), disableWorker: true });
+    const pdf = await loadingTask.promise;
+    const pages: string[] = [];
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
+      const page = await pdf.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const pageText = (textContent.items || []).map((item: any) => `${String(item?.str || '')}${item?.hasEOL ? '\n' : ' '}`).join('');
+      pages.push(pageText.replace(/[ \t]+/g, ' ').trim());
+    }
+    return pages.filter(Boolean).join('\n\n').trim();
+  } catch (err: any) {
+    console.error('PDF text extraction failed, falling back to inline PDF analysis:', err?.message || err);
+    return '';
+  }
+}
+
 // Endpoint: Deeply analyze ANY uploaded document or image word-by-word via Gemini AI
 app.post('/api/generate-test-from-document', async (req, res) => {
   try {
@@ -1077,7 +1140,7 @@ app.post('/api/generate-test-from-document', async (req, res) => {
       body.questionTypes === 'mcq' || body.questionTypes === 'true_false' || body.questionTypes === 'theory'
         ? body.questionTypes
         : 'mixed';
-    const requestedCount = Number(body.questionCount) > 0 ? Math.min(50, Math.max(1, Math.round(Number(body.questionCount)))) : 0;
+    const requestedCount = Number(body.questionCount) > 0 ? Math.min(200, Math.max(1, Math.round(Number(body.questionCount)))) : 0;
     const focusNotes = typeof body.focusNotes === 'string' ? body.focusNotes.trim().slice(0, 1000) : '';
 
     if (!dataBase64Raw && !textContentRaw.trim()) {
@@ -1112,18 +1175,28 @@ app.post('/api/generate-test-from-document', async (req, res) => {
       if (!cleanBase64) {
         return res.status(400).json({ error: 'Missing file payload for uploaded image or PDF.' });
       }
-      const resolvedMime = isPdf
-        ? 'application/pdf'
-        : mimeType && mimeType.startsWith('image/')
-        ? mimeType
-        : `image/${ext === 'jpg' ? 'jpeg' : ext || 'png'}`;
-
-      parts.push({
-        inlineData: {
-          mimeType: resolvedMime,
-          data: cleanBase64,
-        },
-      });
+      if (isPdf) {
+        const pdfText = await extractPdfTextWithPdfJs(Buffer.from(cleanBase64, 'base64'));
+        if (pdfText.length >= 10) {
+          extractedText = [extractedText, pdfText].filter(Boolean).join('\n\n');
+        } else {
+          parts.push({
+            inlineData: {
+              mimeType: 'application/pdf',
+              data: cleanBase64,
+            },
+          });
+        }
+      } else {
+        const resolvedMime =
+          mimeType && mimeType.startsWith('image/') ? mimeType : `image/${ext === 'jpg' ? 'jpeg' : ext || 'png'}`;
+        parts.push({
+          inlineData: {
+            mimeType: resolvedMime,
+            data: cleanBase64,
+          },
+        });
+      }
     } else if (isDocx && cleanBase64) {
       try {
         const buffer = Buffer.from(cleanBase64, 'base64');
@@ -1199,18 +1272,22 @@ app.post('/api/generate-test-from-document', async (req, res) => {
         ? 'Format ALL questions strictly as "theory" with comprehensive conceptual modelAnswer rubrics.'
         : 'Preserve exact question formats when extracting an existing exam; when creating questions from study_material, choose an intelligent mix of "mcq", "true_false" (both true and false statements balanced), and "theory".';
 
+    const likelyQuestionCount = countLikelyQuestions(extractedText);
     const countDirective =
       requestedCount > 0
-        ? `Produce as close to ${requestedCount} questions as the source material cleanly supports without inventing unrelated fluff.`
-        : 'Analyze the FULL document from start to finish: extract ALL questions if it is an existing exam, or craft 8 to 18 comprehensive questions spanning every section if it is study material.';
+        ? `Produce exactly ${requestedCount} questions if the source material contains or cleanly supports that many; if the document is an existing exam with more questions, do not drop existing questions just to hit a smaller number.`
+        : likelyQuestionCount > 0
+        ? `The document appears to contain about ${likelyQuestionCount} numbered questions. Extract ALL of them from start to finish; do not stop at 10, 12, 15, or 18.`
+        : 'Analyze the FULL document from start to finish: extract ALL questions if it is an existing exam, or craft comprehensive questions spanning every section if it is study material. For large documents, cover every section instead of stopping after the first sections.';
 
-    const promptText = `You are TestCraft AI's Lead Academic Assessment Architect.
+    const buildPromptText = (documentText: string, chunkLabel = '') => `You are TestCraft AI's Lead Academic Assessment Architect.
 A user uploaded "${fileName}" to build a test automatically.
 
 CRITICAL WORD-BY-WORD DECISION RULE:
 1. Read EVERY SINGLE WORD, number, equation, footnote, visual highlight/color/checkmark/bold marker, and every page/column from top to bottom BEFORE forming questions or answers.
 2. Never stop after a few questions, never skip options or negatives ("NOT", "FALSE", "EXCEPT", "LEAST"), and never blindly pick option A (index 0) or True without solving/verifying!
 3. Notice visual formatting markers injected for Word documents or visible inside PDFs/images: [HIGHLIGHTED: ...], [COLORED: ...], [UNDERLINED: ...], **bold**, ✓, *, or trailing Answer Keys. Treat those cues carefully as probable intended answers (while verifying for factual sense on academic subjects), and ALWAYS strip marker tags cleanly from the final questionText and options strings.
+4. If this is one chunk of a larger document, extract/generate EVERY question supported by this chunk. Do not summarize the chunk into only a few questions when it contains many numbered questions.
 
 TOPIC UNDERSTANDING RULE:
 - Before writing questions, build a silent topic map: subject, chapter/topic, subtopics, key definitions, formulas, examples, common misconceptions, and the exact source lines that support each concept.
@@ -1228,6 +1305,7 @@ ${typeDirective}
 
 QUESTION QUANTITY INSTRUCTIONS:
 ${countDirective}
+${chunkLabel ? `\nCHUNK COVERAGE INSTRUCTION:\n${chunkLabel}\n` : ''}
 ${focusNotes ? `\nINSTRUCTOR EXTRA INSTRUCTIONS:\n${focusNotes}\n` : ''}
 
 ACCURACY VERIFICATION RULES:
@@ -1236,29 +1314,12 @@ ACCURACY VERIFICATION RULES:
 - For every "true_false": double-check carefully whether the exact wording is factually TRUE or FALSE and set "correctBoolean" accordingly (never default blindly to true).
 - For every "theory": write a clear, accurate "modelAnswer" capturing every concept needed for full marks.
 
-${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extractedText.slice(0, 120000)}\n--- END DOCUMENT TEXT ---\n` : '\nAnalyze the attached PDF/image thoroughly word-for-word across every page.\n'}`;
-
-    parts.push({ text: promptText });
+${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${documentText.slice(0, 120000)}\n--- END DOCUMENT TEXT ---\n` : '\nAnalyze the attached PDF/image thoroughly word-for-word across every page.\n'}`;
 
     const systemPrompt =
       'You are a meticulous academic assessment architect. First understand the topic map of the document, then create source-grounded questions with verified answers. Read every word and visual cue, avoid unsupported facts and ambiguous options, and return ONLY one valid JSON object matching the schema.';
 
-    const candidateModels = getCandidateGeminiModels();
-    let lastError = 'AI document analysis failed.';
-
-    for (const modelName of candidateModels) {
-      try {
-        const response = await aiClient.models.generateContent({
-          model: modelName,
-          contents: { parts },
-          config: {
-            systemInstruction: systemPrompt,
-            abortSignal: AbortSignal.timeout(45000),
-            ...(modelName.startsWith('gemini-4')
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-              : {}),
-            responseMimeType: 'application/json',
-            responseSchema: {
+    const responseSchema = {
               type: Type.OBJECT,
               properties: {
                 title: { type: Type.STRING, description: 'Clean academic title for the test.' },
@@ -1332,51 +1393,111 @@ ${extractedText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${extra
               },
               propertyOrdering: ['title', 'subject', 'instructions', 'detectedSourceType', 'analysisSummary', 'questions'],
               required: ['title', 'subject', 'questions'],
+            };
+
+    const runGeminiAnalysis = async (callParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>) => {
+      let lastErr = 'AI document analysis failed.';
+      for (const modelName of getCandidateGeminiModels()) {
+        try {
+          const response = await aiClient.models.generateContent({
+            model: modelName,
+            contents: { parts: callParts },
+            config: {
+              systemInstruction: systemPrompt,
+              abortSignal: AbortSignal.timeout(120000),
+              maxOutputTokens: 32768,
+              ...(modelName.startsWith('gemini-4') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              responseMimeType: 'application/json',
+              responseSchema,
             },
-          },
-        });
-
-        let rawText = (response.text || '{}').trim();
-        if (rawText.startsWith('```')) {
-          rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+          });
+          let rawText = (response.text || '{}').trim();
+          if (rawText.startsWith('```')) {
+            rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+          }
+          return { parsed: JSON.parse(rawText), modelName };
+        } catch (err: any) {
+          console.error(`Gemini document analysis failed for ${modelName}:`, err?.message || err);
+          lastErr = err?.message || 'Gemini analysis error';
         }
-
-        const parsed = JSON.parse(rawText);
-        const normalizedQuestions = normalizeAnalyzedQuestions(parsed.questions || [], questionTypes);
-
-        if (normalizedQuestions.length === 0) {
-          lastError = 'No questions could be extracted or generated from this file. Please try a clearer image or document with readable content.';
-          continue;
-        }
-
-        const detectedType =
-          parsed.detectedSourceType === 'existing_exam' ||
-          parsed.detectedSourceType === 'study_material' ||
-          parsed.detectedSourceType === 'mixed'
-            ? parsed.detectedSourceType
-            : 'mixed';
-
-        return res.json({
-          title: String(parsed.title || fileName.replace(/\.[^.]+$/, '') || 'Generated Assessment').trim(),
-          subject: String(parsed.subject || 'General').trim(),
-          instructions:
-            String(parsed.instructions || '').trim() ||
-            'Read every question carefully and select or write the most accurate answer.',
-          detectedSourceType: detectedType,
-          analysisSummary:
-            String(parsed.analysisSummary || '').trim() ||
-            `Gemini AI (${modelName}) deeply analyzed "${fileName}" word-for-word and prepared ${normalizedQuestions.length} verified questions.`,
-          usedAiBackend: true,
-          modelUsed: modelName,
-          questions: normalizedQuestions,
-        });
-      } catch (err: any) {
-        console.error(`Gemini document analysis failed for ${modelName}:`, err?.message || err);
-        lastError = err?.message || 'Gemini analysis error';
       }
+      throw new Error(lastErr);
+    };
+
+    const chunks =
+      extractedText && (likelyQuestionCount > 18 || extractedText.length > 24000)
+        ? splitTextForFullAnalysis(extractedText, 16000, 6)
+        : [extractedText];
+
+    let firstParsed: any = null;
+    let usedModel = '';
+    const rawQuestionsAll: any[] = [];
+    const detectedTypes = new Set<string>();
+
+    for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+      const chunkText = chunks[chunkIndex] || '';
+      const chunkLikely = countLikelyQuestions(chunkText);
+      const chunkLabel =
+        chunks.length > 1
+          ? `This is chunk ${chunkIndex + 1} of ${chunks.length}. ${chunkLikely > 0 ? `This chunk appears to contain about ${chunkLikely} numbered questions; return all of them.` : 'Cover every section in this chunk.'} Do not stop early.`
+          : '';
+      const callParts = extractedText
+        ? [{ text: buildPromptText(chunkText, chunkLabel) }]
+        : [...parts, { text: buildPromptText('', chunkLabel) }];
+      const { parsed, modelName } = await runGeminiAnalysis(callParts);
+      if (!firstParsed) firstParsed = parsed;
+      usedModel = modelName;
+      if (parsed?.detectedSourceType) detectedTypes.add(String(parsed.detectedSourceType));
+      if (Array.isArray(parsed?.questions)) rawQuestionsAll.push(...parsed.questions);
     }
 
-    return res.status(502).json({ error: lastError });
+    let normalizedQuestions = dedupeNormalizedQuestions(normalizeAnalyzedQuestions(rawQuestionsAll, questionTypes));
+
+    if (likelyQuestionCount > 0 && normalizedQuestions.length < Math.floor(likelyQuestionCount * 0.9) && extractedText) {
+      const smallerChunks = splitTextForFullAnalysis(extractedText, 9000, 3);
+      const repairRaw: any[] = [];
+      for (let chunkIndex = 0; chunkIndex < smallerChunks.length; chunkIndex += 1) {
+        const chunkText = smallerChunks[chunkIndex] || '';
+        const chunkLikely = countLikelyQuestions(chunkText);
+        const chunkLabel = `Repair pass chunk ${chunkIndex + 1} of ${smallerChunks.length}. ${chunkLikely > 0 ? `Return all ${chunkLikely} numbered questions in this chunk.` : 'Cover every section in this chunk.'} Do not stop early.`;
+        const { parsed, modelName } = await runGeminiAnalysis([{ text: buildPromptText(chunkText, chunkLabel) }]);
+        usedModel = modelName;
+        if (Array.isArray(parsed?.questions)) repairRaw.push(...parsed.questions);
+      }
+      const repaired = dedupeNormalizedQuestions(normalizeAnalyzedQuestions(repairRaw, questionTypes));
+      if (repaired.length > normalizedQuestions.length) normalizedQuestions = repaired;
+    }
+
+    if (normalizedQuestions.length === 0) {
+      return res.status(502).json({
+        error: 'No questions could be extracted or generated from this file. Please try a clearer image or document with readable content.',
+      });
+    }
+
+    const detectedType = detectedTypes.has('existing_exam') && detectedTypes.has('study_material')
+      ? 'mixed'
+      : detectedTypes.has('existing_exam')
+      ? 'existing_exam'
+      : detectedTypes.has('study_material')
+      ? 'study_material'
+      : firstParsed?.detectedSourceType === 'existing_exam' || firstParsed?.detectedSourceType === 'study_material' || firstParsed?.detectedSourceType === 'mixed'
+      ? firstParsed.detectedSourceType
+      : 'mixed';
+
+    return res.json({
+      title: String(firstParsed?.title || fileName.replace(/\.[^.]+$/, '') || 'Generated Assessment').trim(),
+      subject: String(firstParsed?.subject || 'General').trim(),
+      instructions:
+        String(firstParsed?.instructions || '').trim() ||
+        'Read every question carefully and select or write the most accurate answer.',
+      detectedSourceType: detectedType,
+      analysisSummary:
+        String(firstParsed?.analysisSummary || '').trim() ||
+        `Gemini AI (${usedModel}) analyzed "${fileName}" in ${chunks.length} chunk(s) and prepared ${normalizedQuestions.length} verified questions${likelyQuestionCount ? ` from about ${likelyQuestionCount} numbered questions detected` : ''}.`,
+      usedAiBackend: true,
+      modelUsed: usedModel,
+      questions: normalizedQuestions,
+    });
   } catch (err: any) {
     console.error('Document analysis error:', err);
     return res.status(500).json({ error: err?.message || 'Failed to analyze uploaded document.' });
