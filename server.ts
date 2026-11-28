@@ -170,6 +170,8 @@ const ALLOWED_ORIGIN_PATTERNS = [
   /^https?:\/\/(www\.)?testcraftai\.online$/i,
   /^https:\/\/byabdullahkhan\.github\.io$/i,
   /^https:\/\/[a-z0-9-]+\.run\.app$/i,
+  /^https:\/\/[a-z0-9-]+\.onrender\.com$/i,
+  /^https:\/\/[a-z0-9-]+\.hf\.space$/i,
   /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i,
 ];
 

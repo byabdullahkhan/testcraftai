@@ -67,11 +67,13 @@ const getRemoteBackendUrl = (apiPath: string): string => {
   return `${base}${apiPath}`;
 };
 
-const getPreferredEndpoint = (apiPath: string): string => {
+export const getPreferredEndpoint = (apiPath: string): string => {
   if (CUSTOM_API_BASE) return `${CUSTOM_API_BASE}${apiPath}`;
   if (isStaticHost()) return `${PRODUCTION_API_ORIGIN}${apiPath}`;
   return apiPath;
 };
+
+const hasBackendOrigin = (): boolean => Boolean(CUSTOM_API_BASE) || !isStaticHost();
 
 async function getAuthHeaders(includeJsonContentType = true): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
@@ -294,7 +296,7 @@ export const apiService = {
     const normUname = username ? username.toLowerCase().trim().replace(/^@/, '') : '';
     let serverTests: any[] = [];
 
-    if (!isStaticHost() && auth.currentUser) {
+    if (hasBackendOrigin() && auth.currentUser) {
       try {
         const headers = await getAuthHeaders(false);
         const url = normUname
@@ -345,7 +347,7 @@ export const apiService = {
     }
 
     // Ensure any locally stored tests created by this user are synced to backend Firestore
-    if (!isStaticHost() && auth.currentUser && localTests.length > 0) {
+    if (hasBackendOrigin() && auth.currentUser && localTests.length > 0) {
       const serverIds = new Set(serverTests.map(st => st.id));
       getAuthHeaders(true)
         .then(headers => {
@@ -428,7 +430,7 @@ export const apiService = {
       saveLocalTest(decodedTest);
     }
 
-    if (!isStaticHost() && auth.currentUser) {
+    if (hasBackendOrigin() && auth.currentUser) {
       try {
         const headers = await getAuthHeaders(false);
         const res = await fetch(
@@ -491,7 +493,7 @@ export const apiService = {
           slugifyTitle(t.title) === targetSlug
       ) || decodedTest;
 
-    if (!isStaticHost()) {
+    if (hasBackendOrigin()) {
       try {
         const res = await fetch(getPreferredEndpoint(`/api/tests/${encodeURIComponent(cleanId)}/take`));
         if (res.ok) {
@@ -559,8 +561,8 @@ export const apiService = {
         );
       }
       saveLocalTest(cloudTest);
-      if (!isStaticHost()) {
-        fetch('/api/tests/import', {
+      if (hasBackendOrigin()) {
+        fetch(getPreferredEndpoint('/api/tests/import'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ test: cloudTest }),
@@ -609,7 +611,7 @@ export const apiService = {
       createdAt: createdAtIso,
     };
 
-    if (!isStaticHost()) {
+    if (hasBackendOrigin()) {
       try {
         const headers = await getAuthHeaders(true);
         const res = await fetch(getPreferredEndpoint('/api/tests'), {
@@ -643,7 +645,7 @@ export const apiService = {
     const normName = name.trim().toLowerCase();
     const normRoll = rollNo.trim().toLowerCase();
 
-    if (!isStaticHost()) {
+    if (hasBackendOrigin()) {
       try {
         const res = await fetch(
           getPreferredEndpoint(
@@ -730,7 +732,7 @@ export const apiService = {
       }
     }
 
-    if (!isStaticHost()) {
+    if (hasBackendOrigin()) {
       try {
         const res = await fetch(
           getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/submit`),
@@ -971,7 +973,7 @@ export const apiService = {
             if (gradedByLiveAI) break;
             try {
               const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 12000);
+              const timer = setTimeout(() => controller.abort(), 30000);
               const aiRes = await fetch(aiEndpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1082,8 +1084,8 @@ export const apiService = {
     saveLocalSubmission(test.id, finalSub);
     await publishSubmissionToCloud(finalSub);
 
-    if (!isStaticHost()) {
-      fetch('/api/submissions/sync', {
+    if (hasBackendOrigin()) {
+      fetch(getPreferredEndpoint('/api/submissions/sync'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ testId: test.id, submission: finalSub, test }),
@@ -1107,7 +1109,7 @@ export const apiService = {
     const resolvedTitle = testTitle || matchedTest?.title;
 
     const serverPromise =
-      !isStaticHost() && auth.currentUser
+      hasBackendOrigin() && auth.currentUser
         ? getAuthHeaders(false)
             .then(headers =>
               fetch(getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/submissions`), {
@@ -1139,7 +1141,7 @@ export const apiService = {
     if (merged.length > 0) {
       merged.forEach(sub => {
         saveLocalSubmission(testId, sub);
-        if (!isStaticHost() && !serverSubs.some(s => s.id === sub.id)) {
+        if (hasBackendOrigin() && !serverSubs.some(s => s.id === sub.id)) {
           fetch(getPreferredEndpoint('/api/submissions/sync'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1154,9 +1156,11 @@ export const apiService = {
 
   // Get prior submission by ID
   async getSubmissionById(submissionId: string): Promise<TestSubmission | null> {
-    if (!isStaticHost()) {
+    if (hasBackendOrigin()) {
       try {
-        const res = await fetch(`/api/submissions/${encodeURIComponent(submissionId)}`);
+        const res = await fetch(
+          getPreferredEndpoint(`/api/submissions/${encodeURIComponent(submissionId)}`)
+        );
         if (res.ok) {
           const data = await res.json();
           if (data.submission) return data.submission;
@@ -1204,7 +1208,7 @@ export const apiService = {
 
     await deleteTestFromFirestore(testId).catch(() => {});
 
-    if (!isStaticHost()) {
+    if (hasBackendOrigin()) {
       try {
         const headers = await getAuthHeaders(false);
         const res = await fetch(

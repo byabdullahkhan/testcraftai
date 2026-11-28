@@ -12,7 +12,7 @@ import {
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, OperationType, handleFirestoreError } from '../firebase';
 import { UserProfile, EmailNotification, cleanUsername } from '../types';
-import { apiService } from '../services/apiService';
+import { apiService, getPreferredEndpoint } from '../services/apiService';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -94,7 +94,7 @@ async function syncAuthenticatedUserProfile(
   // 1. Sync with backend (/api/users/sync) using verified Firebase ID token (assigns admin role if env matches)
   try {
     const idToken = await fbUser.getIdToken();
-    const res = await fetch('/api/users/sync', {
+    const res = await fetch(getPreferredEndpoint('/api/users/sync'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -486,7 +486,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (auth.currentUser) {
       try {
         const idToken = await auth.currentUser.getIdToken();
-        await fetch('/api/auth/profile', {
+        await fetch(getPreferredEndpoint('/api/auth/profile'), {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
