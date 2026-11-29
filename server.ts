@@ -231,7 +231,24 @@ function normalizeConnectorKey(value: string | null | undefined): string {
     .replace(/\s+/g, '');
 }
 
+function logConnectorValidation(req: express.Request, res: express.Response): void {
+  const provided = normalizeConnectorKey(extractConnectorApiKey(req));
+  res.on('finish', () => {
+    console.log(
+      'connector-validation',
+      JSON.stringify({
+        method: req.method,
+        path: req.path,
+        hasAuth: Boolean(req.headers.authorization || req.headers['x-api-key']),
+        keyLength: provided.length,
+        status: res.statusCode,
+      })
+    );
+  });
+}
+
 function requireConnectorKeyOnly(req: express.Request, res: express.Response): boolean {
+  logConnectorValidation(req, res);
   const expected = normalizeConnectorKey(process.env.TESTCRAFT_CONNECTOR_API_KEY);
   if (!expected || !hasFirebaseAdminCredentials()) {
     res.status(503).json({ error: 'TestCraft connector is not configured.' });
@@ -239,6 +256,7 @@ function requireConnectorKeyOnly(req: express.Request, res: express.Response): b
   }
   const provided = normalizeConnectorKey(extractConnectorApiKey(req));
   if (!provided || !timingSafeStringEqual(provided, expected)) {
+    res.setHeader('WWW-Authenticate', 'Bearer realm="testcraftai"');
     res.status(401).json({ error: 'Invalid connector API key.' });
     return false;
   }
