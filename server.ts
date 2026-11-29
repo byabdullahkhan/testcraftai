@@ -392,7 +392,196 @@ app.all('/api/connector', (req, res) => {
   res.json({ ok: true, connector: 'testcraftai' });
 });
 
+async function handleConnectorMcp(req: express.Request, res: express.Response) {
+  if (!requireConnectorKeyOnly(req, res)) return;
+  const body = req.body || {};
+  const id = body.id ?? null;
+  const method = String(body.method || '');
+  const rpcResult = (result: any) => res.json({ jsonrpc: '2.0', id, result });
+  const rpcError = (code: number, message: string) =>
+    res.json({ jsonrpc: '2.0', id, error: { code, message } });
+  const toolResult = (data: any) =>
+    rpcResult({
+      content: [{ type: 'text', text: JSON.stringify(data) }],
+      structuredContent: data,
+    });
+  const toolError = (message: string) =>
+    rpcResult({ content: [{ type: 'text', text: message }], isError: true });
+
+  if (method === 'initialize') {
+    return rpcResult({
+      protocolVersion: body.params?.protocolVersion || '2025-03-26',
+      capabilities: { tools: {} },
+      serverInfo: { name: 'testcraftai', version: '1.0.0' },
+    });
+  }
+  if (method === 'notifications/initialized') return res.status(202).end();
+  if (method === 'ping') return rpcResult({});
+  if (method === 'tools/list') {
+    return rpcResult({
+      tools: [
+        {
+          name: 'health',
+          description: 'Check TestCraft connector health.',
+          inputSchema: { type: 'object', properties: {} },
+        },
+        {
+          name: 'list_tests',
+          description: "List Abdullah's TestCraft tests.",
+          inputSchema: { type: 'object', properties: {} },
+        },
+        {
+          name: 'get_test',
+          description: 'Get one TestCraft test by id or slug.',
+          inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string' } },
+            required: ['id'],
+          },
+        },
+        {
+          name: 'create_test',
+          description: 'Create a TestCraft test.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              subject: { type: 'string' },
+              instructions: { type: 'string' },
+              timeLimitMinutes: { type: 'number' },
+              linkDurationMinutes: { type: 'number' },
+              questions: { type: 'array' },
+            },
+            required: ['title', 'questions'],
+          },
+        },
+        {
+          name: 'update_test',
+          description: 'Update a TestCraft test in place, keeping the same student link.',
+          inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string' } },
+            required: ['id'],
+          },
+        },
+        {
+          name: 'duplicate_test',
+          description: 'Duplicate a TestCraft test.',
+          inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string' }, title: { type: 'string' } },
+            required: ['id'],
+          },
+        },
+        {
+          name: 'list_submissions',
+          description: 'List submissions for a TestCraft test.',
+          inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string' } },
+            required: ['id'],
+          },
+        },
+      ],
+    });
+  }
+  if (method !== 'tools/call') return rpcError(-32601, `Method not found: ${method}`);
+
+  const name = String(body.params?.name || '');
+  const args = body.params?.arguments || {};
+  try {
+    if (name === 'health') return toolResult({ ok: true, connector: 'testcraftai' });
+    const owner = await requireConnector(req, res);
+    if (!owner) return;
+    const db = getConnectorFirestoreDb();
+    if (name === 'list_tests') {
+      const snap = await db.collection('tests').where('creatorUid', '==', owner.uid).get();
+      const tests = await Promise.all(
+        snap.docs.map(async doc => {
+          const test = { id: doc.id, ...(doc.data() as any) } as Test;
+          const subs = await doc.ref.collection('submissions').get().catch(() => null);
+          return connectorTestResponse(test, subs ? subs.size : 0);
+        })
+      );
+      tests.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      return toolResult({ tests });
+    }
+    if (name === 'get_test') {
+      const test = await findConnectorTest(owner, String(args.id || ''));
+      if (!test) return toolError('Test not found');
+      return toolResult({ test: connectorTestResponse(test) });
+    }
+    if (name === 'create_test') {
+      if (!args.title || !Array.isArray(args.questions) || args.questions.length === 0) {
+        return toolError('Test must have a title and at least one question.');
+      }
+      const testId = await uniqueConnectorTestId(toValidFirestoreId(args.slug || args.title, 'test'));
+      const test = buildConnectorTest(args, owner, testId, new Date().toISOString());
+      await db.collection('tests').doc(testId).set(sanitizeTestDocForRules(test));
+      return toolResult({ message: 'Test created successfully', test: connectorTestResponse(test) });
+    }
+    if (name === 'update_test') {
+      const existing = await findConnectorTest(owner, String(args.id || ''));
+      if (!existing) return toolError('Test not found');
+      const updated = applyConnectorTestUpdate(existing, args);
+      await db.collection('tests').doc(existing.id).set(sanitizeTestDocForRules(updated), { merge: true });
+      return toolResult({ message: 'Test updated successfully', test: connectorTestResponse(updated) });
+    }
+    if (name === 'duplicate_test') {
+      const existing = await findConnectorTest(owner, String(args.id || ''));
+      if (!existing) return toolError('Test not found');
+      const title = String(args.title || `${existing.title} Copy`).trim();
+      const testId = await uniqueConnectorTestId(toValidFirestoreId(title, 'test'));
+      const createdAtIso = new Date().toISOString();
+      const copy: Test = {
+        ...existing,
+        id: testId,
+        slug: testId,
+        title,
+        createdAt: createdAtIso,
+        expiresAt:
+          existing.linkDurationMinutes !== null && existing.linkDurationMinutes !== undefined
+            ? new Date(Date.parse(createdAtIso) + Number(existing.linkDurationMinutes) * 60_000).toISOString()
+            : null,
+        creatorUid: owner.uid,
+        creatorEmail: owner.email,
+      };
+      await db.collection('tests').doc(testId).set(sanitizeTestDocForRules(copy));
+      return toolResult({ message: 'Test duplicated successfully', test: connectorTestResponse(copy) });
+    }
+    if (name === 'list_submissions') {
+      const test = await findConnectorTest(owner, String(args.id || ''));
+      if (!test) return toolError('Test not found');
+      const snap = await db.collection('tests').doc(test.id).collection('submissions').get();
+      const submissions = snap.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }));
+      submissions.sort((a: any, b: any) =>
+        String(b.submittedAt || '').localeCompare(String(a.submittedAt || ''))
+      );
+      return toolResult({ submissions });
+    }
+    return toolError(`Unknown tool: ${name}`);
+  } catch (err: any) {
+    return toolError(err?.message || 'Connector tool failed.');
+  }
+}
+
+app.post('/mcp', handleConnectorMcp);
+app.get('/mcp', (_req, res) => {
+  res.status(405).json({
+    jsonrpc: '2.0',
+    id: null,
+    error: { code: -32000, message: 'Method not allowed' },
+  });
+});
+
+app.get('/', (req, res, next) => {
+  if (!req.headers.authorization && !req.headers['x-api-key']) return next();
+  if (!requireConnectorKeyOnly(req, res)) return;
+  res.json({ ok: true, connector: 'testcraftai' });
+});
+
 app.post('/', (req, res, next) => {
+  if (req.body?.jsonrpc) return handleConnectorMcp(req, res);
   if (!req.headers.authorization && !req.headers['x-api-key']) return next();
   if (!requireConnectorKeyOnly(req, res)) return;
   res.json({ ok: true, connector: 'testcraftai' });
