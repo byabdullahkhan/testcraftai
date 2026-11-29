@@ -608,9 +608,14 @@ async function handleConnectorMcp(req: express.Request, res: express.Response) {
       if (!test) return toolError('Test not found');
       const submissionId = String(args.submissionId || '').trim();
       if (!submissionId) return toolError('Submission id is required.');
-      const ref = db.collection('tests').doc(test.id).collection('submissions').doc(submissionId);
-      const snap = await ref.get();
-      if (!snap.exists) return toolError('Submission not found');
+      const coll = db.collection('tests').doc(test.id).collection('submissions');
+      let ref = coll.doc(submissionId);
+      let snap = await ref.get();
+      if (!snap.exists) {
+        const byField = await coll.where('id', '==', submissionId).limit(1).get();
+        if (byField.empty) return toolError('Submission not found');
+        ref = byField.docs[0].ref;
+      }
       await ref.delete();
       return toolResult({ deleted: true, testId: test.id, submissionId });
     }
@@ -765,13 +770,17 @@ app.delete('/api/connector/tests/:id/submissions/:submissionId', async (req, res
     if (!test) return res.status(404).json({ error: 'Test not found' });
     const submissionId = String(req.params.submissionId || '').trim();
     if (!submissionId) return res.status(400).json({ error: 'Submission id is required.' });
-    const ref = getConnectorFirestoreDb()
+    const coll = getConnectorFirestoreDb()
       .collection('tests')
       .doc(test.id)
-      .collection('submissions')
-      .doc(submissionId);
+      .collection('submissions');
+    let ref = coll.doc(submissionId);
     const snap = await ref.get();
-    if (!snap.exists) return res.status(404).json({ error: 'Submission not found' });
+    if (!snap.exists) {
+      const byField = await coll.where('id', '==', submissionId).limit(1).get();
+      if (byField.empty) return res.status(404).json({ error: 'Submission not found' });
+      ref = byField.docs[0].ref;
+    }
     await ref.delete();
     res.json({ deleted: true, testId: test.id, submissionId });
   } catch (err: any) {
