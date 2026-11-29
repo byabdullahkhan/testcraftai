@@ -223,20 +223,25 @@ function extractConnectorApiKey(req: express.Request): string | null {
   return extractBearerToken(req);
 }
 
-async function requireConnector(
-  req: express.Request,
-  res: express.Response
-): Promise<ConnectorOwner | null> {
+function requireConnectorKeyOnly(req: express.Request, res: express.Response): boolean {
   const expected = (process.env.TESTCRAFT_CONNECTOR_API_KEY || '').trim();
   if (!expected || !hasFirebaseAdminCredentials()) {
     res.status(503).json({ error: 'TestCraft connector is not configured.' });
-    return null;
+    return false;
   }
   const provided = extractConnectorApiKey(req);
   if (!provided || !timingSafeStringEqual(provided, expected)) {
     res.status(401).json({ error: 'Invalid connector API key.' });
-    return null;
+    return false;
   }
+  return true;
+}
+
+async function requireConnector(
+  req: express.Request,
+  res: express.Response
+): Promise<ConnectorOwner | null> {
+  if (!requireConnectorKeyOnly(req, res)) return null;
   try {
     return await resolveConnectorOwner();
   } catch (err: any) {
@@ -370,10 +375,9 @@ function connectorTestResponse(test: Test, submissionCount?: number) {
   };
 }
 
-app.get('/api/connector/health', async (req, res) => {
-  const owner = await requireConnector(req, res);
-  if (!owner) return;
-  res.json({ ok: true, connector: 'testcraftai', ownerEmail: owner.email });
+app.get('/api/connector/health', (req, res) => {
+  if (!requireConnectorKeyOnly(req, res)) return;
+  res.json({ ok: true, connector: 'testcraftai' });
 });
 
 app.get('/api/connector/tests', async (req, res) => {
