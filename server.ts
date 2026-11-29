@@ -48,6 +48,10 @@ import {
   sanitizeLiveSessionDocForRules,
   findTestInFirestore,
   logActivityToFirestore,
+  getConnectorFirestoreDb,
+  hasFirebaseAdminCredentials,
+  resolveConnectorOwner,
+  type ConnectorOwner,
 } from './server/firestoreRest';
 
 const app = express();
@@ -207,6 +211,284 @@ app.get('/api/health', (_req, res) => {
     firebaseProject: FIREBASE_PROJECT_ID,
     firestoreDatabase: FIRESTORE_DATABASE_ID,
   });
+});
+
+// Personal connector API (Abdullah only). These routes are additive: existing
+// website, teacher login, student test-taking, and public flows are unchanged.
+// The connector stays disabled until TESTCRAFT_CONNECTOR_API_KEY and Firebase
+// Admin credentials are configured in the server environment.
+function extractConnectorApiKey(req: express.Request): string | null {
+  const headerKey = req.headers['x-api-key'];
+  if (typeof headerKey === 'string' && headerKey.trim()) return headerKey.trim();
+  return extractBearerToken(req);
+}
+
+async function requireConnector(
+  req: express.Request,
+  res: express.Response
+): Promise<ConnectorOwner | null> {
+  const expected = (process.env.TESTCRAFT_CONNECTOR_API_KEY || '').trim();
+  if (!expected || !hasFirebaseAdminCredentials()) {
+    res.status(503).json({ error: 'TestCraft connector is not configured.' });
+    return null;
+  }
+  const provided = extractConnectorApiKey(req);
+  if (!provided || !timingSafeStringEqual(provided, expected)) {
+    res.status(401).json({ error: 'Invalid connector API key.' });
+    return null;
+  }
+  try {
+    return await resolveConnectorOwner();
+  } catch (err: any) {
+    console.warn('Connector owner resolution failed:', err?.message || err);
+    res.status(503).json({ error: 'Connector owner could not be resolved.' });
+    return null;
+  }
+}
+
+function connectorStudentUrl(slug: string): string {
+  return `https://testcraftai.online/?test=${encodeURIComponent(slug)}`;
+}
+
+function processConnectorQuestions(rawQuestions: any[]): { questions: Question[]; totalMarks: number } {
+  let totalMarks = 0;
+  const questions = rawQuestions.map((q: any, index: number) => {
+    const marks = Number(q.marks) > 0 ? Number(q.marks) : 1;
+    totalMarks += marks;
+    const baseQuestion: Question = {
+      id: q.id || `q_${index + 1}_${Date.now()}`,
+      type: q.type,
+      questionText: q.questionText || `Question ${index + 1}`,
+      marks,
+    };
+    if (q.type === 'mcq') {
+      baseQuestion.options = Array.isArray(q.options) ? q.options : [];
+      baseQuestion.correctOptionIds = Array.isArray(q.correctOptionIds) ? q.correctOptionIds : [];
+      baseQuestion.partialMarkingRule = q.partialMarkingRule === 'zero' ? 'zero' : 'half';
+    } else if (q.type === 'true_false') {
+      baseQuestion.correctBoolean = Boolean(q.correctBoolean);
+    } else if (q.type === 'theory') {
+      baseQuestion.modelAnswer = (q.modelAnswer || '').trim();
+    }
+    return baseQuestion;
+  });
+  return { questions, totalMarks };
+}
+
+function parseConnectorLinkDuration(value: any): number | null {
+  return value && Number(value) > 0 ? Math.min(43200, Math.round(Number(value))) : null;
+}
+
+function buildConnectorTest(
+  body: any,
+  owner: ConnectorOwner,
+  testId: string,
+  createdAtIso: string
+): Test {
+  const processed = processConnectorQuestions(body.questions);
+  const linkDurationMinutes = parseConnectorLinkDuration(body.linkDurationMinutes);
+  const creatorUsername = cleanUsername(
+    String(body.creatorUsername || owner.email.split('@')[0] || 'abdullah')
+  ).toLowerCase();
+  return {
+    id: testId,
+    slug: testId,
+    title: String(body.title || 'Untitled Test').trim(),
+    subject: String(body.subject || 'General').trim(),
+    instructions: String(body.instructions || '').trim(),
+    timeLimitMinutes: body.timeLimitMinutes ? Number(body.timeLimitMinutes) : null,
+    linkDurationMinutes,
+    expiresAt:
+      linkDurationMinutes !== null
+        ? new Date(Date.parse(createdAtIso) + linkDurationMinutes * 60_000).toISOString()
+        : null,
+    enableCompetitiveScoring: Boolean(body.enableCompetitiveScoring),
+    questions: processed.questions,
+    totalMarks: processed.totalMarks,
+    createdAt: createdAtIso,
+    creatorName: String(body.creatorName || owner.displayName || 'Abdullah').trim(),
+    creatorUsername,
+    creatorUid: owner.uid,
+    creatorEmail: owner.email,
+  };
+}
+
+function applyConnectorTestUpdate(existing: Test, body: any): Test {
+  const updated: Test = { ...existing };
+  if (body.title && typeof body.title === 'string') updated.title = body.title.trim();
+  if (body.subject !== undefined) updated.subject = String(body.subject).trim();
+  if (body.instructions !== undefined) updated.instructions = String(body.instructions).trim();
+  if (body.timeLimitMinutes !== undefined) {
+    updated.timeLimitMinutes = body.timeLimitMinutes ? Number(body.timeLimitMinutes) : null;
+  }
+  if (body.enableCompetitiveScoring !== undefined) {
+    updated.enableCompetitiveScoring = Boolean(body.enableCompetitiveScoring);
+  }
+  if (body.linkDurationMinutes !== undefined) {
+    const mins = parseConnectorLinkDuration(body.linkDurationMinutes);
+    updated.linkDurationMinutes = mins;
+    updated.expiresAt =
+      mins !== null ? new Date(Date.parse(updated.createdAt) + mins * 60_000).toISOString() : null;
+  }
+  if (Array.isArray(body.questions) && body.questions.length > 0) {
+    const processed = processConnectorQuestions(body.questions);
+    updated.questions = processed.questions;
+    updated.totalMarks = processed.totalMarks;
+  }
+  return updated;
+}
+
+async function findConnectorTest(owner: ConnectorOwner, idOrSlug: string): Promise<Test | null> {
+  const db = getConnectorFirestoreDb();
+  const docId = toValidFirestoreId(decodeURIComponent(idOrSlug || ''), 'test');
+  const snap = await db.collection('tests').doc(docId).get();
+  if (!snap.exists) return null;
+  const test = { id: snap.id, ...(snap.data() as any) } as Test;
+  if (test.creatorUid !== owner.uid) return null;
+  return test;
+}
+
+async function uniqueConnectorTestId(baseSlug: string): Promise<string> {
+  const db = getConnectorFirestoreDb();
+  let candidate = baseSlug;
+  let counter = 1;
+  while (counter < 30) {
+    const snap = await db.collection('tests').doc(candidate).get();
+    if (!snap.exists) return candidate;
+    counter++;
+    candidate = toValidFirestoreId(`${baseSlug}-${counter}`, 'test');
+  }
+  return toValidFirestoreId(`${baseSlug}-${Date.now()}`, 'test');
+}
+
+function connectorTestResponse(test: Test, submissionCount?: number) {
+  return {
+    ...test,
+    slug: test.slug || test.id,
+    studentUrl: connectorStudentUrl(test.slug || test.id),
+    ...(submissionCount !== undefined ? { submissionCount } : {}),
+  };
+}
+
+app.get('/api/connector/health', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  res.json({ ok: true, connector: 'testcraftai', ownerEmail: owner.email });
+});
+
+app.get('/api/connector/tests', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  try {
+    const db = getConnectorFirestoreDb();
+    const snap = await db.collection('tests').where('creatorUid', '==', owner.uid).get();
+    const tests = await Promise.all(
+      snap.docs.map(async doc => {
+        const test = { id: doc.id, ...(doc.data() as any) } as Test;
+        const subs = await doc.ref.collection('submissions').get().catch(() => null);
+        return connectorTestResponse(test, subs ? subs.size : 0);
+      })
+    );
+    tests.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    res.json({ tests });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to load connector tests.' });
+  }
+});
+
+app.get('/api/connector/tests/:id', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  try {
+    const test = await findConnectorTest(owner, req.params.id);
+    if (!test) return res.status(404).json({ error: 'Test not found' });
+    res.json({ test: connectorTestResponse(test) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to load connector test.' });
+  }
+});
+
+app.post('/api/connector/tests', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  const body = req.body || {};
+  if (!body.title || !Array.isArray(body.questions) || body.questions.length === 0) {
+    return res.status(400).json({ error: 'Test must have a title and at least one question.' });
+  }
+  try {
+    const baseSlug = toValidFirestoreId(body.slug || body.title, 'test');
+    const testId = await uniqueConnectorTestId(baseSlug);
+    const test = buildConnectorTest(body, owner, testId, new Date().toISOString());
+    await getConnectorFirestoreDb().collection('tests').doc(testId).set(sanitizeTestDocForRules(test));
+    res.status(201).json({ message: 'Test created successfully', test: connectorTestResponse(test) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to create connector test.' });
+  }
+});
+
+app.put('/api/connector/tests/:id', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  try {
+    const existing = await findConnectorTest(owner, req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Test not found' });
+    const updated = applyConnectorTestUpdate(existing, req.body || {});
+    await getConnectorFirestoreDb()
+      .collection('tests')
+      .doc(existing.id)
+      .set(sanitizeTestDocForRules(updated), { merge: true });
+    res.json({ message: 'Test updated successfully', test: connectorTestResponse(updated) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to update connector test.' });
+  }
+});
+
+app.post('/api/connector/tests/:id/duplicate', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  try {
+    const existing = await findConnectorTest(owner, req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Test not found' });
+    const title = String(req.body?.title || `${existing.title} Copy`).trim();
+    const testId = await uniqueConnectorTestId(toValidFirestoreId(title, 'test'));
+    const createdAtIso = new Date().toISOString();
+    const copy: Test = {
+      ...existing,
+      id: testId,
+      slug: testId,
+      title,
+      createdAt: createdAtIso,
+      expiresAt:
+        existing.linkDurationMinutes !== null && existing.linkDurationMinutes !== undefined
+          ? new Date(Date.parse(createdAtIso) + Number(existing.linkDurationMinutes) * 60_000).toISOString()
+          : null,
+      creatorUid: owner.uid,
+      creatorEmail: owner.email,
+    };
+    await getConnectorFirestoreDb().collection('tests').doc(testId).set(sanitizeTestDocForRules(copy));
+    res.status(201).json({ message: 'Test duplicated successfully', test: connectorTestResponse(copy) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to duplicate connector test.' });
+  }
+});
+
+app.get('/api/connector/tests/:id/submissions', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  try {
+    const test = await findConnectorTest(owner, req.params.id);
+    if (!test) return res.status(404).json({ error: 'Test not found' });
+    const snap = await getConnectorFirestoreDb()
+      .collection('tests')
+      .doc(test.id)
+      .collection('submissions')
+      .get();
+    const submissions = snap.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }));
+    submissions.sort((a: any, b: any) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+    res.json({ submissions });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to load connector submissions.' });
+  }
 });
 
 // Lazily initialize Gemini SDK only when an API key is configured

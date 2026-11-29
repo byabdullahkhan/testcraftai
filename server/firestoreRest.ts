@@ -1,8 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import type express from 'express';
-import { getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import type {
   Test,
   TestSubmission,
@@ -47,12 +48,86 @@ const FIRESTORE_DOCUMENTS_BASE = `https://firestore.googleapis.com/v1/projects/$
   FIREBASE_PROJECT_ID
 )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents`;
 
-// Initialize Firebase Admin Auth ONLY for token verification (works without IAM / service-account keys)
+function parseServiceAccountEnv(): Record<string, any> | null {
+  const raw =
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+    process.env.FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON ||
+    '';
+  if (!raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && parsed.project_id && parsed.private_key && parsed.client_email) {
+      return parsed;
+    }
+  } catch (err) {
+    console.warn('Firebase service account env is not valid JSON:', (err as any)?.message || err);
+  }
+  return null;
+}
+
+export function hasFirebaseAdminCredentials(): boolean {
+  return Boolean(parseServiceAccountEnv() || process.env.GOOGLE_APPLICATION_CREDENTIALS);
+}
+
+// Existing site auth path stays unchanged: Admin Auth is used only to verify
+// Firebase ID tokens, exactly as before. The personal connector uses a
+// separate named Admin app below so other users' flows are not affected.
 function ensureAdminAuth() {
   if (getApps().length === 0) {
     initializeApp({ projectId: FIREBASE_PROJECT_ID });
   }
   return getAuth();
+}
+
+const CONNECTOR_ADMIN_APP_NAME = 'testcraft-connector';
+
+function ensureConnectorAdminApp(): App {
+  const existing = getApps().find(app => app.name === CONNECTOR_ADMIN_APP_NAME);
+  if (existing) return existing;
+  const serviceAccount = parseServiceAccountEnv();
+  if (!serviceAccount) {
+    throw new Error('Connector Firebase credentials are not configured.');
+  }
+  return initializeApp(
+    {
+      credential: cert(serviceAccount as any),
+      projectId: serviceAccount.project_id || FIREBASE_PROJECT_ID,
+    },
+    CONNECTOR_ADMIN_APP_NAME
+  );
+}
+
+export function getConnectorFirestoreDb(): Firestore {
+  return getFirestore(ensureConnectorAdminApp(), FIRESTORE_DATABASE_ID);
+}
+
+export interface ConnectorOwner {
+  uid: string;
+  email: string;
+  displayName: string;
+}
+
+export async function resolveConnectorOwner(): Promise<ConnectorOwner> {
+  const envUid = (process.env.TESTCRAFT_CONNECTOR_OWNER_UID || '').trim();
+  const envEmail = (process.env.TESTCRAFT_CONNECTOR_OWNER_EMAIL || 'byabdullahkhan@gmail.com')
+    .trim()
+    .toLowerCase();
+  const auth = getAuth(ensureConnectorAdminApp());
+  if (envUid) {
+    const user = await auth.getUser(envUid);
+    return {
+      uid: user.uid,
+      email: user.email || envEmail,
+      displayName: user.displayName || 'Abdullah',
+    };
+  }
+  const user = await auth.getUserByEmail(envEmail);
+  return {
+    uid: user.uid,
+    email: user.email || envEmail,
+    displayName: user.displayName || 'Abdullah',
+  };
 }
 
 export function extractBearerToken(req: express.Request): string | null {
