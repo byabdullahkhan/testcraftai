@@ -190,7 +190,7 @@ app.use((req, res, next) => {
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.header(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, x-user-email, x-admin-username, x-admin-email, x-admin-password'
+    'Content-Type, Authorization, x-api-key, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-Id, x-user-email, x-admin-username, x-admin-email, x-admin-password'
   );
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
