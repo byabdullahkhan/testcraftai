@@ -517,6 +517,15 @@ async function handleConnectorMcp(req: express.Request, res: express.Response) {
             required: ['id'],
           },
         },
+        {
+          name: 'delete_submission',
+          description: 'Delete one submission from a TestCraft test owned by the connector owner.',
+          inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string' }, submissionId: { type: 'string' } },
+            required: ['id', 'submissionId'],
+          },
+        },
       ],
     });
   }
@@ -593,6 +602,17 @@ async function handleConnectorMcp(req: express.Request, res: express.Response) {
         String(b.submittedAt || '').localeCompare(String(a.submittedAt || ''))
       );
       return toolResult({ submissions });
+    }
+    if (name === 'delete_submission') {
+      const test = await findConnectorTest(owner, String(args.id || ''));
+      if (!test) return toolError('Test not found');
+      const submissionId = String(args.submissionId || '').trim();
+      if (!submissionId) return toolError('Submission id is required.');
+      const ref = db.collection('tests').doc(test.id).collection('submissions').doc(submissionId);
+      const snap = await ref.get();
+      if (!snap.exists) return toolError('Submission not found');
+      await ref.delete();
+      return toolResult({ deleted: true, testId: test.id, submissionId });
     }
     return toolError(`Unknown tool: ${name}`);
   } catch (err: any) {
@@ -734,6 +754,28 @@ app.get('/api/connector/tests/:id/submissions', async (req, res) => {
     res.json({ submissions });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Failed to load connector submissions.' });
+  }
+});
+
+app.delete('/api/connector/tests/:id/submissions/:submissionId', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  try {
+    const test = await findConnectorTest(owner, req.params.id);
+    if (!test) return res.status(404).json({ error: 'Test not found' });
+    const submissionId = String(req.params.submissionId || '').trim();
+    if (!submissionId) return res.status(400).json({ error: 'Submission id is required.' });
+    const ref = getConnectorFirestoreDb()
+      .collection('tests')
+      .doc(test.id)
+      .collection('submissions')
+      .doc(submissionId);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Submission not found' });
+    await ref.delete();
+    res.json({ deleted: true, testId: test.id, submissionId });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to delete connector submission.' });
   }
 });
 
