@@ -382,6 +382,21 @@ function connectorTestResponse(test: Test, submissionCount?: number) {
   };
 }
 
+app.get('/api/connector/diagnose', async (_req, res) => {
+  const keyConfigured = Boolean(normalizeConnectorKey(process.env.TESTCRAFT_CONNECTOR_API_KEY));
+  const firebaseJsonParsed = hasFirebaseAdminCredentials();
+  let ownerResolved = false;
+  if (firebaseJsonParsed) {
+    try {
+      await resolveConnectorOwner();
+      ownerResolved = true;
+    } catch {
+      ownerResolved = false;
+    }
+  }
+  res.json({ keyConfigured, firebaseJsonParsed, ownerResolved });
+});
+
 app.all('/api/connector/health', (req, res) => {
   if (!requireConnectorKeyOnly(req, res)) return;
   res.json({ ok: true, connector: 'testcraftai' });
