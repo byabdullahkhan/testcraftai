@@ -87,6 +87,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
   const [loadingTests, setLoadingTests] = useState(true);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
   const [copiedTestId, setCopiedTestId] = useState<string | null>(null);
+  const [duplicatingTestId, setDuplicatingTestId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   // State for "See the Test" & Editable Test Builder
@@ -304,7 +305,36 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
     setEditQuestions(prev => prev.map(q => (q.id === qId ? updater(q) : q)));
   };
 
-  // Upload edited test as a brand-new project with a new link
+  const handleDuplicateTest = async (testId: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setDuplicatingTestId(testId);
+    try {
+      const fullTest = await apiService.getTestById(testId);
+      if (!fullTest) throw new Error('Test not found.');
+      const payload = {
+        title: `${fullTest.title || 'Untitled Test'} Copy`,
+        subject: fullTest.subject || 'General',
+        instructions: fullTest.instructions || '',
+        creatorName: user?.displayName || user?.username || fullTest.creatorName || 'Instructor',
+        creatorUsername: userProfile?.username || user?.username || fullTest.creatorUsername,
+        creatorUid: user?.uid || fullTest.creatorUid,
+        creatorEmail: user?.email || fullTest.creatorEmail,
+        timeLimitMinutes: fullTest.timeLimitMinutes || null,
+        linkDurationMinutes: fullTest.linkDurationMinutes || null,
+        enableCompetitiveScoring: Boolean(fullTest.enableCompetitiveScoring),
+        questions: JSON.parse(JSON.stringify(fullTest.questions || [])),
+      };
+      const created = await apiService.createTest(payload);
+      if (onTestCreated) onTestCreated(created);
+      fetchUserProjects();
+    } catch (err: any) {
+      alert(err.message || 'Failed to duplicate test.');
+    } finally {
+      setDuplicatingTestId(null);
+    }
+  };
+
+  // Save edited test in place, keeping the same project and student link
   const handleUploadEditedTest = async () => {
     setEditError(null);
     if (!editTitle.trim()) {
@@ -353,14 +383,15 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
         questions: editQuestions,
       };
 
-      const created = await apiService.createTest(payload);
-      setNewlyUploadedTest(created);
+      const updated = await apiService.updateTest(selectedTestId || '', payload);
+      setNewlyUploadedTest(updated);
+      setTests(prev => prev.map(t => (t.id === updated.id ? { ...t, ...updated, questionCount: updated.questions?.length || t.questionCount } : t)));
       if (onTestCreated) {
-        onTestCreated(created);
+        onTestCreated(updated);
       }
       fetchUserProjects();
     } catch (err: any) {
-      setEditError(err.message || 'Failed to upload test.');
+      setEditError(err.message || 'Failed to save test changes.');
     } finally {
       setUploadingEditedTest(false);
     }
@@ -460,7 +491,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
             </h1>
             <p className="text-xs sm:text-sm text-slate-500">
               {viewMode === 'see_test'
-                ? 'Review or edit your test below. Upload Test creates a new link and project.'
+                ? 'Review or edit your test below. Save Changes updates this same test and keeps the same link.'
                 : viewMode === 'details' && selectedTest
                 ? `Subject: ${selectedTest.subject}`
                 : 'Open any project to copy its exam link, monitor live candidates, or inspect reports.'}
@@ -605,6 +636,17 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             )}
                           </button>
 
+                          <button
+                            type="button"
+                            onClick={e => handleDuplicateTest(test.id, e)}
+                            disabled={duplicatingTestId === test.id}
+                            title="Duplicate this test"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border border-slate-200 bg-[#F8FAFC] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">{duplicatingTestId === test.id ? 'Duplicating...' : 'Duplicate'}</span>
+                          </button>
+
                           <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] group-hover:bg-blue-700 text-slate-400 group-hover:text-white flex items-center justify-center transition-colors">
                             <ChevronRight className="w-4 h-4" />
                           </div>
@@ -646,6 +688,17 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                 >
                   <Eye className="w-4 h-4" />
                   <span>See &amp; Edit Test</span>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-duplicate-test"
+                  onClick={() => handleDuplicateTest(selectedTest.id)}
+                  disabled={duplicatingTestId === selectedTest.id}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm bg-[#F8FAFC] hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Copy className="w-4 h-4" />
+                  <span>{duplicatingTestId === selectedTest.id ? 'Duplicating...' : 'Duplicate Test'}</span>
                 </button>
 
                 <button
@@ -1028,7 +1081,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   ) : (
                     <>
                       <Copy className="w-4 h-4" />
-                      <span>Copy New Link</span>
+                      <span>Copy Same Link</span>
                     </>
                   )}
                 </button>
@@ -1046,7 +1099,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
                 <div className="flex items-center gap-2 text-blue-700 font-bold text-sm">
                   <Edit3 className="w-4 h-4" aria-hidden="true" />
-                  <span>Full Test View &amp; Editor (edit anything and click Upload Test)</span>
+                  <span>Full Test View &amp; Editor (edit anything and click Save Changes)</span>
                 </div>
 
                 <button
@@ -1433,8 +1486,8 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   <Upload className="w-4 h-4" />
                   <span>
                     {uploadingEditedTest
-                      ? 'Uploading New Test...'
-                      : 'Upload Test (Generate New Link & Add Project)'}
+                      ? 'Saving Changes...'
+                      : 'Save Changes (Keep Same Link)'}
                   </span>
                 </button>
               </div>

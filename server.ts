@@ -1065,6 +1065,67 @@ function normalizeAnalyzedQuestions(
 }
 
 
+
+function extractAnswerKeyFromText(text: string): { bodyText: string; answerKey: Map<number, string> } {
+  const answerKey = new Map<number, string>();
+  if (!text) return { bodyText: text, answerKey };
+  const lines = text.split(/\n/);
+  const headerIndex = lines.findIndex(line =>
+    /^(?:answer\s*key(?:\s*&?\s*explanations?)?|verified\s*answers?|answers?|key|solutions?)\s*(?:[:\-–—]\s*.*)?$/i.test(
+      stripFormattingTags(line).trim()
+    )
+  );
+  if (headerIndex < 0) return { bodyText: text, answerKey };
+
+  const headerRest = stripFormattingTags(lines[headerIndex])
+    .replace(/^(?:answer\s*key(?:\s*&?\s*explanations?)?|verified\s*answers?|answers?|key|solutions?)\s*[:\-–—]?\s*/i, '')
+    .trim();
+  const keyLines = [...(headerRest ? [headerRest] : []), ...lines.slice(headerIndex + 1)];
+  for (const rawLine of keyLines) {
+    const line = stripFormattingTags(rawLine).replace(/\s+/g, ' ').trim();
+    if (!line) continue;
+    const pairs = line.matchAll(/(?:Q\.?\s*|Question\s*)?(\d{1,3})\s*[\)\].:\-–—]\s*([A-Za-z][A-Za-z0-9 ,\/&\-]*?|True|False)(?=(?:\s{2,}|,|;|\|)\s*(?:Q\.?\s*)?\d{1,3}\s*[\)\].:\-–—]|$)/gi);
+    for (const pair of pairs) {
+      const qNum = Number(pair[1]);
+      const ans = String(pair[2] || '').trim().replace(/[.;]+$/, '');
+      if (qNum > 0 && ans) answerKey.set(qNum, ans);
+    }
+    const compact = line.match(/^(?:Q\.?\s*)?(\d{1,3})\s+([A-H])$/i);
+    if (compact) answerKey.set(Number(compact[1]), compact[2].toUpperCase());
+  }
+  return { bodyText: lines.slice(0, headerIndex).join('\n').trim(), answerKey };
+}
+
+function applyAnswerKeyToQuestions(questions: Question[], answerKey: Map<number, string>): Question[] {
+  if (!answerKey.size) return questions;
+  return questions.map((q, idx) => {
+    const ans = answerKey.get(idx + 1);
+    if (!ans) return q;
+    if (q.type === 'true_false') {
+      if (/^(true|t|yes)$/i.test(ans.trim())) return { ...q, correctBoolean: true };
+      if (/^(false|f|no)$/i.test(ans.trim())) return { ...q, correctBoolean: false };
+      return q;
+    }
+    if (q.type !== 'mcq' || !q.options?.length) return q;
+    const tokens = ans.split(/[,;&\/]+|\band\b/i).map(t => t.trim()).filter(Boolean);
+    const indices: number[] = [];
+    for (const tok of tokens) {
+      const letter = tok.match(/^(?:option\s*)?[\(\[]?([A-H])[\).:\]]?$/i);
+      if (letter) {
+        const i = letter[1].toUpperCase().charCodeAt(0) - 65;
+        if (i >= 0 && i < q.options.length && !indices.includes(i)) indices.push(i);
+      }
+    }
+    if (!indices.length) {
+      const norm = (v: string) => v.toLowerCase().replace(/^(?:option\s*)?[a-h][\).:\-–—]\s*/i, '').replace(/\s+/g, ' ').trim();
+      const target = norm(ans);
+      const exact = q.options.findIndex(o => norm(o.text) === target);
+      if (exact >= 0) indices.push(exact);
+    }
+    return indices.length ? { ...q, correctOptionIds: indices.map(i => q.options![i].id) } : q;
+  });
+}
+
 function countLikelyQuestions(text: string): number {
   if (!text) return 0;
   const qMatches = text.match(/\bQ(?:uestion)?\s*\d{1,3}[\).:-]?\s+/gi) || [];
@@ -1245,6 +1306,12 @@ app.post('/api/generate-test-from-document', async (req, res) => {
       });
     }
 
+    const answerKeyExtraction = extractAnswerKeyFromText(extractedText);
+    const detectedAnswerKey = answerKeyExtraction.answerKey;
+    if (detectedAnswerKey.size > 0) {
+      extractedText = answerKeyExtraction.bodyText;
+    }
+
     const modeDirective =
       mode === 'extract_exact'
         ? `MODE = EXTRACT EXISTING QUESTIONS & SOLVE ANSWERS:
@@ -1279,6 +1346,10 @@ app.post('/api/generate-test-from-document', async (req, res) => {
         : likelyQuestionCount > 0
         ? `The document appears to contain about ${likelyQuestionCount} numbered questions. Extract ALL of them from start to finish; do not stop at 10, 12, 15, or 18.`
         : 'Analyze the FULL document from start to finish: extract ALL questions if it is an existing exam, or craft comprehensive questions spanning every section if it is study material. For large documents, cover every section instead of stopping after the first sections.';
+
+    const answerKeyDirective = detectedAnswerKey.size
+      ? `\nSEPARATE ANSWER KEY DETECTED:\n- A separate answer-key section was detected and removed from the question text. Never turn answer-key entries into questions.\n- Use this mapping for the matching numbered questions: ${Array.from(detectedAnswerKey.entries()).sort((a, b) => a[0] - b[0]).map(([n, a]) => `${n}=${a}`).join(', ')}.\n`
+      : '';
 
     const buildPromptText = (documentText: string, chunkLabel = '') => `You are TestCraft AI's Lead Academic Assessment Architect.
 A user uploaded "${fileName}" to build a test automatically.
@@ -1451,7 +1522,7 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
       if (Array.isArray(parsed?.questions)) rawQuestionsAll.push(...parsed.questions);
     }
 
-    let normalizedQuestions = dedupeNormalizedQuestions(normalizeAnalyzedQuestions(rawQuestionsAll, questionTypes));
+    let normalizedQuestions = applyAnswerKeyToQuestions(dedupeNormalizedQuestions(normalizeAnalyzedQuestions(rawQuestionsAll, questionTypes)), detectedAnswerKey);
 
     if (likelyQuestionCount > 0 && normalizedQuestions.length < Math.floor(likelyQuestionCount * 0.9) && extractedText) {
       const smallerChunks = splitTextForFullAnalysis(extractedText, 9000, 3);
@@ -1465,7 +1536,7 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
         if (Array.isArray(parsed?.questions)) repairRaw.push(...parsed.questions);
       }
       const repaired = dedupeNormalizedQuestions(normalizeAnalyzedQuestions(repairRaw, questionTypes));
-      if (repaired.length > normalizedQuestions.length) normalizedQuestions = repaired;
+      if (repaired.length > normalizedQuestions.length) normalizedQuestions = applyAnswerKeyToQuestions(repaired, detectedAnswerKey);
     }
 
     if (normalizedQuestions.length === 0) {
@@ -1493,7 +1564,7 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
       detectedSourceType: detectedType,
       analysisSummary:
         String(firstParsed?.analysisSummary || '').trim() ||
-        `Gemini AI (${usedModel}) analyzed "${fileName}" in ${chunks.length} chunk(s) and prepared ${normalizedQuestions.length} verified questions${likelyQuestionCount ? ` from about ${likelyQuestionCount} numbered questions detected` : ''}.`,
+        `Gemini AI (${usedModel}) analyzed "${fileName}" in ${chunks.length} chunk(s) and prepared ${normalizedQuestions.length} verified questions${likelyQuestionCount ? ` from about ${likelyQuestionCount} numbered questions detected` : ''}${detectedAnswerKey.size ? `; separate answer key auto-detected for ${detectedAnswerKey.size} question(s)` : ''}.`,
       usedAiBackend: true,
       modelUsed: usedModel,
       questions: normalizedQuestions,

@@ -636,6 +636,75 @@ export const apiService = {
     return newTest;
   },
 
+  // Update an existing test in place, keeping the same id/slug and student link
+  async updateTest(testId: string, payload: any): Promise<Test> {
+    const localTests = getStoredLocalTests();
+    const existing = localTests.find(t => t.id === testId || t.slug === testId);
+    const totalMarks = (payload.questions || []).reduce(
+      (sum: number, q: any) => sum + (Number(q.marks) || 0),
+      0
+    );
+    const linkDurationMinutes =
+      payload.linkDurationMinutes && Number(payload.linkDurationMinutes) > 0
+        ? Math.min(43200, Math.round(Number(payload.linkDurationMinutes)))
+        : null;
+    const createdAt = existing?.createdAt || payload.createdAt || new Date().toISOString();
+    const updatedTest: Test = {
+      ...(existing || {}),
+      ...payload,
+      id: existing?.id || testId,
+      slug: existing?.slug || testId,
+      linkDurationMinutes,
+      expiresAt:
+        linkDurationMinutes !== null
+          ? new Date(Date.parse(createdAt) + linkDurationMinutes * 60_000).toISOString()
+          : null,
+      enableCompetitiveScoring: Boolean(payload.enableCompetitiveScoring),
+      totalMarks,
+      createdAt,
+    };
+
+    const replaceLocalTest = (test: Test) => {
+      try {
+        const filtered = getStoredLocalTests().filter(t => t.id !== test.id && t.slug !== test.slug);
+        filtered.unshift(test);
+        localStorage.setItem(LOCAL_TESTS_KEY, JSON.stringify(filtered));
+      } catch (e) {
+        console.error('Error updating local test:', e);
+      }
+    };
+
+    if (hasBackendOrigin()) {
+      try {
+        const headers = await getAuthHeaders(true);
+        const res = await fetch(getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}`), {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify(updatedTest),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.test) {
+            replaceLocalTest(data.test);
+            return data.test;
+          }
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'Failed to update test.');
+        }
+      } catch (err) {
+        if (err instanceof Error && /permission|not found|failed to update/i.test(err.message)) {
+          throw err;
+        }
+        // Offline / Firestore direct fallback below
+      }
+    }
+
+    replaceLocalTest(updatedTest);
+    await publishTestToCloud(updatedTest);
+    return updatedTest;
+  },
+
   // Check if student already attempted the test
   async checkStudentAttempt(
     testId: string,
