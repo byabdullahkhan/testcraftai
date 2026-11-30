@@ -100,9 +100,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
       .getLiveParticipants(testId)
       .then((snap) => {
         if (!active) return;
-        if (snap.participants.length > 0) {
-          setLiveParticipants(snap.participants);
-        }
+        setLiveParticipants(snap.participants);
         if (typeof snap.enableCompetitiveScoring === 'boolean') {
           setCompetitiveEnabled(snap.enableCompetitiveScoring);
           setRankViewMode(snap.enableCompetitiveScoring ? 'competition' : 'accuracy');
@@ -149,9 +147,7 @@ export const LiveTestMonitor: React.FC<LiveTestMonitorProps> = ({
         .getLiveParticipants(testId)
         .then((snap) => {
           if (!active) return;
-          if (snap.participants.length > 0) {
-            setLiveParticipants(snap.participants);
-          }
+          setLiveParticipants(snap.participants);
           if (typeof snap.enableCompetitiveScoring === 'boolean') {
             setCompetitiveEnabled(snap.enableCompetitiveScoring);
           }

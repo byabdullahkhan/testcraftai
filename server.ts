@@ -444,6 +444,34 @@ function isTombstonedAttempt(
   return tombstone.submittedAt === String(submittedAt || '');
 }
 
+function normalizeAttemptId(value: unknown): string {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[_-]+/g, '-');
+}
+
+function isTombstonedParticipant(
+  participant: LiveParticipant,
+  tombstones: SubmissionTombstone[],
+  testId: string
+): boolean {
+  if (!participant || tombstones.length === 0) return false;
+  const attemptIds = new Set(
+    [
+      getDeterministicAttemptId(testId, participant.studentName || '', participant.studentIdentifier),
+      getDeterministicAttemptId(testId, participant.studentName || '', ''),
+    ].map(normalizeAttemptId)
+  );
+  return tombstones.some(tombstone => {
+    if (!attemptIds.has(normalizeAttemptId(tombstone.id))) return false;
+    if (!tombstone.submittedAt) return participant.status === 'submitted';
+    return (
+      String(participant.submittedAt || '') === tombstone.submittedAt ||
+      (participant.status === 'submitted' && !participant.submittedAt)
+    );
+  });
+}
+
 async function deleteSubmissionWithTombstone(
   testId: string,
   submissionId: string
@@ -466,23 +494,44 @@ async function deleteSubmissionWithTombstone(
     if (!submittedAt) submittedAt = String((doc.data() as any)?.submittedAt || '');
   });
 
-  if (refsByPath.size === 0) {
-    return Boolean(await getSubmissionTombstone(testId, submissionId));
+  const existingTombstone = await getSubmissionTombstone(testId, submissionId);
+  if (refsByPath.size === 0 && !existingTombstone) {
+    return false;
+  }
+  if (!submittedAt && existingTombstone) {
+    submittedAt = existingTombstone.submittedAt;
   }
 
   await Promise.all(Array.from(refsByPath.values()).map(ref => ref.delete()));
+  const tombstone: SubmissionTombstone = {
+    id: submissionId,
+    testId,
+    submittedAt,
+    deletedAt: existingTombstone?.deletedAt || new Date().toISOString(),
+  };
   await db
     .collection('tests')
     .doc(testId)
     .collection('deletedSubmissions')
     .doc(toValidFirestoreId(submissionId, submissionId))
     .set({
-      id: submissionId,
-      testId,
-      submittedAt,
-      deletedAt: new Date().toISOString(),
+      ...tombstone,
       deletedVia: 'connector',
     });
+
+  const liveSnap = await db.collection('tests').doc(testId).collection('liveSessions').get();
+  const liveRefs = liveSnap.docs
+    .filter(doc => isTombstonedParticipant(doc.data() as LiveParticipant, [tombstone], testId))
+    .map(doc => doc.ref);
+  await Promise.all(liveRefs.map(ref => ref.delete()));
+
+  const cached = liveBroadcastCache.get(testId);
+  if (cached) {
+    liveBroadcastCache.set(
+      testId,
+      cached.filter(participant => !isTombstonedParticipant(participant, [tombstone], testId))
+    );
+  }
   return true;
 }
 
@@ -904,7 +953,8 @@ const liveSseClients = new Map<string, Set<express.Response>>();
 function mergeRankedLiveSnapshot(
   test: Test,
   firestoreSessions: LiveParticipant[],
-  submissions: TestSubmission[]
+  submissions: TestSubmission[],
+  tombstones: SubmissionTombstone[] = []
 ): LiveParticipant[] {
   const mapBySession = new Map<string, LiveParticipant>();
 
@@ -973,7 +1023,11 @@ function mergeRankedLiveSnapshot(
     }
   });
 
-  const ranked = rankLiveParticipants(Array.from(mapBySession.values()));
+  const ranked = rankLiveParticipants(
+    Array.from(mapBySession.values()).filter(
+      participant => !isTombstonedParticipant(participant, tombstones, test.id)
+    )
+  );
   liveBroadcastCache.set(test.id, ranked);
   return ranked;
 }
@@ -3117,7 +3171,13 @@ app.get('/api/tests/:id/live', async (req, res) => {
     }
   }
 
-  const participants = mergeRankedLiveSnapshot(test, firestoreSessions, submissions);
+  const deletedSubmissions = await listSubmissionTombstones(test.id);
+  const participants = mergeRankedLiveSnapshot(
+    test,
+    firestoreSessions,
+    submissions,
+    deletedSubmissions
+  );
   res.json({
     testId: test.id,
     title: test.title,
@@ -3126,6 +3186,7 @@ app.get('/api/tests/:id/live', async (req, res) => {
     expiresAt: test.expiresAt || null,
     expired: isTestExpired(test),
     participants,
+    deletedSubmissions,
   });
 });
 
@@ -3147,7 +3208,10 @@ app.get('/api/tests/:id/live/stream', async (req, res) => {
   set.add(res);
 
   if (test) {
-    const participants = liveBroadcastCache.get(test.id) || [];
+    const deletedSubmissions = await listSubmissionTombstones(test.id);
+    const participants = (liveBroadcastCache.get(test.id) || []).filter(
+      participant => !isTombstonedParticipant(participant, deletedSubmissions, test.id)
+    );
     res.write(
       `event: snapshot\ndata: ${JSON.stringify({
         testId: test.id,
@@ -3157,6 +3221,7 @@ app.get('/api/tests/:id/live/stream', async (req, res) => {
         expiresAt: test.expiresAt || null,
         expired: isTestExpired(test),
         participants,
+        deletedSubmissions,
       })}\n\n`
     );
   }

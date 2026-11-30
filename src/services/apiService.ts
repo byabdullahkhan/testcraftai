@@ -33,6 +33,7 @@ import {
   checkStudentAttemptInFirestore,
   publishLiveSessionToCloud,
   subscribeToLiveCloudSessions,
+  getDeterministicAttemptId,
 } from '../utils/cloudSync';
 import { auth } from '../firebase';
 
@@ -259,6 +260,34 @@ function isDeletedSubmission(
       item.id === submission.id &&
       (!item.submittedAt || item.submittedAt === String(submission.submittedAt || ''))
   );
+}
+
+function normalizeAttemptId(value: unknown): string {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[_-]+/g, '-');
+}
+
+function isDeletedLiveParticipant(
+  participant: LiveParticipant,
+  deleted: DeletedSubmissionRef[],
+  testId: string
+): boolean {
+  if (!participant || deleted.length === 0) return false;
+  const attemptIds = new Set(
+    [
+      getDeterministicAttemptId(testId, participant.studentName || '', participant.studentIdentifier),
+      getDeterministicAttemptId(testId, participant.studentName || '', ''),
+    ].map(normalizeAttemptId)
+  );
+  return deleted.some(item => {
+    if (!attemptIds.has(normalizeAttemptId(item.id))) return false;
+    if (!item.submittedAt) return participant.status === 'submitted';
+    return (
+      String(participant.submittedAt || '') === item.submittedAt ||
+      (participant.status === 'submitted' && !participant.submittedAt)
+    );
+  });
 }
 
 function purgeDeletedLocalSubmissions(
@@ -1651,8 +1680,16 @@ export const apiService = {
       const res = await fetch(endpoint, { cache: 'no-store', headers });
       if (res.ok) {
         const data = await res.json();
+        const deletedSubmissions: DeletedSubmissionRef[] = Array.isArray(data.deletedSubmissions)
+          ? data.deletedSubmissions
+          : [];
+        const participants: LiveParticipant[] = Array.isArray(data.participants)
+          ? data.participants
+          : [];
         return {
-          participants: Array.isArray(data.participants) ? data.participants : [],
+          participants: participants.filter(
+            participant => !isDeletedLiveParticipant(participant, deletedSubmissions, testId)
+          ),
           enableCompetitiveScoring: Boolean(data.enableCompetitiveScoring),
           expiresAt: data.expiresAt || null,
           expired: Boolean(data.expired),
@@ -1680,6 +1717,7 @@ export const apiService = {
   ): () => void {
     const cleanups: Array<() => void> = [];
     const participantsMap = new Map<string, LiveParticipant>();
+    let deletedRefs: DeletedSubmissionRef[] = [];
 
     const emitMerged = (extra?: {
       enableCompetitiveScoring?: boolean;
@@ -1687,7 +1725,11 @@ export const apiService = {
       expired?: boolean;
     }) => {
       onSnapshotData({
-        participants: rankLiveParticipants(Array.from(participantsMap.values())),
+        participants: rankLiveParticipants(
+          Array.from(participantsMap.values()).filter(
+            participant => !isDeletedLiveParticipant(participant, deletedRefs, testId)
+          )
+        ),
         ...extra,
       });
     };
@@ -1700,9 +1742,14 @@ export const apiService = {
         const handleSsePayload = (ev: MessageEvent) => {
           try {
             const data = JSON.parse(ev.data);
+            if (Array.isArray(data.deletedSubmissions)) {
+              deletedRefs = data.deletedSubmissions;
+            }
             if (Array.isArray(data.participants)) {
               data.participants.forEach((p: LiveParticipant) => {
-                if (p && p.sessionId) participantsMap.set(p.sessionId, p);
+                if (p && p.sessionId && !isDeletedLiveParticipant(p, deletedRefs, testId)) {
+                  participantsMap.set(p.sessionId, p);
+                }
               });
               emitMerged({
                 enableCompetitiveScoring: data.enableCompetitiveScoring,
@@ -1719,7 +1766,7 @@ export const apiService = {
     } catch {}
 
     const unsubCloud = subscribeToLiveCloudSessions(testId, participant => {
-      if (participant?.sessionId) {
+      if (participant?.sessionId && !isDeletedLiveParticipant(participant, deletedRefs, testId)) {
         const existing = participantsMap.get(participant.sessionId);
         // Merge preferring newer timestamp or higher answered count
         if (
