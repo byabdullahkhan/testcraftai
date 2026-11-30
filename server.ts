@@ -2533,8 +2533,9 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildMemberEmailHtml(subject: string, bodyText: string): string {
-  const paragraphs = bodyText
+function buildMemberEmailHtml(subject: string, bodyText: string, recipientName?: string): string {
+  const greeting = recipientName ? `Hello ${recipientName},` : 'Hello,';
+  const paragraphs = `${greeting}\n\n${bodyText}`
     .split(/\n{2,}/)
     .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
     .join('');
@@ -2557,30 +2558,35 @@ function buildMemberEmailHtml(subject: string, bodyText: string): string {
 </html>`;
 }
 
+interface MemberEmailRecipient {
+  email: string;
+  name?: string;
+}
+
 async function sendMemberUpdateEmails(
-  emails: string[],
+  recipients: MemberEmailRecipient[],
   subject: string,
   bodyText: string
 ): Promise<{ sent: number; failed: number }> {
   const smtp = getSmtpConfig();
-  if (!smtp) return { sent: 0, failed: emails.length };
+  if (!smtp) return { sent: 0, failed: recipients.length };
   const transporter = nodemailer.createTransport({
     host: smtp.host,
     port: smtp.port,
     secure: smtp.port === 465,
     auth: { user: smtp.user, pass: smtp.pass },
   });
-  const html = buildMemberEmailHtml(subject, bodyText);
   let sent = 0;
   let failed = 0;
-  for (const to of emails) {
+  for (const recipient of recipients) {
     try {
+      const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
       await transporter.sendMail({
         from: `TestCraft AI <${smtp.from}>`,
-        to,
+        to: recipient.email,
         subject,
-        text: bodyText,
-        html,
+        text: `${greeting}\n\n${bodyText}`,
+        html: buildMemberEmailHtml(subject, bodyText, recipient.name),
       });
       sent += 1;
     } catch {
@@ -2588,6 +2594,17 @@ async function sendMemberUpdateEmails(
     }
   }
   return { sent, failed };
+}
+
+function toMemberEmailRecipients(users: any[]): MemberEmailRecipient[] {
+  const byEmail = new Map<string, MemberEmailRecipient>();
+  for (const u of users) {
+    const email = String(u?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || byEmail.has(email)) continue;
+    const name = String(u?.displayName || u?.username || '').trim();
+    byEmail.set(email, name ? { email, name } : { email });
+  }
+  return Array.from(byEmail.values());
 }
 
 app.get('/api/admin/email-status', async (req, res) => {
@@ -2621,16 +2638,10 @@ app.post('/api/admin/send-member-email', async (req, res) => {
 
   try {
     const users = await fsListCollection<UserProfile>('users', authz.idToken);
-    const emails = Array.from(
-      new Set(
-        users
-          .map(u => String(u.email || '').trim().toLowerCase())
-          .filter(e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
-      )
-    );
+    const recipients = toMemberEmailRecipients(users);
 
-    const result = await sendMemberUpdateEmails(emails, subject, bodyText);
-    return res.json({ ok: true, total: emails.length, sent: result.sent, failed: result.failed });
+    const result = await sendMemberUpdateEmails(recipients, subject, bodyText);
+    return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed });
   } catch (err: any) {
     return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
       error: err?.message || 'Failed to send member email.',
@@ -2655,15 +2666,9 @@ app.post('/api/connector/send-member-email', async (req, res) => {
 
   try {
     const snap = await getConnectorFirestoreDb().collection('users').get();
-    const emails = Array.from(
-      new Set(
-        snap.docs
-          .map(doc => String((doc.data() as any)?.email || '').trim().toLowerCase())
-          .filter(e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
-      )
-    );
-    const result = await sendMemberUpdateEmails(emails, subject, bodyText);
-    return res.json({ ok: true, total: emails.length, sent: result.sent, failed: result.failed });
+    const recipients = toMemberEmailRecipients(snap.docs.map(doc => doc.data()));
+    const result = await sendMemberUpdateEmails(recipients, subject, bodyText);
+    return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to send member email.' });
   }
