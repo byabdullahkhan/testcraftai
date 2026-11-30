@@ -2567,7 +2567,7 @@ async function sendMemberUpdateEmails(
   recipients: MemberEmailRecipient[],
   subject: string,
   bodyText: string
-): Promise<{ sent: number; failed: number }> {
+): Promise<{ sent: number; failed: number; error?: string }> {
   const smtp = getSmtpConfig();
   if (!smtp) return { sent: 0, failed: recipients.length };
   const transporter = nodemailer.createTransport({
@@ -2575,9 +2575,13 @@ async function sendMemberUpdateEmails(
     port: smtp.port,
     secure: smtp.port === 465,
     auth: { user: smtp.user, pass: smtp.pass },
+    connectionTimeout: 30000,
+    greetingTimeout: 30000,
+    socketTimeout: 30000,
   });
   let sent = 0;
   let failed = 0;
+  let firstError = '';
   for (const recipient of recipients) {
     try {
       const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
@@ -2589,11 +2593,12 @@ async function sendMemberUpdateEmails(
         html: buildMemberEmailHtml(subject, bodyText, recipient.name),
       });
       sent += 1;
-    } catch {
+    } catch (err: any) {
       failed += 1;
+      if (!firstError) firstError = String(err?.message || err || 'SMTP send failed').slice(0, 300);
     }
   }
-  return { sent, failed };
+  return firstError ? { sent, failed, error: firstError } : { sent, failed };
 }
 
 function toMemberEmailRecipients(users: any[]): MemberEmailRecipient[] {
@@ -2641,7 +2646,7 @@ app.post('/api/admin/send-member-email', async (req, res) => {
     const recipients = toMemberEmailRecipients(users);
 
     const result = await sendMemberUpdateEmails(recipients, subject, bodyText);
-    return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed });
+    return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed, ...(result.error ? { error: result.error } : {}) });
   } catch (err: any) {
     return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
       error: err?.message || 'Failed to send member email.',
@@ -2674,7 +2679,7 @@ app.post('/api/connector/send-member-email', async (req, res) => {
       recipients = [match || (testName ? { email: testEmail, name: testName } : { email: testEmail })];
     }
     const result = await sendMemberUpdateEmails(recipients, subject, bodyText);
-    return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed });
+    return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed, ...(result.error ? { error: result.error } : {}) });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to send member email.' });
   }
