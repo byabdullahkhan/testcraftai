@@ -249,6 +249,8 @@ function saveLocalSubmission(testId: string, submission: TestSubmission) {
 interface DeletedSubmissionRef {
   id: string;
   submittedAt?: string;
+  liveSessionId?: string;
+  startedAt?: string;
 }
 
 function isDeletedSubmission(
@@ -281,6 +283,13 @@ function isDeletedLiveParticipant(
     ].map(normalizeAttemptId)
   );
   return deleted.some(item => {
+    if (
+      item.liveSessionId &&
+      participant.sessionId === item.liveSessionId &&
+      (!item.startedAt || String(participant.startedAt || '') === item.startedAt)
+    ) {
+      return true;
+    }
     if (!attemptIds.has(normalizeAttemptId(item.id))) return false;
     if (!item.submittedAt) return participant.status === 'submitted';
     return (

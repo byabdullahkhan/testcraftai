@@ -384,6 +384,8 @@ interface SubmissionTombstone {
   testId: string;
   submittedAt: string;
   deletedAt: string;
+  liveSessionId?: string;
+  startedAt?: string;
 }
 
 async function listSubmissionTombstones(testId: string): Promise<SubmissionTombstone[]> {
@@ -401,6 +403,8 @@ async function listSubmissionTombstones(testId: string): Promise<SubmissionTombs
         testId: String(data.testId || testId),
         submittedAt: String(data.submittedAt || ''),
         deletedAt: String(data.deletedAt || ''),
+        liveSessionId: String(data.liveSessionId || ''),
+        startedAt: String(data.startedAt || ''),
       };
     });
   } catch {
@@ -429,6 +433,8 @@ async function getSubmissionTombstone(
       testId: String(data.testId || testId),
       submittedAt: String(data.submittedAt || ''),
       deletedAt: String(data.deletedAt || ''),
+      liveSessionId: String(data.liveSessionId || ''),
+      startedAt: String(data.startedAt || ''),
     };
   } catch {
     return null;
@@ -463,6 +469,13 @@ function isTombstonedParticipant(
     ].map(normalizeAttemptId)
   );
   return tombstones.some(tombstone => {
+    if (
+      tombstone.liveSessionId &&
+      participant.sessionId === tombstone.liveSessionId &&
+      (!tombstone.startedAt || String(participant.startedAt || '') === tombstone.startedAt)
+    ) {
+      return true;
+    }
     if (!attemptIds.has(normalizeAttemptId(tombstone.id))) return false;
     if (!tombstone.submittedAt) return participant.status === 'submitted';
     return (
@@ -494,12 +507,28 @@ async function deleteSubmissionWithTombstone(
     if (!submittedAt) submittedAt = String((doc.data() as any)?.submittedAt || '');
   });
 
+  const liveSnap = await db.collection('tests').doc(testId).collection('liveSessions').get();
+  const matchingLiveDocs = liveSnap.docs.filter(doc => {
+    const participant = doc.data() as LiveParticipant;
+    const attemptIds = new Set(
+      [
+        getDeterministicAttemptId(testId, participant.studentName || '', participant.studentIdentifier),
+        getDeterministicAttemptId(testId, participant.studentName || '', ''),
+      ].map(normalizeAttemptId)
+    );
+    return attemptIds.has(normalizeAttemptId(submissionId));
+  });
+  const matchingLive = matchingLiveDocs[0]?.data() as LiveParticipant | undefined;
+
   const existingTombstone = await getSubmissionTombstone(testId, submissionId);
-  if (refsByPath.size === 0 && !existingTombstone) {
+  if (refsByPath.size === 0 && !existingTombstone && matchingLiveDocs.length === 0) {
     return false;
   }
   if (!submittedAt && existingTombstone) {
     submittedAt = existingTombstone.submittedAt;
+  }
+  if (!submittedAt && matchingLive) {
+    submittedAt = String(matchingLive.submittedAt || '');
   }
 
   await Promise.all(Array.from(refsByPath.values()).map(ref => ref.delete()));
@@ -508,6 +537,8 @@ async function deleteSubmissionWithTombstone(
     testId,
     submittedAt,
     deletedAt: existingTombstone?.deletedAt || new Date().toISOString(),
+    liveSessionId: matchingLive?.sessionId || existingTombstone?.liveSessionId || '',
+    startedAt: matchingLive?.startedAt || existingTombstone?.startedAt || '',
   };
   await db
     .collection('tests')
@@ -519,7 +550,6 @@ async function deleteSubmissionWithTombstone(
       deletedVia: 'connector',
     });
 
-  const liveSnap = await db.collection('tests').doc(testId).collection('liveSessions').get();
   const liveRefs = liveSnap.docs
     .filter(doc => isTombstonedParticipant(doc.data() as LiveParticipant, [tombstone], testId))
     .map(doc => doc.ref);
