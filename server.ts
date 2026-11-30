@@ -2666,7 +2666,13 @@ app.post('/api/connector/send-member-email', async (req, res) => {
 
   try {
     const snap = await getConnectorFirestoreDb().collection('users').get();
-    const recipients = toMemberEmailRecipients(snap.docs.map(doc => doc.data()));
+    let recipients = toMemberEmailRecipients(snap.docs.map(doc => doc.data()));
+    const testEmail = String(req.body?.testEmail || '').trim().toLowerCase();
+    if (testEmail) {
+      const match = recipients.find(r => r.email === testEmail);
+      const testName = String(req.body?.testName || '').trim().slice(0, 100);
+      recipients = [match || (testName ? { email: testEmail, name: testName } : { email: testEmail })];
+    }
     const result = await sendMemberUpdateEmails(recipients, subject, bodyText);
     return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed });
   } catch (err: any) {
