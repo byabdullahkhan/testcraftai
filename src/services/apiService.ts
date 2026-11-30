@@ -259,7 +259,7 @@ function isDeletedSubmission(
 ): boolean {
   return deleted.some(
     item =>
-      item.id === submission.id &&
+      normalizeAttemptId(item.id) === normalizeAttemptId(submission.id) &&
       (!item.submittedAt || item.submittedAt === String(submission.submittedAt || ''))
   );
 }
