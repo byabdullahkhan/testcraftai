@@ -2525,6 +2525,45 @@ function getSmtpConfig() {
   return { host, user, pass, port: Number.isFinite(port) ? port : 587, from };
 }
 
+function getResendConfig() {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const from = (process.env.EMAIL_FROM || '').trim() || (process.env.SMTP_USER || '').trim();
+  if (!apiKey || !from) return null;
+  return { apiKey, from };
+}
+
+function emailSendingConfigured(): boolean {
+  return Boolean(getResendConfig() || getSmtpConfig());
+}
+
+async function sendViaResend(
+  config: { apiKey: string; from: string },
+  recipient: MemberEmailRecipient,
+  subject: string,
+  bodyText: string
+): Promise<void> {
+  const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: `TestCraft AI <${config.from}>`,
+      to: [recipient.email],
+      subject,
+      text: `${greeting}\n\n${bodyText}`,
+      html: buildMemberEmailHtml(subject, bodyText, recipient.name),
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => '')).slice(0, 300);
+    throw new Error(`Resend HTTP ${response.status}: ${detail}`);
+  }
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -2568,34 +2607,41 @@ async function sendMemberUpdateEmails(
   subject: string,
   bodyText: string
 ): Promise<{ sent: number; failed: number; error?: string }> {
-  const smtp = getSmtpConfig();
-  if (!smtp) return { sent: 0, failed: recipients.length };
-  const transporter = nodemailer.createTransport({
-    host: smtp.host,
-    port: smtp.port,
-    secure: smtp.port === 465,
-    auth: { user: smtp.user, pass: smtp.pass },
-    connectionTimeout: 30000,
-    greetingTimeout: 30000,
-    socketTimeout: 30000,
-  });
+  const resend = getResendConfig();
+  const smtp = resend ? null : getSmtpConfig();
+  if (!resend && !smtp) return { sent: 0, failed: recipients.length };
+  const transporter = smtp
+    ? nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.port === 465,
+        auth: { user: smtp.user, pass: smtp.pass },
+        connectionTimeout: 30000,
+        greetingTimeout: 30000,
+        socketTimeout: 30000,
+      })
+    : null;
   let sent = 0;
   let failed = 0;
   let firstError = '';
   for (const recipient of recipients) {
     try {
-      const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
-      await transporter.sendMail({
-        from: `TestCraft AI <${smtp.from}>`,
-        to: recipient.email,
-        subject,
-        text: `${greeting}\n\n${bodyText}`,
-        html: buildMemberEmailHtml(subject, bodyText, recipient.name),
-      });
+      if (resend) {
+        await sendViaResend(resend, recipient, subject, bodyText);
+      } else {
+        const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
+        await transporter!.sendMail({
+          from: `TestCraft AI <${smtp!.from}>`,
+          to: recipient.email,
+          subject,
+          text: `${greeting}\n\n${bodyText}`,
+          html: buildMemberEmailHtml(subject, bodyText, recipient.name),
+        });
+      }
       sent += 1;
     } catch (err: any) {
       failed += 1;
-      if (!firstError) firstError = String(err?.message || err || 'SMTP send failed').slice(0, 300);
+      if (!firstError) firstError = String(err?.message || err || 'Email send failed').slice(0, 300);
     }
   }
   return firstError ? { sent, failed, error: firstError } : { sent, failed };
@@ -2615,7 +2661,7 @@ function toMemberEmailRecipients(users: any[]): MemberEmailRecipient[] {
 app.get('/api/admin/email-status', async (req, res) => {
   const authz = await authorizeSuperAdmin(req, res);
   if (!authz.ok) return;
-  return res.json({ configured: Boolean(getSmtpConfig()) });
+  return res.json({ configured: emailSendingConfigured() });
 });
 
 app.post('/api/admin/send-member-email', async (req, res) => {
@@ -2663,7 +2709,7 @@ app.post('/api/connector/send-member-email', async (req, res) => {
   if (!subject || !bodyText) {
     return res.status(400).json({ error: 'Subject and message are required.' });
   }
-  if (!getSmtpConfig()) {
+  if (!emailSendingConfigured()) {
     return res.status(503).json({
       error: 'Email sending is not configured yet. Set SMTP_HOST, SMTP_USER, and SMTP_PASS on the server.',
     });
