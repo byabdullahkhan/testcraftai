@@ -6,6 +6,7 @@ import zlib from 'zlib';
 import crypto from 'crypto';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import mammoth from 'mammoth';
+import nodemailer from 'nodemailer';
 import {
   Test,
   TestSubmission,
@@ -2508,6 +2509,164 @@ app.post('/api/admin/verify', async (req, res) => {
   const authz = await authorizeSuperAdmin(req, res);
   if (!authz.ok) return;
   return res.json({ ok: true, email: authz.email });
+});
+
+// ------------------------------------
+// MEMBER UPDATE EMAILS (SMTP, env-configured)
+// ------------------------------------
+
+function getSmtpConfig() {
+  const host = (process.env.SMTP_HOST || '').trim();
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = (process.env.SMTP_PASS || '').trim();
+  const port = Number(process.env.SMTP_PORT || 587);
+  const from = (process.env.EMAIL_FROM || '').trim() || user;
+  if (!host || !user || !pass) return null;
+  return { host, user, pass, port: Number.isFinite(port) ? port : 587, from };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildMemberEmailHtml(subject: string, bodyText: string): string {
+  const paragraphs = bodyText
+    .split(/\n{2,}/)
+    .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+  return `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#f6f7fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">
+      <div style="padding:20px 24px;border-bottom:1px solid #e2e8f0">
+        <img src="https://testcraftai.online/favicon-192x192.png" alt="TestCraft AI" width="48" height="48" style="display:block;border-radius:12px">
+        <div style="font-size:20px;font-weight:800;margin-top:10px">TestCraft AI</div>
+        <div style="font-size:12px;color:#64748b">Smart Test Creator &amp; AI Evaluator</div>
+      </div>
+      <div style="padding:24px">
+        <h1 style="font-size:18px;margin:0 0 14px">${escapeHtml(subject)}</h1>
+        ${paragraphs}
+        <p style="margin:18px 0 0;line-height:1.6">Thank you,<br><strong>Team TestCraft AI</strong></p>
+      </div>
+    </div>
+  </body>
+</html>`;
+}
+
+async function sendMemberUpdateEmails(
+  emails: string[],
+  subject: string,
+  bodyText: string
+): Promise<{ sent: number; failed: number }> {
+  const smtp = getSmtpConfig();
+  if (!smtp) return { sent: 0, failed: emails.length };
+  const transporter = nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.port === 465,
+    auth: { user: smtp.user, pass: smtp.pass },
+  });
+  const html = buildMemberEmailHtml(subject, bodyText);
+  let sent = 0;
+  let failed = 0;
+  for (const to of emails) {
+    try {
+      await transporter.sendMail({
+        from: `TestCraft AI <${smtp.from}>`,
+        to,
+        subject,
+        text: bodyText,
+        html,
+      });
+      sent += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { sent, failed };
+}
+
+app.get('/api/admin/email-status', async (req, res) => {
+  const authz = await authorizeSuperAdmin(req, res);
+  if (!authz.ok) return;
+  return res.json({ configured: Boolean(getSmtpConfig()) });
+});
+
+app.post('/api/admin/send-member-email', async (req, res) => {
+  const authz = await authorizeSuperAdmin(req, res);
+  if (!authz.ok) return;
+
+  if (!authz.idToken) {
+    return res.status(401).json({
+      error: 'A verified Firebase super-admin session token is required to email members.',
+    });
+  }
+
+  const subject = String(req.body?.subject || '').trim().slice(0, 200);
+  const bodyText = String(req.body?.bodyText || '').trim().slice(0, 10000);
+  if (!subject || !bodyText) {
+    return res.status(400).json({ error: 'Subject and message are required.' });
+  }
+
+  const smtp = getSmtpConfig();
+  if (!smtp) {
+    return res.status(503).json({
+      error: 'Email sending is not configured yet. Set SMTP_HOST, SMTP_USER, and SMTP_PASS on the server.',
+    });
+  }
+
+  try {
+    const users = await fsListCollection<UserProfile>('users', authz.idToken);
+    const emails = Array.from(
+      new Set(
+        users
+          .map(u => String(u.email || '').trim().toLowerCase())
+          .filter(e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+      )
+    );
+
+    const result = await sendMemberUpdateEmails(emails, subject, bodyText);
+    return res.json({ ok: true, total: emails.length, sent: result.sent, failed: result.failed });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to send member email.',
+    });
+  }
+});
+
+app.post('/api/connector/send-member-email', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+
+  const subject = String(req.body?.subject || '').trim().slice(0, 200);
+  const bodyText = String(req.body?.bodyText || '').trim().slice(0, 10000);
+  if (!subject || !bodyText) {
+    return res.status(400).json({ error: 'Subject and message are required.' });
+  }
+  if (!getSmtpConfig()) {
+    return res.status(503).json({
+      error: 'Email sending is not configured yet. Set SMTP_HOST, SMTP_USER, and SMTP_PASS on the server.',
+    });
+  }
+
+  try {
+    const snap = await getConnectorFirestoreDb().collection('users').get();
+    const emails = Array.from(
+      new Set(
+        snap.docs
+          .map(doc => String((doc.data() as any)?.email || '').trim().toLowerCase())
+          .filter(e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+      )
+    );
+    const result = await sendMemberUpdateEmails(emails, subject, bodyText);
+    return res.json({ ok: true, total: emails.length, sent: result.sent, failed: result.failed });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to send member email.' });
+  }
 });
 
 app.get('/api/admin/users', async (req, res) => {

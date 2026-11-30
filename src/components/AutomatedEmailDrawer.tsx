@@ -12,6 +12,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Logo } from './Logo';
+import { auth } from '../firebase';
+import { getPreferredEndpoint } from '../services/apiService';
+import { isSuperAdmin } from '../types';
 
 export const AutomatedEmailDrawer: React.FC = () => {
   const { 
@@ -27,6 +30,39 @@ export const AutomatedEmailDrawer: React.FC = () => {
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [isSendingTestMail, setIsSendingTestMail] = useState(false);
   const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [broadcastSubject, setBroadcastSubject] = useState('');
+  const [broadcastBody, setBroadcastBody] = useState('');
+  const [isSendingBroadcast, setIsSendingBroadcast] = useState(false);
+  const [broadcastResult, setBroadcastResult] = useState<string | null>(null);
+
+  const handleSendBroadcast = async () => {
+    if (!broadcastSubject.trim() || !broadcastBody.trim()) return;
+    setIsSendingBroadcast(true);
+    setBroadcastResult(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch(getPreferredEndpoint('/api/admin/send-member-email'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ subject: broadcastSubject.trim(), bodyText: broadcastBody.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBroadcastResult(data?.error || 'Email bhejna fail ho gaya.');
+      } else {
+        setBroadcastResult(`Email bhej di gayi: ${data.sent}/${data.total} members ko deliver hui${data.failed ? `, ${data.failed} fail` : ''}.`);
+        setBroadcastSubject('');
+        setBroadcastBody('');
+      }
+    } catch {
+      setBroadcastResult('Email bhejna fail ho gaya. Dobara try karein.');
+    } finally {
+      setIsSendingBroadcast(false);
+    }
+  };
 
   if (!emailDrawerOpen) return null;
 
@@ -110,6 +146,36 @@ export const AutomatedEmailDrawer: React.FC = () => {
           <div className="m-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>{successToast}</span>
+          </div>
+        )}
+
+        {isSuperAdmin(userProfile) && (
+          <div className="m-4 mb-0 p-4 bg-white border border-blue-200 rounded-xl space-y-3">
+            <h4 className="font-bold text-slate-900 text-sm">Sab members ko update email bhejein</h4>
+            <input
+              type="text"
+              value={broadcastSubject}
+              onChange={e => setBroadcastSubject(e.target.value)}
+              placeholder="Subject (masalan: TestCraft AI update)"
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+            <textarea
+              value={broadcastBody}
+              onChange={e => setBroadcastBody(e.target.value)}
+              placeholder="Message likhein..."
+              rows={4}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+            <button
+              type="button"
+              onClick={handleSendBroadcast}
+              disabled={isSendingBroadcast || !broadcastSubject.trim() || !broadcastBody.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 text-white font-bold text-xs hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+            >
+              {isSendingBroadcast ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              <span>Sab members ko bhejein</span>
+            </button>
+            {broadcastResult && <p className="text-xs text-slate-600">{broadcastResult}</p>}
           </div>
         )}
 
