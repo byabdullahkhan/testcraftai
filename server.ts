@@ -379,6 +379,113 @@ async function findConnectorTest(owner: ConnectorOwner, idOrSlug: string): Promi
   return test;
 }
 
+interface SubmissionTombstone {
+  id: string;
+  testId: string;
+  submittedAt: string;
+  deletedAt: string;
+}
+
+async function listSubmissionTombstones(testId: string): Promise<SubmissionTombstone[]> {
+  if (!hasFirebaseAdminCredentials()) return [];
+  try {
+    const snap = await getConnectorFirestoreDb()
+      .collection('tests')
+      .doc(testId)
+      .collection('deletedSubmissions')
+      .get();
+    return snap.docs.map(doc => {
+      const data = doc.data() as any;
+      return {
+        id: String(data.id || doc.id),
+        testId: String(data.testId || testId),
+        submittedAt: String(data.submittedAt || ''),
+        deletedAt: String(data.deletedAt || ''),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function getSubmissionTombstone(
+  testId: string,
+  submissionId: string
+): Promise<SubmissionTombstone | null> {
+  if (!hasFirebaseAdminCredentials() || !submissionId) return null;
+  try {
+    const docId = toValidFirestoreId(submissionId, '');
+    if (!docId) return null;
+    const snap = await getConnectorFirestoreDb()
+      .collection('tests')
+      .doc(testId)
+      .collection('deletedSubmissions')
+      .doc(docId)
+      .get();
+    if (!snap.exists) return null;
+    const data = snap.data() as any;
+    return {
+      id: String(data.id || snap.id),
+      testId: String(data.testId || testId),
+      submittedAt: String(data.submittedAt || ''),
+      deletedAt: String(data.deletedAt || ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isTombstonedAttempt(
+  tombstone: SubmissionTombstone | null,
+  submittedAt: unknown
+): boolean {
+  if (!tombstone) return false;
+  if (!tombstone.submittedAt) return true;
+  return tombstone.submittedAt === String(submittedAt || '');
+}
+
+async function deleteSubmissionWithTombstone(
+  testId: string,
+  submissionId: string
+): Promise<boolean> {
+  const db = getConnectorFirestoreDb();
+  const coll = db.collection('tests').doc(testId).collection('submissions');
+  const refsByPath = new Map<string, any>();
+  let submittedAt = '';
+
+  const directRef = coll.doc(submissionId);
+  const directSnap = await directRef.get();
+  if (directSnap.exists) {
+    refsByPath.set(directRef.path, directRef);
+    submittedAt = String((directSnap.data() as any)?.submittedAt || '');
+  }
+
+  const byField = await coll.where('id', '==', submissionId).get();
+  byField.docs.forEach(doc => {
+    refsByPath.set(doc.ref.path, doc.ref);
+    if (!submittedAt) submittedAt = String((doc.data() as any)?.submittedAt || '');
+  });
+
+  if (refsByPath.size === 0) {
+    return Boolean(await getSubmissionTombstone(testId, submissionId));
+  }
+
+  await Promise.all(Array.from(refsByPath.values()).map(ref => ref.delete()));
+  await db
+    .collection('tests')
+    .doc(testId)
+    .collection('deletedSubmissions')
+    .doc(toValidFirestoreId(submissionId, submissionId))
+    .set({
+      id: submissionId,
+      testId,
+      submittedAt,
+      deletedAt: new Date().toISOString(),
+      deletedVia: 'connector',
+    });
+  return true;
+}
+
 async function uniqueConnectorTestId(baseSlug: string): Promise<string> {
   const db = getConnectorFirestoreDb();
   let candidate = baseSlug;
@@ -608,15 +715,8 @@ async function handleConnectorMcp(req: express.Request, res: express.Response) {
       if (!test) return toolError('Test not found');
       const submissionId = String(args.submissionId || '').trim();
       if (!submissionId) return toolError('Submission id is required.');
-      const coll = db.collection('tests').doc(test.id).collection('submissions');
-      let ref = coll.doc(submissionId);
-      let snap = await ref.get();
-      if (!snap.exists) {
-        const byField = await coll.where('id', '==', submissionId).limit(1).get();
-        if (byField.empty) return toolError('Submission not found');
-        ref = byField.docs[0].ref;
-      }
-      await ref.delete();
+      const deleted = await deleteSubmissionWithTombstone(test.id, submissionId);
+      if (!deleted) return toolError('Submission not found');
       return toolResult({ deleted: true, testId: test.id, submissionId });
     }
     return toolError(`Unknown tool: ${name}`);
@@ -756,7 +856,8 @@ app.get('/api/connector/tests/:id/submissions', async (req, res) => {
       .get();
     const submissions = snap.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }));
     submissions.sort((a: any, b: any) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
-    res.json({ submissions });
+    const deletedSubmissions = await listSubmissionTombstones(test.id);
+    res.json({ submissions, deletedSubmissions });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Failed to load connector submissions.' });
   }
@@ -770,18 +871,8 @@ app.delete('/api/connector/tests/:id/submissions/:submissionId', async (req, res
     if (!test) return res.status(404).json({ error: 'Test not found' });
     const submissionId = String(req.params.submissionId || '').trim();
     if (!submissionId) return res.status(400).json({ error: 'Submission id is required.' });
-    const coll = getConnectorFirestoreDb()
-      .collection('tests')
-      .doc(test.id)
-      .collection('submissions');
-    let ref = coll.doc(submissionId);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      const byField = await coll.where('id', '==', submissionId).limit(1).get();
-      if (byField.empty) return res.status(404).json({ error: 'Submission not found' });
-      ref = byField.docs[0].ref;
-    }
-    await ref.delete();
+    const deleted = await deleteSubmissionWithTombstone(test.id, submissionId);
+    if (!deleted) return res.status(404).json({ error: 'Submission not found' });
     res.json({ deleted: true, testId: test.id, submissionId });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Failed to delete connector submission.' });
@@ -3749,7 +3840,8 @@ app.get('/api/tests/:id/submissions', async (req, res) => {
       `tests/${test.id}/submissions`,
       authResult.idToken
     );
-    res.json({ submissions: rankSubmissionsList(subs) });
+    const deletedSubmissions = await listSubmissionTombstones(test.id);
+    res.json({ submissions: rankSubmissionsList(subs), deletedSubmissions });
   } catch (err: any) {
     res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
       error: err?.message || 'Failed to load submissions.',
@@ -3774,6 +3866,25 @@ app.post('/api/submissions/sync', async (req, res) => {
     submission.studentName,
     submission.studentIdentifier
   );
+
+  const tombstoneIds = Array.from(
+    new Set([deterministicId, toValidFirestoreId(String(submission.id || ''), '')].filter(Boolean))
+  );
+  for (const tombstoneId of tombstoneIds) {
+    const tombstone = await getSubmissionTombstone(matchedTest.id, tombstoneId);
+    if (isTombstonedAttempt(tombstone, submission.submittedAt)) {
+      return res.json({ success: true, deleted: true, syncedId: deterministicId });
+    }
+    if (tombstone && hasFirebaseAdminCredentials()) {
+      await getConnectorFirestoreDb()
+        .collection('tests')
+        .doc(matchedTest.id)
+        .collection('deletedSubmissions')
+        .doc(toValidFirestoreId(tombstoneId, tombstoneId))
+        .delete()
+        .catch(() => null);
+    }
+  }
 
   try {
     const cleanSubDoc = sanitizeSubmissionDocForRules(

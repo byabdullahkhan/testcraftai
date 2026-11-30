@@ -245,6 +245,45 @@ function saveLocalSubmission(testId: string, submission: TestSubmission) {
   }
 }
 
+interface DeletedSubmissionRef {
+  id: string;
+  submittedAt?: string;
+}
+
+function isDeletedSubmission(
+  submission: TestSubmission,
+  deleted: DeletedSubmissionRef[]
+): boolean {
+  return deleted.some(
+    item =>
+      item.id === submission.id &&
+      (!item.submittedAt || item.submittedAt === String(submission.submittedAt || ''))
+  );
+}
+
+function purgeDeletedLocalSubmissions(
+  testId: string,
+  testTitle: string | undefined,
+  deleted: DeletedSubmissionRef[]
+) {
+  if (deleted.length === 0) return;
+  try {
+    const filtered = getStoredSubmissions(testId, testTitle).filter(
+      sub => !isDeletedSubmission(sub, deleted)
+    );
+    const keys = new Set<string>([
+      `${LOCAL_SUBMISSIONS_KEY_PREFIX}${slugifyTitle(testId)}`,
+      `${LOCAL_SUBMISSIONS_KEY_PREFIX}${testId}`,
+    ]);
+    if (testTitle) {
+      keys.add(`${LOCAL_SUBMISSIONS_KEY_PREFIX}${slugifyTitle(testTitle)}`);
+    }
+    keys.forEach(key => localStorage.setItem(key, JSON.stringify(filtered)));
+  } catch (e) {
+    console.error('Error purging deleted local submissions:', e);
+  }
+}
+
 function formatTestForStudent(test: Test): any {
   const sanitizedQuestions = (test.questions || []).map((q: any) => {
     const base = {
@@ -1177,7 +1216,10 @@ export const apiService = {
     );
     const resolvedTitle = testTitle || matchedTest?.title;
 
-    const serverPromise =
+    const serverPromise: Promise<{
+      subs: TestSubmission[];
+      deleted: DeletedSubmissionRef[];
+    }> =
       hasBackendOrigin() && auth.currentUser
         ? getAuthHeaders(false)
             .then(headers =>
@@ -1189,22 +1231,32 @@ export const apiService = {
               if (res.ok) {
                 const data = await res.json();
                 if (data && Array.isArray(data.submissions)) {
-                  return data.submissions as TestSubmission[];
+                  return {
+                    subs: data.submissions as TestSubmission[],
+                    deleted: Array.isArray(data.deletedSubmissions)
+                      ? (data.deletedSubmissions as DeletedSubmissionRef[])
+                      : [],
+                  };
                 }
               }
-              return [] as TestSubmission[];
+              return { subs: [] as TestSubmission[], deleted: [] as DeletedSubmissionRef[] };
             })
-            .catch(() => [] as TestSubmission[])
-        : Promise.resolve([] as TestSubmission[]);
+            .catch(() => ({ subs: [] as TestSubmission[], deleted: [] as DeletedSubmissionRef[] }))
+        : Promise.resolve({ subs: [] as TestSubmission[], deleted: [] as DeletedSubmissionRef[] });
 
     const cloudPromise = fetchSubmissionsFromCloud(testId, resolvedTitle).catch(
       () => [] as TestSubmission[]
     );
 
-    const [serverSubs, cloudSubs] = await Promise.all([serverPromise, cloudPromise]);
+    const [serverResult, cloudSubs] = await Promise.all([serverPromise, cloudPromise]);
+    const serverSubs = serverResult.subs;
+    const deletedSubmissions = serverResult.deleted;
     const localSubs = getStoredSubmissions(testId, resolvedTitle);
 
-    const merged = deduplicateSubmissions([...serverSubs, ...cloudSubs, ...localSubs]);
+    const merged = deduplicateSubmissions([...serverSubs, ...cloudSubs, ...localSubs]).filter(
+      sub => !isDeletedSubmission(sub, deletedSubmissions)
+    );
+    purgeDeletedLocalSubmissions(testId, resolvedTitle, deletedSubmissions);
 
     // Persist any newly discovered cloud or server submissions into localStorage and server
     if (merged.length > 0) {
