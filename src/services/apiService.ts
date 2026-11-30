@@ -317,6 +317,20 @@ function purgeDeletedLocalSubmissions(
       keys.add(`${LOCAL_SUBMISSIONS_KEY_PREFIX}${slugifyTitle(testTitle)}`);
     }
     keys.forEach(key => localStorage.setItem(key, JSON.stringify(filtered)));
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(LOCAL_SUBMISSIONS_KEY_PREFIX) || keys.has(key)) continue;
+      try {
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          localStorage.setItem(
+            key,
+            JSON.stringify(parsed.filter((sub: TestSubmission) => !isDeletedSubmission(sub, deleted)))
+          );
+        }
+      } catch {}
+    }
   } catch (e) {
     console.error('Error purging deleted local submissions:', e);
   }
@@ -1286,9 +1300,34 @@ export const apiService = {
       () => [] as TestSubmission[]
     );
 
-    const [serverResult, cloudSubs] = await Promise.all([serverPromise, cloudPromise]);
+    const liveDeletedPromise: Promise<DeletedSubmissionRef[]> = hasBackendOrigin()
+      ? fetch(getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}/live`), {
+          cache: 'no-store',
+        })
+          .then(async res => {
+            if (!res.ok) return [] as DeletedSubmissionRef[];
+            const data = await res.json().catch(() => null);
+            return Array.isArray(data?.deletedSubmissions)
+              ? (data.deletedSubmissions as DeletedSubmissionRef[])
+              : [];
+          })
+          .catch(() => [] as DeletedSubmissionRef[])
+      : Promise.resolve([] as DeletedSubmissionRef[]);
+
+    const [serverResult, cloudSubs, liveDeleted] = await Promise.all([
+      serverPromise,
+      cloudPromise,
+      liveDeletedPromise,
+    ]);
     const serverSubs = serverResult.subs;
-    const deletedSubmissions = serverResult.deleted;
+    const deletedSubmissions = Array.from(
+      new Map(
+        [...serverResult.deleted, ...liveDeleted].map(item => [
+          `${normalizeAttemptId(item.id)}|${item.submittedAt || ''}`,
+          item,
+        ])
+      ).values()
+    );
     const localSubs = getStoredSubmissions(testId, resolvedTitle);
 
     const merged = deduplicateSubmissions([...serverSubs, ...cloudSubs, ...localSubs]).filter(
@@ -1753,6 +1792,11 @@ export const apiService = {
             const data = JSON.parse(ev.data);
             if (Array.isArray(data.deletedSubmissions)) {
               deletedRefs = data.deletedSubmissions;
+              participantsMap.forEach((participant, sessionId) => {
+                if (isDeletedLiveParticipant(participant, deletedRefs, testId)) {
+                  participantsMap.delete(sessionId);
+                }
+              });
             }
             if (Array.isArray(data.participants)) {
               data.participants.forEach((p: LiveParticipant) => {
