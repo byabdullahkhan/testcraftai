@@ -1368,7 +1368,7 @@ Respond strictly in valid JSON format matching the schema.`;
         });
 
         return {
-          marks: reviewed.feedback.suggestedMarks ?? Math.round(awarded * 10) / 10,
+          marks: reviewed.finalMarks,
           usedAi: true,
           modelUsed: modelName,
           feedback: reviewed.feedback,
@@ -4052,7 +4052,7 @@ app.post('/api/tests/:id/submit', async (req, res) => {
         ? 'under_review'
         : marks >= question.marks * 0.85
         ? 'correct'
-        : marks >= question.marks * 0.4
+        : marks > 0
         ? 'partial'
         : 'wrong';
 

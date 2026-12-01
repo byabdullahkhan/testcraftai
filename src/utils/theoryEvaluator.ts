@@ -66,13 +66,16 @@ export function applyTheoryReviewPolicy(params: {
   );
   const conceptMatch = Number(params.feedback.conceptMatchPercentage) || 0;
   const accuracy = Number(params.feedback.accuracyScore) || 0;
-  const thinModelAnswer = (params.modelAnswer || '').trim().length > 0 && (params.modelAnswer || '').trim().length < 40;
+  const modelAnswerLength = (params.modelAnswer || '').trim().length;
+  const missingModelAnswer = modelAnswerLength === 0;
+  const thinModelAnswer = modelAnswerLength > 0 && modelAnswerLength < 40;
   const borderline =
     params.needsTeacherReview === true ||
     params.feedback.reviewStatus === 'under_review' ||
     confidence < 70 ||
     (!params.usedAi && suggestedMarks > 0 && suggestedMarks < params.maxMarks) ||
     (conceptMatch >= 35 && conceptMatch <= 78 && accuracy <= 6) ||
+    missingModelAnswer ||
     (thinModelAnswer && suggestedMarks > 0);
 
   const feedback: TheoryFeedback = {
@@ -83,7 +86,9 @@ export function applyTheoryReviewPolicy(params: {
     reviewStatus: borderline ? 'under_review' : 'final',
     borderlineReason: borderline
       ? params.feedback.borderlineReason ||
-        'The answer is borderline, so the teacher should confirm the marks before the result is final.'
+        (missingModelAnswer
+          ? 'The model answer is missing, so the teacher should confirm the marks before the result is final.'
+          : 'The answer is borderline, so the teacher should confirm the marks before the result is final.')
       : params.feedback.borderlineReason,
   };
 
@@ -217,6 +222,26 @@ export function evaluateTheoryConceptuallyFallback(
         markingProfile,
         confidence: 100,
         reviewStatus: 'final',
+        suggestedMarks: 0,
+      },
+    };
+  }
+
+  if (!trimmedModel) {
+    return {
+      marks: 0,
+      status: 'under_review',
+      feedback: {
+        conceptMatchPercentage: 0,
+        accuracyScore: 0,
+        conceptualVerdict: 'Teacher review required',
+        strengths: 'The student submitted an answer.',
+        missingPoints: 'The model answer is missing, so automatic marking cannot be finalized.',
+        rubricNotes: 'Held for teacher review because there is no model answer to grade against.',
+        markingProfile,
+        confidence: 40,
+        reviewStatus: 'under_review',
+        borderlineReason: 'The model answer is missing, so the teacher should confirm the marks before the result is final.',
         suggestedMarks: 0,
       },
     };

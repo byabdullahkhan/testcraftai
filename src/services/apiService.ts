@@ -1159,7 +1159,7 @@ export const apiService = {
                     status = 'under_review';
                   } else {
                     marksAwarded = aiData.marks;
-                    if (marksAwarded >= maxMarks * 0.8) status = 'correct';
+                    if (marksAwarded >= maxMarks * 0.85) status = 'correct';
                     else if (marksAwarded > 0) status = 'partial';
                     else status = 'wrong';
                   }
