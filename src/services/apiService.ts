@@ -149,9 +149,9 @@ function saveLocalTest(test: Test) {
           creatorEmail: test.creatorEmail || prev.creatorEmail,
           creatorName: test.creatorName || prev.creatorName,
           questions:
-            Array.isArray(prev.questions) && prev.questions.length > 0
-              ? prev.questions
-              : test.questions,
+            Array.isArray(test.questions) && test.questions.length > 0
+              ? test.questions
+              : prev.questions,
         }
       : test;
 
