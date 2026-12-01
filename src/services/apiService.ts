@@ -1230,7 +1230,7 @@ export const apiService = {
     const pendingReviewMarks = pendingReviewEvaluations.reduce((sum, ev) => sum + ev.maxMarks, 0);
 
     const submission: TestSubmission = {
-      id: `sub_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: getDeterministicAttemptId(test.id, payload.studentName || '', payload.studentIdentifier),
       testId: test.id,
       testTitle: test.title,
       subject: test.subject,
