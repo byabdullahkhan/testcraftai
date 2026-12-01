@@ -3870,6 +3870,26 @@ app.post('/api/tests/:id/live/tab-switch', async (req, res) => {
 });
 
 // 6. Submit student test and perform automatic + Gemini AI grading -> persist in Firestore
+async function createSubmissionDoc(testId: string, submissionId: string, cleanSubDoc: Record<string, any>) {
+  if (hasFirebaseAdminCredentials()) {
+    try {
+      await getConnectorFirestoreDb()
+        .collection('tests')
+        .doc(testId)
+        .collection('submissions')
+        .doc(submissionId)
+        .create(cleanSubDoc);
+      return;
+    } catch (err: any) {
+      if (err?.code === 6 || /already exists/i.test(String(err?.message || ''))) {
+        throw new FirestoreHttpError(409, 'Submission already exists.', 'ALREADY_EXISTS');
+      }
+      throw err;
+    }
+  }
+  await fsCreateDoc(`tests/${testId}/submissions`, submissionId, cleanSubDoc);
+}
+
 app.post('/api/tests/:id/submit', async (req, res) => {
   const { id } = req.params;
   const test = await findTestInFirestore(id);
@@ -4157,7 +4177,7 @@ app.post('/api/tests/:id/submit', async (req, res) => {
       deterministicId,
       test.creatorUid
     );
-    await fsCreateDoc(`tests/${test.id}/submissions`, deterministicId, cleanSubDoc);
+    await createSubmissionDoc(test.id, deterministicId, cleanSubDoc);
   } catch (err: any) {
     if (err instanceof FirestoreHttpError && err.status === 409) {
       return res.status(409).json({
@@ -4469,7 +4489,7 @@ app.post('/api/submissions/sync', async (req, res) => {
       deterministicId,
       matchedTest.creatorUid
     );
-    await fsCreateDoc(`tests/${matchedTest.id}/submissions`, deterministicId, cleanSubDoc);
+    await createSubmissionDoc(matchedTest.id, deterministicId, cleanSubDoc);
     return res.json({ success: true, syncedId: deterministicId });
   } catch (err: any) {
     if (err instanceof FirestoreHttpError && err.status === 409) {
