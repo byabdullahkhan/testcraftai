@@ -2720,6 +2720,34 @@ async function sendMemberUpdateEmails(
   return firstError ? { sent, failed, error: firstError } : { sent, failed };
 }
 
+async function notifyTeacherReviewNeeded(test: Test, submission: TestSubmission): Promise<void> {
+  const pendingCount = submission.pendingReviewCount || 0;
+  if (pendingCount <= 0) return;
+  const teacherEmail = String(test.creatorEmail || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(teacherEmail)) return;
+  const subject = `Teacher review needed: ${test.title}`;
+  const bodyText = [
+    `A theory answer needs your review in "${test.title}".`,
+    '',
+    `Student: ${submission.studentName}${submission.studentIdentifier ? ` (${submission.studentIdentifier})` : ''}`,
+    `Answers waiting for review: ${pendingCount}`,
+    submission.pendingReviewMarks ? `Marks pending: ${submission.pendingReviewMarks}` : '',
+    '',
+    'Open TestCraft AI, go to your projects, and review the submission to confirm the final marks.',
+    'https://testcraftai.online',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const result = await sendMemberUpdateEmails(
+    [{ email: teacherEmail, name: test.creatorName || undefined }],
+    subject,
+    bodyText
+  );
+  if (result.failed > 0) {
+    console.warn('Teacher review notification email failed:', result.error || 'unknown error');
+  }
+}
+
 function toMemberEmailRecipients(users: any[]): MemberEmailRecipient[] {
   const byEmail = new Map<string, MemberEmailRecipient>();
   for (const u of users) {
@@ -4234,6 +4262,9 @@ app.post('/api/tests/:id/submit', async (req, res) => {
       test.creatorUid
     );
     await createSubmissionDoc(test.id, deterministicId, cleanSubDoc);
+    void notifyTeacherReviewNeeded(test, submission).catch(err => {
+      console.warn('Teacher review notification failed:', err?.message || err);
+    });
   } catch (err: any) {
     if (err instanceof FirestoreHttpError && err.status === 409) {
       return res.status(409).json({
@@ -4546,6 +4577,9 @@ app.post('/api/submissions/sync', async (req, res) => {
       matchedTest.creatorUid
     );
     await createSubmissionDoc(matchedTest.id, deterministicId, cleanSubDoc);
+    void notifyTeacherReviewNeeded(matchedTest, submission).catch(err => {
+      console.warn('Teacher review notification failed:', err?.message || err);
+    });
     return res.json({ success: true, syncedId: deterministicId });
   } catch (err: any) {
     if (err instanceof FirestoreHttpError && err.status === 409) {
