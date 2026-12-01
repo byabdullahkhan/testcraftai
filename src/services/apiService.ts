@@ -36,6 +36,7 @@ import {
   getDeterministicAttemptId,
 } from '../utils/cloudSync';
 import { auth } from '../firebase';
+import { reportClientError } from '../utils/clientErrorLog';
 
 export class TestExpiredError extends Error {
   expiresAt?: string | null;
@@ -1271,7 +1272,7 @@ export const apiService = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ testId: test.id, submission: finalSub, test, answers: payload.answers }),
-      }).catch(() => {});
+      }).catch(err => reportClientError('submission sync after fallback submit', err));
     }
 
     return finalSub;
@@ -1392,7 +1393,7 @@ export const apiService = {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ testId, submission: sub }),
-          }).catch(() => {});
+          }).catch(err => reportClientError('submission sync while loading submissions', err));
         }
       });
     }
@@ -1676,7 +1677,7 @@ export const apiService = {
       if (res.ok) {
         const data = await res.json();
         if (data?.participant) {
-          publishLiveSessionToCloud(data.participant).catch(() => {});
+          publishLiveSessionToCloud(data.participant).catch(err => reportClientError('live session cloud publish', err));
           return {
             participant: data.participant,
             totalParticipants: data.totalParticipants || 1,
@@ -1691,7 +1692,7 @@ export const apiService = {
     try {
       localStorage.setItem(`${LOCAL_LIVE_KEY_PREFIX}${localSession.sessionId}`, JSON.stringify(localSession));
     } catch {}
-    publishLiveSessionToCloud(localSession).catch(() => {});
+    publishLiveSessionToCloud(localSession).catch(err => reportClientError('live session cloud publish', err));
     return {
       participant: localSession,
       totalParticipants: 1,
@@ -1730,7 +1731,7 @@ export const apiService = {
       if (res.ok) {
         const data = await res.json();
         if (data?.participant) {
-          publishLiveSessionToCloud(data.participant).catch(() => {});
+          publishLiveSessionToCloud(data.participant).catch(err => reportClientError('live session cloud publish', err));
         }
         return data;
       }
@@ -1908,7 +1909,7 @@ export const apiService = {
     if (target) {
       target.enableCompetitiveScoring = enableCompetitiveScoring;
       saveLocalTest(target);
-      publishTestToCloud(target).catch(() => {});
+      publishTestToCloud(target).catch(err => reportClientError('test cloud publish', err));
     }
 
     const endpoint = getPreferredEndpoint(`/api/tests/${encodeURIComponent(testId)}`);
@@ -1927,7 +1928,7 @@ export const apiService = {
         const data = await res.json();
         if (data?.test) {
           saveLocalTest(data.test);
-          publishTestToCloud(data.test).catch(() => {});
+          publishTestToCloud(data.test).catch(err => reportClientError('test cloud publish', err));
           return data.test;
         }
       }

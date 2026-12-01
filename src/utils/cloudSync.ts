@@ -20,6 +20,7 @@ import {
   StudentGender,
 } from '../types';
 import { slugifyTitle } from './urlHelper';
+import { reportClientError } from './clientErrorLog';
 
 const NTFY_BASE_URL = 'https://ntfy.sh';
 const GLOBAL_SUBS_TOPIC = 'tc_v7_sub_global_stream';
@@ -495,7 +496,7 @@ export async function publishSubmissionToCloud(submission: TestSubmission): Prom
     const cleanPayload = sanitizeSubmissionForFirestore(submission, testDocId, deterministicId);
     await setDoc(doc(db, 'tests', testDocId, 'submissions', deterministicId), cleanPayload);
   } catch (e) {
-    console.warn('Firestore submission write warning (falling back to secondary stream):', e);
+    reportClientError('Firestore submission write', e);
   }
 
   // 3. Publish to secondary cloud stream so reports sync even before Firestore rules or test doc sync
@@ -961,7 +962,7 @@ export async function publishTestToCloud(test: Test): Promise<void> {
       const cleanDoc = sanitizeTestForFirestore(test, auth.currentUser.uid);
       await setDoc(doc(db, 'tests', testDocId), cleanDoc);
     } catch (e) {
-      console.warn('Firestore test publish warning:', e);
+      reportClientError('Firestore test publish', e);
     }
   }
 
@@ -1002,7 +1003,7 @@ export function ensureTestPublishedToCloud(test: Test): void {
 
   inFlightTestPublishes.add(testKey);
   publishTestToCloud(test)
-    .catch(() => {})
+    .catch(err => reportClientError('background test cloud publish', err))
     .finally(() => {
       inFlightTestPublishes.delete(testKey);
     });
@@ -1183,8 +1184,8 @@ export async function publishLiveSessionToCloud(participant: LiveParticipant): P
     await setDoc(doc(db, 'tests', testDocId, 'liveSessions', sessionDocId), cleanPayload, {
       merge: true,
     });
-  } catch {
-    // Fallback gracefully to ntfy topic if Firestore parent isn't synced yet
+  } catch (e) {
+    reportClientError('Firestore live session write', e);
   }
 
   try {
@@ -1193,7 +1194,9 @@ export async function publishLiveSessionToCloud(participant: LiveParticipant): P
       method: 'POST',
       body: JSON.stringify({ _tcLive: 1, p: participant }),
     });
-  } catch {}
+  } catch (e) {
+    reportClientError('live session secondary publish', e);
+  }
 }
 
 export function subscribeToLiveCloudSessions(
