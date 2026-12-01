@@ -481,13 +481,14 @@ export const apiService = {
           ? t.questions
           : existing?.questions || [];
 
+      const hasQuestions = Array.isArray(t.questions) && t.questions.length > 0;
       const summaryObj = {
         id: t.id,
         slug: t.slug || slugifyTitle(t.title),
         title: t.title,
         subject: t.subject,
         instructions: t.instructions,
-        totalMarks: t.totalMarks,
+        totalMarks: hasQuestions ? t.totalMarks : existing?.totalMarks ?? t.totalMarks,
         timeLimitMinutes: t.timeLimitMinutes,
         linkDurationMinutes: t.linkDurationMinutes ?? existing?.linkDurationMinutes ?? null,
         expiresAt: t.expiresAt ?? existing?.expiresAt ?? null,
@@ -495,9 +496,9 @@ export const apiService = {
           typeof t.enableCompetitiveScoring === 'boolean'
             ? t.enableCompetitiveScoring
             : Boolean(existing?.enableCompetitiveScoring),
-        questionCount: Array.isArray(t.questions)
+        questionCount: hasQuestions
           ? t.questions.length
-          : t.questionCount || existing?.questionCount || 0,
+          : existing?.questionCount || t.questionCount || 0,
         questions: mergedQuestions,
         createdAt: t.createdAt || existing?.createdAt || new Date().toISOString(),
         creatorName: t.creatorName || existing?.creatorName,
@@ -511,7 +512,7 @@ export const apiService = {
       };
       combinedMap.set(t.id, summaryObj);
 
-      if (mergedQuestions.length > 0) {
+      if (hasQuestions && mergedQuestions.length > 0) {
         ensureTestPublishedToCloud(summaryObj as unknown as Test);
       }
     });
