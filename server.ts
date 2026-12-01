@@ -3489,12 +3489,17 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
   if (name && hasFirebaseAdminCredentials()) {
     const normalizedName = name.trim().toLowerCase();
     const normalizedRoll = rollNo.trim().toLowerCase();
-    const snap = await getConnectorFirestoreDb()
+    const submissionsRef = getConnectorFirestoreDb()
       .collection('tests')
       .doc(test.id)
-      .collection('submissions')
+      .collection('submissions');
+    const snap = await submissionsRef
+      .where('studentName', '==', name)
       .get()
-      .catch(() => null);
+      .catch(async err => {
+        console.warn('Check-student name query failed, falling back to scan:', err?.message || err);
+        return submissionsRef.get().catch(() => null);
+      });
     const matches = (snap?.docs || [])
       .map(doc => ({ ...(doc.data() as any), id: doc.id }) as TestSubmission)
       .filter(sub => {
