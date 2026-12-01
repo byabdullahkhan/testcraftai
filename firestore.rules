@@ -109,6 +109,9 @@ service cloud.firestore {
           'percentage',
           'grade',
           'passed',
+          'reviewStatus',
+          'pendingReviewCount',
+          'pendingReviewMarks',
           'accuracyRank',
           'competitionScore',
           'competitionRank',
@@ -132,6 +135,9 @@ service cloud.firestore {
         && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
         && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 16
         && data.passed is bool
+        && (!('reviewStatus' in data) || data.reviewStatus in ['final', 'provisional'])
+        && (!('pendingReviewCount' in data) || (data.pendingReviewCount is number && data.pendingReviewCount >= 0 && data.pendingReviewCount <= 200))
+        && (!('pendingReviewMarks' in data) || (data.pendingReviewMarks is number && data.pendingReviewMarks >= 0 && data.pendingReviewMarks <= 10000))
         && (!('accuracyRank' in data) || (data.accuracyRank is number && data.accuracyRank >= 1 && data.accuracyRank <= 10000))
         && (!('competitionScore' in data) || (data.competitionScore is number && data.competitionScore >= 0 && data.competitionScore <= 10000000))
         && (!('competitionRank' in data) || (data.competitionRank is number && data.competitionRank >= 1 && data.competitionRank <= 10000))
@@ -399,13 +405,33 @@ service cloud.firestore {
           && isValidSubmission(incoming(), testId)
           && exists(/databases/$(database)/documents/tests/$(testId));
 
-        // Submissions are immutable after creation (except admin override)
-        allow update: if isAdmin()
-          && isValidId(testId)
+        // Submissions are immutable after creation except admin override or owning-teacher theory review
+        allow update: if isValidId(testId)
           && isValidId(submissionId)
           && isValidSubmission(incoming(), testId)
           && incoming().id == existing().id
-          && incoming().testId == existing().testId;
+          && incoming().testId == existing().testId
+          && (
+            isAdmin()
+            || (
+              isSignedIn()
+              && isTestOwner(testId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'totalScore',
+                'maxScore',
+                'percentage',
+                'grade',
+                'passed',
+                'reviewStatus',
+                'pendingReviewCount',
+                'pendingReviewMarks',
+                'accuracyRank',
+                'competitionScore',
+                'competitionRank',
+                'evaluations'
+              ])
+            )
+          );
 
         // Only the owning teacher or super-admin can delete a submission
         allow delete: if isSignedIn()

@@ -6,6 +6,10 @@ export type DocumentAnalysisMode = 'auto' | 'extract_exact' | 'generate_from_con
 
 export type DocumentQuestionTypePreference = 'mixed' | 'mcq' | 'true_false' | 'theory';
 
+export type TheoryMarkingProfile = 'accounting_ca' | 'language' | 'science' | 'general';
+
+export type TheoryReviewStatus = 'final' | 'under_review' | 'teacher_reviewed';
+
 export interface McqOption {
   id: string;
   text: string;
@@ -24,6 +28,7 @@ export interface Question {
   correctBoolean?: boolean;
   // Theory specific
   modelAnswer?: string; // Reference conceptual answer provided by teacher
+  markingProfile?: TheoryMarkingProfile; // Subject-aware spelling/language weighting for theory marking
 }
 
 export interface DocumentAnalysisResult {
@@ -104,6 +109,16 @@ export interface TheoryFeedback {
   strengths: string;
   missingPoints: string;
   rubricNotes: string;
+  markingProfile?: TheoryMarkingProfile;
+  confidence?: number; // 0 to 100
+  reviewStatus?: TheoryReviewStatus;
+  borderlineReason?: string;
+  spellingImpact?: string;
+  suggestedMarks?: number;
+  teacherMarks?: number;
+  teacherExplanation?: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
 }
 
 export interface QuestionEvaluation {
@@ -112,7 +127,7 @@ export interface QuestionEvaluation {
   questionText: string;
   marksAwarded: number;
   maxMarks: number;
-  status: 'correct' | 'partial' | 'wrong';
+  status: 'correct' | 'partial' | 'wrong' | 'under_review';
   studentAnswerDisplay: string;
   correctAnswerDisplay: string;
   theoryFeedback?: TheoryFeedback;
@@ -134,6 +149,9 @@ export interface TestSubmission {
   percentage: number;
   grade: string;
   passed: boolean;
+  reviewStatus?: 'final' | 'provisional';
+  pendingReviewCount?: number;
+  pendingReviewMarks?: number;
   accuracyRank?: number;
   competitionScore?: number;
   competitionRank?: number;

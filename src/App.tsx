@@ -157,7 +157,7 @@ function AppContent() {
   // When viewing prior result for single-attempt candidate
   const handleViewPriorResult = (submissionId: string) => {
     apiService
-      .getSubmissionById(submissionId)
+      .getSubmissionById(submissionId, activeTestId || undefined)
       .then(sub => {
         if (sub) {
           setCurrentSubmission(sub);
@@ -165,6 +165,20 @@ function AppContent() {
       })
       .catch(console.error);
   };
+
+  useEffect(() => {
+    if (!currentSubmission || currentSubmission.reviewStatus !== 'provisional') return;
+    const refresh = () => {
+      apiService
+        .getSubmissionById(currentSubmission.id, currentSubmission.testId)
+        .then(sub => {
+          if (sub) setCurrentSubmission(sub);
+        })
+        .catch(() => {});
+    };
+    const interval = setInterval(refresh, 15000);
+    return () => clearInterval(interval);
+  }, [currentSubmission?.id, currentSubmission?.reviewStatus]);
 
   // Return to home
   const handleBackToHome = () => {

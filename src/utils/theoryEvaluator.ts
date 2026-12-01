@@ -1,4 +1,100 @@
-import { TheoryFeedback } from '../types';
+import { TheoryFeedback, TheoryMarkingProfile } from '../types';
+
+export interface TheoryMarkingOptions {
+  subject?: string;
+  markingProfile?: TheoryMarkingProfile;
+}
+
+export function inferTheoryMarkingProfile(
+  subject = '',
+  questionText = '',
+  modelAnswer = '',
+  explicitProfile?: TheoryMarkingProfile
+): TheoryMarkingProfile {
+  if (explicitProfile) return explicitProfile;
+  const haystack = `${subject} ${questionText} ${modelAnswer}`.toLowerCase();
+  if (
+    /\b(ca|caf|prc|foa|dsr|accounting|accountancy|audit|tax|finance|financial|ledger|trial balance|depreciation|inventory|accrual|prepayment|bank reconciliation|financial statements?)\b/.test(
+      haystack
+    )
+  ) {
+    return 'accounting_ca';
+  }
+  if (
+    /\b(english|urdu|language|grammar|essay|literature|comprehension|vocabulary|spelling|punctuation|writing|paragraph|letter writing)\b/.test(
+      haystack
+    )
+  ) {
+    return 'language';
+  }
+  if (
+    /\b(science|physics|chemistry|biology|maths?|mathematics|algebra|geometry|calculus|formula|unit|equation|experiment|mitochondria|photosynthesis|force|energy)\b/.test(
+      haystack
+    )
+  ) {
+    return 'science';
+  }
+  return 'general';
+}
+
+export function getTheoryMarkingProfileRules(profile: TheoryMarkingProfile): string {
+  switch (profile) {
+    case 'accounting_ca':
+      return 'CA/accounting marking profile: spelling and grammar have low weight. Deduct for spelling only when a technical term, account name, number, treatment, or concept becomes unclear. Prioritize correct concept, accounting treatment, logic, working steps, and valid conclusion.';
+    case 'language':
+      return 'Language marking profile: spelling, grammar, sentence structure, vocabulary, and presentation count materially because language accuracy is part of the assessed skill. Still credit correct content and ideas, but do not ignore repeated language errors.';
+    case 'science':
+      return 'Science/maths marking profile: terminology, formulas, units, notation, assumptions, and precision count. Deduct for spelling only when it changes a technical term or makes the scientific meaning unclear.';
+    default:
+      return 'General marking profile: balance concept, logic, completeness, and clarity. Treat spelling as minor unless it changes the meaning or makes a key term unclear.';
+  }
+}
+
+export function applyTheoryReviewPolicy(params: {
+  feedback: TheoryFeedback;
+  marks: number;
+  maxMarks: number;
+  usedAi: boolean;
+  profile: TheoryMarkingProfile;
+  modelAnswer?: string;
+  needsTeacherReview?: boolean;
+}): { finalMarks: number; status: 'correct' | 'partial' | 'wrong' | 'under_review'; feedback: TheoryFeedback } {
+  const suggestedMarks = Math.round(Math.min(params.maxMarks, Math.max(0, params.marks)) * 10) / 10;
+  const confidence = Math.min(
+    100,
+    Math.max(0, Math.round(Number(params.feedback.confidence ?? (params.usedAi ? 75 : 55))))
+  );
+  const conceptMatch = Number(params.feedback.conceptMatchPercentage) || 0;
+  const accuracy = Number(params.feedback.accuracyScore) || 0;
+  const thinModelAnswer = (params.modelAnswer || '').trim().length > 0 && (params.modelAnswer || '').trim().length < 40;
+  const borderline =
+    params.needsTeacherReview === true ||
+    params.feedback.reviewStatus === 'under_review' ||
+    confidence < 70 ||
+    (!params.usedAi && suggestedMarks > 0 && suggestedMarks < params.maxMarks) ||
+    (conceptMatch >= 35 && conceptMatch <= 78 && accuracy <= 6) ||
+    (thinModelAnswer && suggestedMarks > 0);
+
+  const feedback: TheoryFeedback = {
+    ...params.feedback,
+    markingProfile: params.feedback.markingProfile || params.profile,
+    confidence,
+    suggestedMarks,
+    reviewStatus: borderline ? 'under_review' : 'final',
+    borderlineReason: borderline
+      ? params.feedback.borderlineReason ||
+        'The answer is borderline, so the teacher should confirm the marks before the result is final.'
+      : params.feedback.borderlineReason,
+  };
+
+  if (borderline) {
+    return { finalMarks: 0, status: 'under_review', feedback };
+  }
+
+  const status =
+    suggestedMarks >= params.maxMarks * 0.85 ? 'correct' : suggestedMarks > 0 ? 'partial' : 'wrong';
+  return { finalMarks: suggestedMarks, status, feedback };
+}
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'that', 'this', 'with', 'from', 'your', 'have', 'has', 'had',
@@ -90,15 +186,22 @@ export function evaluateTheoryConceptuallyFallback(
   questionText: string,
   modelAnswer: string,
   studentAnswer: string,
-  maxMarks: number
+  maxMarks: number,
+  options: TheoryMarkingOptions = {}
 ): {
   marks: number;
-  status: 'correct' | 'partial' | 'wrong';
+  status: 'correct' | 'partial' | 'wrong' | 'under_review';
   feedback: TheoryFeedback;
 } {
   const trimmedStudent = (studentAnswer || '').trim();
   const trimmedModel = (modelAnswer || '').trim();
   const trimmedQuestion = (questionText || '').trim();
+  const markingProfile = inferTheoryMarkingProfile(
+    options.subject || '',
+    trimmedQuestion,
+    trimmedModel,
+    options.markingProfile
+  );
 
   if (!trimmedStudent) {
     return {
@@ -111,6 +214,10 @@ export function evaluateTheoryConceptuallyFallback(
         strengths: 'None',
         missingPoints: 'The student did not submit an answer for this question.',
         rubricNotes: 'Zero marks awarded due to missing submission.',
+        markingProfile,
+        confidence: 100,
+        reviewStatus: 'final',
+        suggestedMarks: 0,
       },
     };
   }
@@ -131,6 +238,10 @@ export function evaluateTheoryConceptuallyFallback(
         strengths: 'None identified.',
         missingPoints: `Core concepts from model answer: ${trimmedModel.slice(0, 120)}`,
         rubricNotes: 'Response did not contain meaningful conceptual terms.',
+        markingProfile,
+        confidence: 90,
+        reviewStatus: 'final',
+        suggestedMarks: 0,
       },
     };
   }
@@ -192,6 +303,10 @@ export function evaluateTheoryConceptuallyFallback(
           .map(u => u.label)
           .join(', ')}.`,
         rubricNotes: 'Zero marks awarded because key concepts from the model answer were absent.',
+        markingProfile,
+        confidence: 85,
+        reviewStatus: 'final',
+        suggestedMarks: 0,
       },
     };
   }
@@ -225,32 +340,63 @@ export function evaluateTheoryConceptuallyFallback(
 
   const topMatched = matchedConcepts.slice(0, 5).join(', ');
   const topMissing = missingConcepts.slice(0, 5).join(', ');
+  const fallbackConfidence = negationMismatch
+    ? 45
+    : status === 'correct'
+    ? markingProfile === 'language'
+      ? 68
+      : 78
+    : status === 'partial'
+    ? 55
+    : 85;
+
+  const feedback: TheoryFeedback = {
+    conceptMatchPercentage: matchPct,
+    accuracyScore: Math.round((matchPct / 10) * 10) / 10,
+    conceptualVerdict: negationMismatch
+      ? 'Partial grasp with conceptual contradiction (negation mismatch)'
+      : status === 'correct'
+      ? 'Strong conceptual understanding'
+      : status === 'partial'
+      ? 'Partial conceptual grasp'
+      : 'Insufficient conceptual alignment',
+    strengths: topMatched
+      ? `Correctly addressed key concepts: ${topMatched}.`
+      : 'Attempted explanation.',
+    missingPoints:
+      status === 'correct' && !topMissing
+        ? 'All core concepts from the reference answer were covered.'
+        : topMissing
+        ? `Missing key details on: ${topMissing}.`
+        : 'Compare with the teacher model answer for complete detail.',
+    rubricNotes: negationMismatch
+      ? 'Score adjusted due to an opposite/negated statement compared to the model answer.'
+      : 'Graded on semantic concept coverage, synonym equivalence, and factual alignment.',
+    markingProfile,
+    confidence: fallbackConfidence,
+    spellingImpact:
+      markingProfile === 'language'
+        ? 'Language accuracy could not be fully verified by the fallback checker.'
+        : 'Spelling was treated as minor unless it changed the concept or technical term.',
+    borderlineReason:
+      status === 'partial' || negationMismatch
+        ? 'The fallback checker found partial or contradictory concept coverage, so teacher review is safer.'
+        : undefined,
+  };
+
+  const reviewed = applyTheoryReviewPolicy({
+    feedback,
+    marks: marksAwarded,
+    maxMarks,
+    usedAi: false,
+    profile: markingProfile,
+    modelAnswer: trimmedModel,
+    needsTeacherReview: status === 'partial' || negationMismatch,
+  });
 
   return {
-    marks: marksAwarded,
-    status,
-    feedback: {
-      conceptMatchPercentage: matchPct,
-      accuracyScore: Math.round((matchPct / 10) * 10) / 10,
-      conceptualVerdict: negationMismatch
-        ? 'Partial grasp with conceptual contradiction (negation mismatch)'
-        : status === 'correct'
-        ? 'Strong conceptual understanding'
-        : status === 'partial'
-        ? 'Partial conceptual grasp'
-        : 'Insufficient conceptual alignment',
-      strengths: topMatched
-        ? `Correctly addressed key concepts: ${topMatched}.`
-        : 'Attempted explanation.',
-      missingPoints:
-        status === 'correct' && !topMissing
-          ? 'All core concepts from the reference answer were covered.'
-          : topMissing
-          ? `Missing key details on: ${topMissing}.`
-          : 'Compare with the teacher model answer for complete detail.',
-      rubricNotes: negationMismatch
-        ? 'Score adjusted due to an opposite/negated statement compared to the model answer.'
-        : 'Graded on semantic concept coverage, synonym equivalence, and factual alignment.',
-    },
+    marks: reviewed.finalMarks,
+    status: reviewed.status,
+    feedback: reviewed.feedback,
   };
 }

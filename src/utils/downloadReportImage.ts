@@ -85,7 +85,12 @@ export function downloadSubmissionAsImage(submission: TestSubmission): void {
     const studentAnsText = ev.studentAnswerDisplay || '(No answer submitted)';
     const sLines = wrapText(mCtx, studentAnsText, contentWidth - 64);
 
-    const correctAnsText = ev.correctAnswerDisplay || 'N/A';
+    const correctAnsText =
+      ev.status === 'under_review'
+        ? 'Under review by teacher. Marks and explanation will appear after teacher review.'
+        : ev.theoryFeedback?.teacherExplanation
+        ? `${ev.correctAnswerDisplay || 'N/A'} Teacher explanation: ${ev.theoryFeedback.teacherExplanation}`
+        : ev.correctAnswerDisplay || 'N/A';
     const cLines = wrapText(mCtx, correctAnsText, contentWidth - 64);
 
     let blockHeight = 52; // Header row inside question card
@@ -155,9 +160,10 @@ export function downloadSubmissionAsImage(submission: TestSubmission): void {
 
   // Student Info & Score Summary Row
   const isPass = submission.passed;
-  const badgeBg = isPass ? '#ecfdf5' : '#fff1f2';
-  const badgeBorder = isPass ? '#a7f3d0' : '#fecdd3';
-  const badgeText = isPass ? '#047857' : '#be123c';
+  const isProvisional = submission.reviewStatus === 'provisional' || (submission.pendingReviewCount || 0) > 0;
+  const badgeBg = isProvisional ? '#fffbeb' : isPass ? '#ecfdf5' : '#fff1f2';
+  const badgeBorder = isProvisional ? '#fcd34d' : isPass ? '#a7f3d0' : '#fecdd3';
+  const badgeText = isProvisional ? '#b45309' : isPass ? '#047857' : '#be123c';
 
   // Student Box
   drawRoundedRect(ctx, padding + 28, curY + 130, 360, 76, 14, '#f8fafc', '#e2e8f0', 1);
@@ -184,7 +190,9 @@ export function downloadSubmissionAsImage(submission: TestSubmission): void {
   ctx.fillStyle = badgeText;
   ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
   ctx.fillText(
-    `FINAL MARKS & GRADE (${isPass ? 'PASSED' : 'NEEDS REVIEW'})`,
+    isProvisional
+      ? 'PROVISIONAL MARKS — TEACHER REVIEW PENDING'
+      : `FINAL MARKS & GRADE (${isPass ? 'PASSED' : 'NEEDS REVIEW'})`,
     padding + 426,
     curY + 152
   );
@@ -203,14 +211,15 @@ export function downloadSubmissionAsImage(submission: TestSubmission): void {
     const { ev, qLines, sLines, cLines, blockHeight } = block;
     const isCorrect = ev.status === 'correct';
     const isPartial = ev.status === 'partial';
+    const isUnderReview = ev.status === 'under_review';
 
-    const cardBorder = isCorrect ? '#a7f3d0' : isPartial ? '#fde68a' : '#fecdd3';
+    const cardBorder = isUnderReview ? '#fcd34d' : isCorrect ? '#a7f3d0' : isPartial ? '#fde68a' : '#fecdd3';
     drawRoundedRect(ctx, padding, curY, contentWidth, blockHeight, 18, '#ffffff', cardBorder, 2);
 
     // Status pill inside question card
-    const pillBg = isCorrect ? '#d1fae5' : isPartial ? '#fef3c7' : '#ffe4e6';
-    const pillColor = isCorrect ? '#065f46' : isPartial ? '#92400e' : '#9f1239';
-    const statusLabel = isCorrect ? '✓ CORRECT' : isPartial ? '◐ PARTIAL' : '✗ INCORRECT';
+    const pillBg = isUnderReview ? '#fef3c7' : isCorrect ? '#d1fae5' : isPartial ? '#fef3c7' : '#ffe4e6';
+    const pillColor = isUnderReview ? '#92400e' : isCorrect ? '#065f46' : isPartial ? '#92400e' : '#9f1239';
+    const statusLabel = isUnderReview ? 'UNDER REVIEW' : isCorrect ? '✓ CORRECT' : isPartial ? '◐ PARTIAL' : '✗ INCORRECT';
 
     drawRoundedRect(ctx, padding + 24, curY + 16, 120, 26, 8, pillBg);
     ctx.fillStyle = pillColor;
@@ -220,7 +229,7 @@ export function downloadSubmissionAsImage(submission: TestSubmission): void {
     // Marks on right
     ctx.fillStyle = pillColor;
     ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
-    const marksLabel = `${ev.marksAwarded} / ${ev.maxMarks} Marks`;
+    const marksLabel = `${isUnderReview ? 'Pending' : ev.marksAwarded} / ${ev.maxMarks} Marks`;
     const marksW = ctx.measureText(marksLabel).width;
     ctx.fillText(marksLabel, padding + contentWidth - 24 - marksW, curY + 34);
 
@@ -238,15 +247,19 @@ export function downloadSubmissionAsImage(submission: TestSubmission): void {
 
     // Student Answer Box (Green if right, Red if wrong)
     const sBoxH = 30 + sLines.length * 22;
-    const sBoxBg = isCorrect ? '#ecfdf5' : isPartial ? '#fffbeb' : '#fff1f2';
-    const sBoxBorder = isCorrect ? '#6ee7b7' : isPartial ? '#fcd34d' : '#fda4af';
-    const sTitleColor = isCorrect ? '#047857' : isPartial ? '#b45309' : '#be123c';
+    const sBoxBg = isUnderReview ? '#fffbeb' : isCorrect ? '#ecfdf5' : isPartial ? '#fffbeb' : '#fff1f2';
+    const sBoxBorder = isUnderReview ? '#fcd34d' : isCorrect ? '#6ee7b7' : isPartial ? '#fcd34d' : '#fda4af';
+    const sTitleColor = isUnderReview ? '#b45309' : isCorrect ? '#047857' : isPartial ? '#b45309' : '#be123c';
 
     drawRoundedRect(ctx, padding + 24, innerY, contentWidth - 48, sBoxH, 12, sBoxBg, sBoxBorder, 1.5);
     ctx.fillStyle = sTitleColor;
     ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
     ctx.fillText(
-      isCorrect ? 'STUDENT ANSWER (CORRECT):' : 'STUDENT ANSWER (INCORRECT):',
+      isUnderReview
+        ? 'STUDENT ANSWER (UNDER REVIEW):'
+        : isCorrect
+        ? 'STUDENT ANSWER (CORRECT):'
+        : 'STUDENT ANSWER (INCORRECT):',
       padding + 38,
       innerY + 20
     );
@@ -266,7 +279,7 @@ export function downloadSubmissionAsImage(submission: TestSubmission): void {
     drawRoundedRect(ctx, padding + 24, innerY, contentWidth - 48, cBoxH, 12, '#f0fdf4', '#86efac', 1.5);
     ctx.fillStyle = '#15803d';
     ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-    ctx.fillText('CORRECT ANSWER:', padding + 38, innerY + 20);
+    ctx.fillText(isUnderReview ? 'TEACHER REVIEW:' : 'CORRECT ANSWER:', padding + 38, innerY + 20);
 
     ctx.fillStyle = '#14532d';
     ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';

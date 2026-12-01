@@ -1119,12 +1119,13 @@ export const apiService = {
         const modelText = (q.modelAnswer || '').trim();
 
         let marksAwarded = 0;
-        let status: 'correct' | 'partial' | 'wrong' = 'wrong';
+        let status: 'correct' | 'partial' | 'wrong' | 'under_review' = 'wrong';
         let theoryFeedback = evaluateTheoryConceptuallyFallback(
           q.questionText,
           modelText,
           studentText,
-          maxMarks
+          maxMarks,
+          { subject: test.subject, markingProfile: q.markingProfile }
         ).feedback;
 
         if (studentText) {
@@ -1142,6 +1143,8 @@ export const apiService = {
                   modelAnswer: modelText,
                   studentAnswer: studentText,
                   maxMarks,
+                  subject: test.subject,
+                  markingProfile: q.markingProfile,
                 }),
                 signal: controller.signal,
               });
@@ -1150,11 +1153,16 @@ export const apiService = {
               if (aiRes.ok && ct.includes('application/json')) {
                 const aiData = await aiRes.json();
                 if (aiData && typeof aiData.marks === 'number' && aiData.feedback) {
-                  marksAwarded = aiData.marks;
                   theoryFeedback = aiData.feedback;
-                  if (marksAwarded >= maxMarks * 0.8) status = 'correct';
-                  else if (marksAwarded > 0) status = 'partial';
-                  else status = 'wrong';
+                  if (theoryFeedback.reviewStatus === 'under_review') {
+                    marksAwarded = 0;
+                    status = 'under_review';
+                  } else {
+                    marksAwarded = aiData.marks;
+                    if (marksAwarded >= maxMarks * 0.8) status = 'correct';
+                    else if (marksAwarded > 0) status = 'partial';
+                    else status = 'wrong';
+                  }
                   gradedByLiveAI = true;
                 }
               }
@@ -1168,7 +1176,8 @@ export const apiService = {
               q.questionText,
               modelText,
               studentText,
-              maxMarks
+              maxMarks,
+              { subject: test.subject, markingProfile: q.markingProfile }
             );
             marksAwarded = fallbackResult.marks;
             status = fallbackResult.status;
@@ -1216,6 +1225,10 @@ export const apiService = {
       timeLimitMinutes: test.timeLimitMinutes,
     });
 
+    const pendingReviewEvaluations = evaluations.filter(ev => ev.status === 'under_review');
+    const pendingReviewCount = pendingReviewEvaluations.length;
+    const pendingReviewMarks = pendingReviewEvaluations.reduce((sum, ev) => sum + ev.maxMarks, 0);
+
     const submission: TestSubmission = {
       id: `sub_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       testId: test.id,
@@ -1232,6 +1245,9 @@ export const apiService = {
       percentage,
       grade,
       passed,
+      reviewStatus: pendingReviewCount > 0 ? 'provisional' : 'final',
+      pendingReviewCount,
+      pendingReviewMarks,
       competitionScore,
       tabSwitchCount: Number(payload.tabSwitchCount) || 0,
       questionAnswerTimes,
@@ -1253,6 +1269,32 @@ export const apiService = {
     }
 
     return finalSub;
+  },
+
+  async reviewTheorySubmission(
+    testId: string,
+    submissionId: string,
+    questionId: string,
+    marks: number,
+    explanation: string
+  ): Promise<TestSubmission> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(
+      getPreferredEndpoint(
+        `/api/tests/${encodeURIComponent(testId)}/submissions/${encodeURIComponent(submissionId)}/review`
+      ),
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ questionId, marks, explanation }),
+      }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.submission) {
+      throw new Error(data?.error || 'Teacher review could not be saved.');
+    }
+    saveLocalSubmission(testId, data.submission);
+    return data.submission as TestSubmission;
   },
 
   // Get submissions for a test (merges Server + Cloud Sync + LocalStorage across all devices/emails)
@@ -1353,11 +1395,13 @@ export const apiService = {
   },
 
   // Get prior submission by ID
-  async getSubmissionById(submissionId: string): Promise<TestSubmission | null> {
+  async getSubmissionById(submissionId: string, testId?: string): Promise<TestSubmission | null> {
     if (hasBackendOrigin()) {
       try {
+        const query = testId ? `?testId=${encodeURIComponent(testId)}` : '';
         const res = await fetch(
-          getPreferredEndpoint(`/api/submissions/${encodeURIComponent(submissionId)}`)
+          getPreferredEndpoint(`/api/submissions/${encodeURIComponent(submissionId)}${query}`),
+          { cache: 'no-store' }
         );
         if (res.ok) {
           const data = await res.json();

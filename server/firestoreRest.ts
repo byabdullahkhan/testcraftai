@@ -493,6 +493,14 @@ export function sanitizeTestDocForRules(test: Test): Record<string, any> {
       base.correctBoolean = q.correctBoolean !== false;
     } else {
       base.modelAnswer = String(q.modelAnswer || '').slice(0, 5000);
+      if (
+        q.markingProfile === 'accounting_ca' ||
+        q.markingProfile === 'language' ||
+        q.markingProfile === 'science' ||
+        q.markingProfile === 'general'
+      ) {
+        base.markingProfile = q.markingProfile;
+      }
     }
     return base;
   });
@@ -541,14 +549,46 @@ export function sanitizeSubmissionDocForRules(
       correctAnswerDisplay: String(ev.correctAnswerDisplay || ''),
     };
     if (ev.theoryFeedback) {
-      item.theoryFeedback = {
+      item.theoryFeedback = stripUndefined({
         conceptMatchPercentage: Number(ev.theoryFeedback.conceptMatchPercentage) || 0,
         accuracyScore: Number(ev.theoryFeedback.accuracyScore) || 0,
         conceptualVerdict: String(ev.theoryFeedback.conceptualVerdict || ''),
         strengths: String(ev.theoryFeedback.strengths || ''),
         missingPoints: String(ev.theoryFeedback.missingPoints || ''),
         rubricNotes: String(ev.theoryFeedback.rubricNotes || ''),
-      };
+        markingProfile:
+          ev.theoryFeedback.markingProfile === 'accounting_ca' ||
+          ev.theoryFeedback.markingProfile === 'language' ||
+          ev.theoryFeedback.markingProfile === 'science' ||
+          ev.theoryFeedback.markingProfile === 'general'
+            ? ev.theoryFeedback.markingProfile
+            : undefined,
+        confidence:
+          typeof ev.theoryFeedback.confidence === 'number'
+            ? Math.max(0, Math.min(100, ev.theoryFeedback.confidence))
+            : undefined,
+        reviewStatus:
+          ev.theoryFeedback.reviewStatus === 'final' ||
+          ev.theoryFeedback.reviewStatus === 'under_review' ||
+          ev.theoryFeedback.reviewStatus === 'teacher_reviewed'
+            ? ev.theoryFeedback.reviewStatus
+            : undefined,
+        borderlineReason: ev.theoryFeedback.borderlineReason
+          ? String(ev.theoryFeedback.borderlineReason).slice(0, 1000)
+          : undefined,
+        spellingImpact: ev.theoryFeedback.spellingImpact
+          ? String(ev.theoryFeedback.spellingImpact).slice(0, 1000)
+          : undefined,
+        suggestedMarks:
+          typeof ev.theoryFeedback.suggestedMarks === 'number' ? ev.theoryFeedback.suggestedMarks : undefined,
+        teacherMarks:
+          typeof ev.theoryFeedback.teacherMarks === 'number' ? ev.theoryFeedback.teacherMarks : undefined,
+        teacherExplanation: ev.theoryFeedback.teacherExplanation
+          ? String(ev.theoryFeedback.teacherExplanation).slice(0, 3000)
+          : undefined,
+        reviewedAt: ev.theoryFeedback.reviewedAt ? String(ev.theoryFeedback.reviewedAt).slice(0, 64) : undefined,
+        reviewedBy: ev.theoryFeedback.reviewedBy ? String(ev.theoryFeedback.reviewedBy).slice(0, 128) : undefined,
+      });
     }
     return item;
   });
@@ -569,6 +609,11 @@ export function sanitizeSubmissionDocForRules(
     percentage: Math.max(0, Math.min(100, Number(sub.percentage) || 0)),
     grade: String(sub.grade || 'F').slice(0, 16),
     passed: Boolean(sub.passed),
+    reviewStatus: sub.reviewStatus === 'provisional' ? 'provisional' : 'final',
+    pendingReviewCount:
+      typeof sub.pendingReviewCount === 'number' ? Math.max(0, Math.min(200, sub.pendingReviewCount)) : 0,
+    pendingReviewMarks:
+      typeof sub.pendingReviewMarks === 'number' ? Math.max(0, Math.min(10000, sub.pendingReviewMarks)) : 0,
     accuracyRank:
       typeof sub.accuracyRank === 'number' && sub.accuracyRank >= 1
         ? Math.min(10000, Math.round(sub.accuracyRank))

@@ -18,7 +18,13 @@ import {
   UserProfile,
   cleanUsername,
 } from './src/types';
-import { evaluateTheoryConceptuallyFallback } from './src/utils/theoryEvaluator';
+import {
+  evaluateTheoryConceptuallyFallback,
+  inferTheoryMarkingProfile,
+  getTheoryMarkingProfileRules,
+  applyTheoryReviewPolicy,
+  type TheoryMarkingOptions,
+} from './src/utils/theoryEvaluator';
 import {
   getEmojiForGender,
   inferGenderHeuristic,
@@ -1156,9 +1162,16 @@ async function evaluateTheoryWithAI(
   questionText: string,
   modelAnswer: string,
   studentAnswer: string,
-  maxMarks: number
+  maxMarks: number,
+  options: TheoryMarkingOptions = {}
 ): Promise<{ marks: number; feedback: TheoryFeedback; modelUsed?: string; usedAi?: boolean }> {
   const trimmedAnswer = (studentAnswer || '').trim();
+  const markingProfile = inferTheoryMarkingProfile(
+    options.subject || '',
+    questionText,
+    modelAnswer,
+    options.markingProfile
+  );
 
   if (!trimmedAnswer) {
     return {
@@ -1171,6 +1184,10 @@ async function evaluateTheoryWithAI(
         strengths: 'None',
         missingPoints: 'The student did not submit an answer for this question.',
         rubricNotes: 'Zero marks awarded due to missing submission.',
+        markingProfile,
+        confidence: 100,
+        reviewStatus: 'final',
+        suggestedMarks: 0,
       },
     };
   }
@@ -1187,6 +1204,9 @@ Teacher's Model Answer (Reference concept): "${modelAnswer}"
 
 Student's Written Response: "${trimmedAnswer}"
 
+Marking profile: ${markingProfile}
+${getTheoryMarkingProfileRules(markingProfile)}
+
 Topic-first grading method:
 1. Identify the exact topic and the core concepts the question is testing.
 2. Break the model answer into required concept points: definitions, facts, mechanisms, examples, conditions, and conclusions that matter for full marks.
@@ -1195,6 +1215,9 @@ Topic-first grading method:
 5. Deduct for misconceptions, contradictions, reversed cause/effect, wrong formulas/units, irrelevant padding, or memorized keywords without explanation.
 6. Do not reward keyword stuffing. A correct term with no explanation earns little; a clear explanation in simple words earns proper credit.
 7. Keep feedback specific: name what the student understood, name the exact missing or wrong concept, and explain the score in teacher-like language.
+8. Judge from the student's point of view: do not punish different wording when the concept and logic are correct; give partial credit for correct steps and correct partial concepts.
+9. Apply spelling/grammar weight only according to the marking profile. In CA/accounting, spelling matters little unless a term, treatment, number, or concept becomes unclear. In language questions, spelling, grammar, and presentation count more.
+10. Set confidence honestly. Mark needsTeacherReview=true when the answer is borderline: partial concept with possible valid logic, unclear meaning, spelling/term ambiguity, thin model answer, hidden condition uncertainty, or any case where a careful teacher should confirm marks before the result is final.
 
 Non-negotiable accuracy rule:
 - Wording may be different, but marks are earned only when the answer matches what the question actually asks, the concept is correct, and the logic chain is valid from start to finish.
@@ -1260,6 +1283,22 @@ Respond strictly in valid JSON format matching the schema.`;
                   type: Type.NUMBER,
                   description: `Marks awarded to student, between 0 and ${maxMarks}. Can have 1 decimal place.`,
                 },
+                confidence: {
+                  type: Type.NUMBER,
+                  description: 'Confidence from 0 to 100 that these marks are safe to finalize without teacher review.',
+                },
+                needsTeacherReview: {
+                  type: Type.BOOLEAN,
+                  description: 'True when the answer is borderline and a teacher should confirm marks before the result is final.',
+                },
+                borderlineReason: {
+                  type: Type.STRING,
+                  description: 'Short reason teacher review is needed, or an empty string when not borderline.',
+                },
+                spellingImpact: {
+                  type: Type.STRING,
+                  description: 'How spelling, grammar, terminology, or presentation affected the marks under the marking profile.',
+                },
               },
               propertyOrdering: [
                 'conceptualVerdict',
@@ -1269,6 +1308,10 @@ Respond strictly in valid JSON format matching the schema.`;
                 'conceptMatchPercentage',
                 'accuracyScore',
                 'marksAwarded',
+                'confidence',
+                'needsTeacherReview',
+                'borderlineReason',
+                'spellingImpact',
               ],
               required: [
                 'conceptualVerdict',
@@ -1278,6 +1321,10 @@ Respond strictly in valid JSON format matching the schema.`;
                 'conceptMatchPercentage',
                 'accuracyScore',
                 'marksAwarded',
+                'confidence',
+                'needsTeacherReview',
+                'borderlineReason',
+                'spellingImpact',
               ],
             },
           },
@@ -1289,27 +1336,42 @@ Respond strictly in valid JSON format matching the schema.`;
           Math.max(0, Number(parsed.marksAwarded ?? maxMarks * 0.7))
         );
 
+        const aiFeedback: TheoryFeedback = {
+          conceptMatchPercentage: Math.min(
+            100,
+            Math.max(0, Math.round(Number(parsed.conceptMatchPercentage ?? 70)))
+          ),
+          accuracyScore: Math.min(
+            10,
+            Math.max(0, Math.round(Number(parsed.accuracyScore ?? 7) * 10) / 10)
+          ),
+          conceptualVerdict: parsed.conceptualVerdict || 'Conceptually evaluated',
+          strengths: parsed.strengths || 'Articulated core concept directly.',
+          missingPoints:
+            parsed.missingPoints || 'All primary concepts addressed.',
+          rubricNotes:
+            parsed.rubricNotes ||
+            'Graded by AI on conceptual alignment with the teacher model answer.',
+          markingProfile,
+          confidence: Math.min(100, Math.max(0, Math.round(Number(parsed.confidence ?? 75)))),
+          borderlineReason: String(parsed.borderlineReason || '').trim() || undefined,
+          spellingImpact: String(parsed.spellingImpact || '').trim() || undefined,
+        };
+        const reviewed = applyTheoryReviewPolicy({
+          feedback: aiFeedback,
+          marks: awarded,
+          maxMarks,
+          usedAi: true,
+          profile: markingProfile,
+          modelAnswer,
+          needsTeacherReview: parsed.needsTeacherReview === true,
+        });
+
         return {
-          marks: Math.round(awarded * 10) / 10,
+          marks: reviewed.feedback.suggestedMarks ?? Math.round(awarded * 10) / 10,
           usedAi: true,
           modelUsed: modelName,
-          feedback: {
-            conceptMatchPercentage: Math.min(
-              100,
-              Math.max(0, Math.round(Number(parsed.conceptMatchPercentage ?? 70)))
-            ),
-            accuracyScore: Math.min(
-              10,
-              Math.max(0, Math.round(Number(parsed.accuracyScore ?? 7) * 10) / 10)
-            ),
-            conceptualVerdict: parsed.conceptualVerdict || 'Conceptually evaluated',
-            strengths: parsed.strengths || 'Articulated core concept directly.',
-            missingPoints:
-              parsed.missingPoints || 'All primary concepts addressed.',
-            rubricNotes:
-              parsed.rubricNotes ||
-              'Graded by AI on conceptual alignment with the teacher model answer.',
-          },
+          feedback: reviewed.feedback,
         };
       } catch (err: any) {
         console.warn(`Theory evaluation failed on ${modelName}:`, err?.message || err);
@@ -1322,7 +1384,8 @@ Respond strictly in valid JSON format matching the schema.`;
     questionText,
     modelAnswer,
     trimmedAnswer,
-    maxMarks
+    maxMarks,
+    { subject: options.subject, markingProfile }
   );
   return {
     marks: fallback.marks,
@@ -1334,12 +1397,22 @@ Respond strictly in valid JSON format matching the schema.`;
 // Public endpoint for evaluating theory questions via Gemini AI
 app.post('/api/evaluate-theory', async (req, res) => {
   try {
-    const { questionText, modelAnswer, studentAnswer, maxMarks } = req.body || {};
+    const { questionText, modelAnswer, studentAnswer, maxMarks, subject, markingProfile } = req.body || {};
     const result = await evaluateTheoryWithAI(
       String(questionText || ''),
       String(modelAnswer || ''),
       String(studentAnswer || ''),
-      Number(maxMarks) || 5
+      Number(maxMarks) || 5,
+      {
+        subject: String(subject || ''),
+        markingProfile:
+          markingProfile === 'accounting_ca' ||
+          markingProfile === 'language' ||
+          markingProfile === 'science' ||
+          markingProfile === 'general'
+            ? markingProfile
+            : undefined,
+      }
     );
     res.json(result);
   } catch (err: any) {
@@ -3968,22 +4041,26 @@ app.post('/api/tests/:id/submit', async (req, res) => {
         question.questionText,
         modelAnswer,
         theoryText,
-        question.marks
+        question.marks,
+        { subject: test.subject, markingProfile: question.markingProfile }
       );
 
-      totalScore += marks;
-      const status: 'correct' | 'partial' | 'wrong' =
-        marks >= question.marks * 0.85
-          ? 'correct'
-          : marks >= question.marks * 0.4
-          ? 'partial'
-          : 'wrong';
+      const underReview = feedback.reviewStatus === 'under_review';
+      const finalMarks = underReview ? 0 : marks;
+      totalScore += finalMarks;
+      const status: 'correct' | 'partial' | 'wrong' | 'under_review' = underReview
+        ? 'under_review'
+        : marks >= question.marks * 0.85
+        ? 'correct'
+        : marks >= question.marks * 0.4
+        ? 'partial'
+        : 'wrong';
 
       evaluations.push({
         questionId: question.id,
         questionType: 'theory',
         questionText: question.questionText,
-        marksAwarded: marks,
+        marksAwarded: finalMarks,
         maxMarks: question.marks,
         status,
         studentAnswerDisplay: theoryText || '(Blank response)',
@@ -4043,6 +4120,9 @@ app.post('/api/tests/:id/submit', async (req, res) => {
   );
 
   const submittedAt = new Date().toISOString();
+  const pendingReviewEvaluations = evaluations.filter(ev => ev.status === 'under_review');
+  const pendingReviewCount = pendingReviewEvaluations.length;
+  const pendingReviewMarks = pendingReviewEvaluations.reduce((sum, ev) => sum + ev.maxMarks, 0);
   const submission: TestSubmission = {
     id: deterministicId,
     testId: test.id,
@@ -4059,6 +4139,9 @@ app.post('/api/tests/:id/submit', async (req, res) => {
     percentage,
     grade,
     passed,
+    reviewStatus: pendingReviewCount > 0 ? 'provisional' : 'final',
+    pendingReviewCount,
+    pendingReviewMarks,
     accuracyRank: 1,
     competitionScore,
     competitionRank: 1,
@@ -4121,8 +4204,14 @@ app.post('/api/tests/:id/submit', async (req, res) => {
 
   logActivityToFirestore({
     type: 'submission_received',
-    title: `Submission Graded: ${submission.studentName}`,
-    description: `Scored ${submission.totalScore}/${submission.maxScore} (${submission.percentage}% - Grade ${submission.grade}) on "${submission.testTitle}".`,
+    title:
+      pendingReviewCount > 0
+        ? `Teacher Review Needed: ${submission.studentName}`
+        : `Submission Graded: ${submission.studentName}`,
+    description:
+      pendingReviewCount > 0
+        ? `${pendingReviewCount} borderline theory answer(s) need teacher review on "${submission.testTitle}". Provisional score ${submission.totalScore}/${submission.maxScore}.`
+        : `Scored ${submission.totalScore}/${submission.maxScore} (${submission.percentage}% - Grade ${submission.grade}) on "${submission.testTitle}".`,
     userName: submission.studentName,
     testId: test.id,
     testTitle: test.title,
@@ -4161,6 +4250,177 @@ app.get('/api/tests/:id/submissions', async (req, res) => {
   } catch (err: any) {
     res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
       error: err?.message || 'Failed to load submissions.',
+    });
+  }
+});
+
+// Teacher review for a borderline theory answer
+app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+
+  const { id, submissionId } = req.params;
+  const questionId = String(req.body?.questionId || '').trim();
+  const explanation = String(req.body?.explanation || '').trim();
+  const requestedMarks = Number(req.body?.marks);
+
+  if (!questionId || !explanation || !Number.isFinite(requestedMarks)) {
+    return res.status(400).json({ error: 'Question, marks, and explanation are required.' });
+  }
+
+  const test = await findTestInFirestore(id, authResult.idToken);
+  if (!test) {
+    return res.status(404).json({ error: 'Test not found' });
+  }
+  if (!authResult.isAdmin && test.creatorUid !== authResult.decoded.uid) {
+    return res.status(403).json({ error: 'Permission denied to review submissions for this test.' });
+  }
+
+  const cleanSubmissionId = toValidFirestoreId(submissionId, '');
+  if (!cleanSubmissionId) {
+    return res.status(400).json({ error: 'Invalid submission id.' });
+  }
+
+  try {
+    let submission: TestSubmission | null = null;
+    if (hasFirebaseAdminCredentials()) {
+      const snap = await getConnectorFirestoreDb()
+        .collection('tests')
+        .doc(test.id)
+        .collection('submissions')
+        .doc(cleanSubmissionId)
+        .get();
+      if (snap.exists) {
+        submission = { id: snap.id, ...(snap.data() as any) } as TestSubmission;
+      }
+    }
+    if (!submission) {
+      submission = await fsGetDoc<TestSubmission>(
+        `tests/${test.id}/submissions/${cleanSubmissionId}`,
+        authResult.idToken
+      );
+    }
+    if (!submission) {
+      return res.status(404).json({ error: 'Submission not found' });
+    }
+
+    const evaluations = Array.isArray(submission.evaluations) ? [...submission.evaluations] : [];
+    const evaluationIndex = evaluations.findIndex(ev => ev.questionId === questionId);
+    if (evaluationIndex < 0) {
+      return res.status(404).json({ error: 'Question evaluation not found' });
+    }
+
+    const evaluation = evaluations[evaluationIndex];
+    if (evaluation.questionType !== 'theory') {
+      return res.status(400).json({ error: 'Only theory answers can be teacher-reviewed.' });
+    }
+    if (
+      evaluation.status !== 'under_review' &&
+      evaluation.theoryFeedback?.reviewStatus !== 'under_review' &&
+      evaluation.theoryFeedback?.reviewStatus !== 'teacher_reviewed'
+    ) {
+      return res.status(400).json({ error: 'This answer is not waiting for teacher review.' });
+    }
+
+    const teacherMarks = Math.round(Math.min(evaluation.maxMarks, Math.max(0, requestedMarks)) * 10) / 10;
+    const reviewedAt = new Date().toISOString();
+    evaluations[evaluationIndex] = {
+      ...evaluation,
+      marksAwarded: teacherMarks,
+      status:
+        teacherMarks >= evaluation.maxMarks * 0.85
+          ? 'correct'
+          : teacherMarks > 0
+          ? 'partial'
+          : 'wrong',
+      theoryFeedback: {
+        ...(evaluation.theoryFeedback || {
+          conceptMatchPercentage: 0,
+          accuracyScore: 0,
+          conceptualVerdict: 'Teacher reviewed',
+          strengths: '',
+          missingPoints: '',
+          rubricNotes: '',
+        }),
+        reviewStatus: 'teacher_reviewed',
+        teacherMarks,
+        teacherExplanation: explanation.slice(0, 3000),
+        reviewedAt,
+        reviewedBy: authResult.decoded.uid,
+      },
+    };
+
+    const totalScore = Math.round(evaluations.reduce((sum, ev) => sum + (Number(ev.marksAwarded) || 0), 0) * 10) / 10;
+    const maxScore = Number(submission.maxScore) || test.totalMarks || evaluations.reduce((sum, ev) => sum + ev.maxMarks, 0);
+    const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
+    let grade = 'F';
+    if (percentage >= 90) grade = 'A+';
+    else if (percentage >= 80) grade = 'A';
+    else if (percentage >= 70) grade = 'B';
+    else if (percentage >= 60) grade = 'C';
+    else if (percentage >= 50) grade = 'D';
+    const pendingReviewEvaluations = evaluations.filter(ev => ev.status === 'under_review');
+    const pendingReviewCount = pendingReviewEvaluations.length;
+    const pendingReviewMarks = pendingReviewEvaluations.reduce((sum, ev) => sum + ev.maxMarks, 0);
+    const competitionScore = computeCompetitionScore({
+      questions: test.questions || [],
+      evaluations,
+      totalAccuracyScore: totalScore,
+      maxScore,
+      questionAnswerTimes: submission.questionAnswerTimes || {},
+      timeSpentSeconds: submission.timeSpentSeconds || 0,
+      timeLimitMinutes: test.timeLimitMinutes,
+    });
+
+    const updatedSubmission: TestSubmission = {
+      ...submission,
+      id: cleanSubmissionId,
+      testId: test.id,
+      totalScore,
+      maxScore,
+      percentage,
+      grade,
+      passed: percentage >= 50,
+      reviewStatus: pendingReviewCount > 0 ? 'provisional' : 'final',
+      pendingReviewCount,
+      pendingReviewMarks,
+      competitionScore,
+      evaluations,
+    };
+
+    const cleanSubDoc = sanitizeSubmissionDocForRules(
+      updatedSubmission,
+      test.id,
+      cleanSubmissionId,
+      test.creatorUid
+    );
+    if (hasFirebaseAdminCredentials()) {
+      await getConnectorFirestoreDb()
+        .collection('tests')
+        .doc(test.id)
+        .collection('submissions')
+        .doc(cleanSubmissionId)
+        .set(cleanSubDoc);
+    } else {
+      await fsPatchDoc(`tests/${test.id}/submissions/${cleanSubmissionId}`, cleanSubDoc, authResult.idToken);
+    }
+
+    logActivityToFirestore({
+      type: 'submission_received',
+      title: `Teacher Review Completed: ${updatedSubmission.studentName}`,
+      description: `Teacher reviewed a borderline theory answer on "${updatedSubmission.testTitle}". Score is now ${updatedSubmission.totalScore}/${updatedSubmission.maxScore}.`,
+      userName: updatedSubmission.studentName,
+      testId: test.id,
+      testTitle: test.title,
+      score: updatedSubmission.totalScore,
+      maxScore: updatedSubmission.maxScore,
+      grade: updatedSubmission.grade,
+    }).catch(() => {});
+
+    return res.json({ submission: updatedSubmission });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to save teacher review.',
     });
   }
 });

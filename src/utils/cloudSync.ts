@@ -103,6 +103,14 @@ function sanitizeTestForFirestore(test: Test, uid: string): Record<string, any> 
       base.correctBoolean = q.correctBoolean !== false;
     } else {
       base.modelAnswer = String(q.modelAnswer || '').slice(0, 5000);
+      if (
+        q.markingProfile === 'accounting_ca' ||
+        q.markingProfile === 'language' ||
+        q.markingProfile === 'science' ||
+        q.markingProfile === 'general'
+      ) {
+        base.markingProfile = q.markingProfile;
+      }
     }
     return base;
   });
@@ -153,14 +161,46 @@ function sanitizeSubmissionForFirestore(
       correctAnswerDisplay: String(ev.correctAnswerDisplay || ''),
     };
     if (ev.theoryFeedback) {
-      item.theoryFeedback = {
+      item.theoryFeedback = stripUndefined({
         conceptMatchPercentage: Number(ev.theoryFeedback.conceptMatchPercentage) || 0,
         accuracyScore: Number(ev.theoryFeedback.accuracyScore) || 0,
         conceptualVerdict: String(ev.theoryFeedback.conceptualVerdict || ''),
         strengths: String(ev.theoryFeedback.strengths || ''),
         missingPoints: String(ev.theoryFeedback.missingPoints || ''),
         rubricNotes: String(ev.theoryFeedback.rubricNotes || ''),
-      };
+        markingProfile:
+          ev.theoryFeedback.markingProfile === 'accounting_ca' ||
+          ev.theoryFeedback.markingProfile === 'language' ||
+          ev.theoryFeedback.markingProfile === 'science' ||
+          ev.theoryFeedback.markingProfile === 'general'
+            ? ev.theoryFeedback.markingProfile
+            : undefined,
+        confidence:
+          typeof ev.theoryFeedback.confidence === 'number'
+            ? Math.max(0, Math.min(100, ev.theoryFeedback.confidence))
+            : undefined,
+        reviewStatus:
+          ev.theoryFeedback.reviewStatus === 'final' ||
+          ev.theoryFeedback.reviewStatus === 'under_review' ||
+          ev.theoryFeedback.reviewStatus === 'teacher_reviewed'
+            ? ev.theoryFeedback.reviewStatus
+            : undefined,
+        borderlineReason: ev.theoryFeedback.borderlineReason
+          ? String(ev.theoryFeedback.borderlineReason).slice(0, 1000)
+          : undefined,
+        spellingImpact: ev.theoryFeedback.spellingImpact
+          ? String(ev.theoryFeedback.spellingImpact).slice(0, 1000)
+          : undefined,
+        suggestedMarks:
+          typeof ev.theoryFeedback.suggestedMarks === 'number' ? ev.theoryFeedback.suggestedMarks : undefined,
+        teacherMarks:
+          typeof ev.theoryFeedback.teacherMarks === 'number' ? ev.theoryFeedback.teacherMarks : undefined,
+        teacherExplanation: ev.theoryFeedback.teacherExplanation
+          ? String(ev.theoryFeedback.teacherExplanation).slice(0, 3000)
+          : undefined,
+        reviewedAt: ev.theoryFeedback.reviewedAt ? String(ev.theoryFeedback.reviewedAt).slice(0, 64) : undefined,
+        reviewedBy: ev.theoryFeedback.reviewedBy ? String(ev.theoryFeedback.reviewedBy).slice(0, 128) : undefined,
+      });
     }
     return item;
   });
@@ -181,6 +221,11 @@ function sanitizeSubmissionForFirestore(
     percentage: Math.max(0, Math.min(100, Number(sub.percentage) || 0)),
     grade: String(sub.grade || 'F').slice(0, 16),
     passed: Boolean(sub.passed),
+    reviewStatus: sub.reviewStatus === 'provisional' ? 'provisional' : 'final',
+    pendingReviewCount:
+      typeof sub.pendingReviewCount === 'number' ? Math.max(0, Math.min(200, sub.pendingReviewCount)) : 0,
+    pendingReviewMarks:
+      typeof sub.pendingReviewMarks === 'number' ? Math.max(0, Math.min(10000, sub.pendingReviewMarks)) : 0,
     accuracyRank: typeof sub.accuracyRank === 'number' ? Math.max(1, Math.min(10000, sub.accuracyRank)) : undefined,
     competitionScore:
       typeof sub.competitionScore === 'number' ? Math.max(0, Math.min(10000000, sub.competitionScore)) : undefined,
@@ -215,7 +260,7 @@ function encodeSubmissionCompact(sub: TestSubmission): string {
         ev.questionText || '',
         ev.marksAwarded,
         ev.maxMarks,
-        ev.status === 'correct' ? 2 : ev.status === 'partial' ? 1 : 0,
+        ev.status === 'correct' ? 2 : ev.status === 'partial' ? 1 : ev.status === 'under_review' ? 3 : 0,
         ev.studentAnswerDisplay || '',
         ev.correctAnswerDisplay || '',
         ev.theoryFeedback
@@ -226,6 +271,16 @@ function encodeSubmissionCompact(sub: TestSubmission): string {
               ev.theoryFeedback.strengths || '',
               ev.theoryFeedback.missingPoints || '',
               ev.theoryFeedback.rubricNotes || '',
+              ev.theoryFeedback.markingProfile || '',
+              ev.theoryFeedback.confidence ?? null,
+              ev.theoryFeedback.reviewStatus || '',
+              ev.theoryFeedback.borderlineReason || '',
+              ev.theoryFeedback.spellingImpact || '',
+              ev.theoryFeedback.suggestedMarks ?? null,
+              ev.theoryFeedback.teacherMarks ?? null,
+              ev.theoryFeedback.teacherExplanation || '',
+              ev.theoryFeedback.reviewedAt || '',
+              ev.theoryFeedback.reviewedBy || '',
             ]
           : null,
       ]),
@@ -233,6 +288,9 @@ function encodeSubmissionCompact(sub: TestSubmission): string {
       sub.studentAvatarEmoji || '🧑',
       sub.competitionScore ?? null,
       sub.tabSwitchCount ?? 0,
+      sub.reviewStatus || 'final',
+      sub.pendingReviewCount ?? 0,
+      sub.pendingReviewMarks ?? 0,
     ],
   };
   return JSON.stringify(compact);
@@ -264,6 +322,9 @@ function decodeSubmissionCompact(rawObj: any): TestSubmission | null {
         studentAvatarEmoji,
         competitionScore,
         tabSwitchCount,
+        reviewStatus,
+        pendingReviewCount,
+        pendingReviewMarks,
       ] = rawObj.s;
 
       const evaluations: QuestionEvaluation[] = Array.isArray(rawEvals)
@@ -280,6 +341,22 @@ function decodeSubmissionCompact(rawObj: any): TestSubmission | null {
                 strengths: String(tfRaw[3] || ''),
                 missingPoints: String(tfRaw[4] || ''),
                 rubricNotes: String(tfRaw[5] || ''),
+                markingProfile:
+                  tfRaw[6] === 'accounting_ca' || tfRaw[6] === 'language' || tfRaw[6] === 'science' || tfRaw[6] === 'general'
+                    ? tfRaw[6]
+                    : undefined,
+                confidence: typeof tfRaw[7] === 'number' ? tfRaw[7] : undefined,
+                reviewStatus:
+                  tfRaw[8] === 'final' || tfRaw[8] === 'under_review' || tfRaw[8] === 'teacher_reviewed'
+                    ? tfRaw[8]
+                    : undefined,
+                borderlineReason: String(tfRaw[9] || '') || undefined,
+                spellingImpact: String(tfRaw[10] || '') || undefined,
+                suggestedMarks: typeof tfRaw[11] === 'number' ? tfRaw[11] : undefined,
+                teacherMarks: typeof tfRaw[12] === 'number' ? tfRaw[12] : undefined,
+                teacherExplanation: String(tfRaw[13] || '') || undefined,
+                reviewedAt: String(tfRaw[14] || '') || undefined,
+                reviewedBy: String(tfRaw[15] || '') || undefined,
               };
             }
             return {
@@ -288,7 +365,14 @@ function decodeSubmissionCompact(rawObj: any): TestSubmission | null {
               questionText: String(re[2] || ''),
               marksAwarded: Number(re[3]) || 0,
               maxMarks: Number(re[4]) || 1,
-              status: statusNum === 2 ? 'correct' : statusNum === 1 ? 'partial' : 'wrong',
+              status:
+                statusNum === 2
+                  ? 'correct'
+                  : statusNum === 1
+                  ? 'partial'
+                  : statusNum === 3
+                  ? 'under_review'
+                  : 'wrong',
               studentAnswerDisplay: String(re[6] || ''),
               correctAnswerDisplay: String(re[7] || ''),
               ...(theoryFeedback ? { theoryFeedback } : {}),
@@ -312,6 +396,9 @@ function decodeSubmissionCompact(rawObj: any): TestSubmission | null {
         percentage: Number(percentage) || 0,
         grade: String(grade || 'F'),
         passed: Boolean(passedBit),
+        reviewStatus: reviewStatus === 'provisional' ? 'provisional' : 'final',
+        pendingReviewCount: Number(pendingReviewCount) || 0,
+        pendingReviewMarks: Number(pendingReviewMarks) || 0,
         ...(typeof competitionScore === 'number' ? { competitionScore } : {}),
         tabSwitchCount: Number(tabSwitchCount) || 0,
         evaluations,

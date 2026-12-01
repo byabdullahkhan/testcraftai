@@ -26,6 +26,8 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
   const wrongQuestions = submission.evaluations.filter((e) => e.status === 'wrong');
   const partialQuestions = submission.evaluations.filter((e) => e.status === 'partial');
   const correctQuestions = submission.evaluations.filter((e) => e.status === 'correct');
+  const underReviewQuestions = submission.evaluations.filter((e) => e.status === 'under_review');
+  const isProvisional = submission.reviewStatus === 'provisional' || underReviewQuestions.length > 0;
 
   const handleDownloadResult = () => {
     downloadSubmissionAsImage(submission);
@@ -105,8 +107,12 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
 
             <div>
               <div className="flex items-center justify-center sm:justify-start gap-2 mb-1.5 text-xs font-bold">
-                <span className={submission.passed ? 'text-emerald-700' : 'text-rose-700'}>
-                  {submission.passed ? 'Assessment Passed' : 'Needs Review & Practice'}
+                <span className={isProvisional ? 'text-amber-700' : submission.passed ? 'text-emerald-700' : 'text-rose-700'}>
+                  {isProvisional
+                    ? 'Provisional Result — Teacher Review Pending'
+                    : submission.passed
+                    ? 'Assessment Passed'
+                    : 'Needs Review & Practice'}
                 </span>
                 <span className="text-slate-300" aria-hidden="true">·</span>
                 <span className="text-slate-500 font-normal">Passing mark: 50%</span>
@@ -129,6 +135,13 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                   </>
                 ) : null}
               </p>
+              {isProvisional && (
+                <p className="text-xs font-bold text-amber-700 mt-2 inline-flex items-center gap-1.5 font-mono tabular-nums">
+                  <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                  {underReviewQuestions.length} answer{underReviewQuestions.length === 1 ? '' : 's'} under review by teacher
+                  {submission.pendingReviewMarks ? ` · ${submission.pendingReviewMarks} marks pending` : ''}
+                </p>
+              )}
               {(submission.tabSwitchCount || 0) > 0 && (
                 <p className="text-xs font-bold text-rose-700 mt-2 inline-flex items-center gap-1.5 font-mono tabular-nums">
                   <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
@@ -139,7 +152,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
           </div>
 
           {/* Segmented Stat Bar */}
-          <div className="grid grid-cols-3 divide-x divide-slate-200 bg-white border border-slate-200 rounded-xl w-full md:w-auto tabular-nums overflow-hidden shrink-0">
+          <div className={`grid ${isProvisional ? 'grid-cols-4' : 'grid-cols-3'} divide-x divide-slate-200 bg-white border border-slate-200 rounded-xl w-full md:w-auto tabular-nums overflow-hidden shrink-0`}>
             <div className="px-4 py-3 text-center">
               <span className="text-[11px] text-emerald-700 font-bold block">Correct</span>
               <span className="text-xl font-extrabold text-emerald-700 font-mono">
@@ -158,6 +171,14 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                 {wrongQuestions.length}
               </span>
             </div>
+            {isProvisional && (
+              <div className="px-4 py-3 text-center">
+                <span className="text-[11px] text-amber-700 font-bold block">Under Review</span>
+                <span className="text-xl font-extrabold text-amber-700 font-mono">
+                  {underReviewQuestions.length}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -202,13 +223,16 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
             const isCorrect = evalItem.status === 'correct';
             const isPartial = evalItem.status === 'partial';
             const isWrong = evalItem.status === 'wrong';
+            const isUnderReview = evalItem.status === 'under_review';
 
             return (
               <div
                 key={evalItem.questionId}
                 id={`report-item-${qIndex + 1}`}
                 className={`rounded-2xl p-6 sm:p-7 border transition-colors bg-white ${
-                  isCorrect
+                  isUnderReview
+                    ? 'border-amber-300'
+                    : isCorrect
                     ? 'border-slate-200'
                     : isPartial
                     ? 'border-amber-200'
@@ -220,7 +244,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                   <div className="flex flex-wrap items-center gap-2.5 text-xs">
                     <span
                       className={`w-7 h-7 rounded-lg text-white flex items-center justify-center font-extrabold font-mono tabular-nums ${
-                        isWrong ? 'bg-rose-600' : isCorrect ? 'bg-emerald-600' : 'bg-amber-600'
+                        isUnderReview ? 'bg-amber-600' : isWrong ? 'bg-rose-600' : isCorrect ? 'bg-emerald-600' : 'bg-amber-600'
                       }`}
                     >
                       Q{qIndex + 1}
@@ -228,17 +252,26 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
 
                     <span
                       className={`font-bold flex items-center gap-1 ${
-                        isCorrect
+                        isUnderReview
+                          ? 'text-amber-700'
+                          : isCorrect
                           ? 'text-emerald-700'
                           : isPartial
                           ? 'text-amber-700'
                           : 'text-rose-700'
                       }`}
                     >
+                      {isUnderReview && <AlertTriangle className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />}
                       {isCorrect && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />}
                       {isPartial && <AlertTriangle className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />}
                       {isWrong && <XCircle className="w-3.5 h-3.5 text-rose-600" aria-hidden="true" />}
-                      {isCorrect ? 'Correct' : isPartial ? 'Partial Credit' : 'Incorrect'}
+                      {isUnderReview
+                        ? 'Under review by teacher'
+                        : isCorrect
+                        ? 'Correct'
+                        : isPartial
+                        ? 'Partial Credit'
+                        : 'Incorrect'}
                     </span>
 
                     <span aria-hidden="true" className="text-slate-300">·</span>
@@ -254,14 +287,16 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                   <span className="font-bold text-sm font-mono text-slate-900 tabular-nums">
                     <strong
                       className={
-                        isCorrect
+                        isUnderReview
+                          ? 'text-amber-700'
+                          : isCorrect
                           ? 'text-emerald-700'
                           : isPartial
                           ? 'text-amber-700'
                           : 'text-rose-700'
                       }
                     >
-                      {evalItem.marksAwarded}
+                      {isUnderReview ? 'Pending' : evalItem.marksAwarded}
                     </strong>{' '}
                     / {evalItem.maxMarks} Marks
                   </span>
@@ -276,7 +311,9 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                 <div className="grid grid-cols-1 gap-3">
                   <div
                     className={`p-4 rounded-xl border ${
-                      isCorrect
+                      isUnderReview
+                        ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                        : isCorrect
                         ? 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
                         : isPartial
                         ? 'bg-amber-50/60 border-amber-200 text-amber-950'
@@ -285,21 +322,27 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                   >
                     <span
                       className={`text-xs font-bold flex items-center gap-1.5 mb-1 ${
-                        isCorrect
+                        isUnderReview
+                          ? 'text-amber-700'
+                          : isCorrect
                           ? 'text-emerald-700'
                           : isPartial
                           ? 'text-amber-700'
                           : 'text-rose-700'
                       }`}
                     >
-                      {isCorrect ? (
+                      {isUnderReview ? (
+                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : isCorrect ? (
                         <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                       ) : isPartial ? (
                         <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
                       ) : (
                         <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
-                      {isCorrect
+                      {isUnderReview
+                        ? 'Your Answer (Under review by teacher)'
+                        : isCorrect
                         ? 'Your Answer (Correct)'
                         : isPartial
                         ? 'Your Answer (Partial)'
@@ -310,8 +353,20 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                     </p>
                   </div>
 
+                  {isUnderReview && (
+                    <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 text-amber-950">
+                      <span className="text-xs font-bold text-amber-800 flex items-center gap-1.5 mb-1">
+                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                        Under review by teacher
+                      </span>
+                      <p className="font-semibold text-sm sm:text-base leading-relaxed">
+                        This borderline theory answer is waiting for teacher review. Marks and explanation will appear here after the teacher confirms them.
+                      </p>
+                    </div>
+                  )}
+
                   {/* Correct Answer Box */}
-                  {(!isCorrect || evalItem.questionType === 'theory') && (
+                  {!isUnderReview && (!isCorrect || evalItem.questionType === 'theory') && (
                     <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 text-emerald-950">
                       <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5 mb-1">
                         <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -329,7 +384,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                 </div>
 
                 {/* AI Theory Conceptual Evaluation Box */}
-                {evalItem.theoryFeedback && (
+                {!isUnderReview && evalItem.theoryFeedback && (
                   <div className="mt-4 p-4 sm:p-5 rounded-xl bg-[#F8FAFC] border border-slate-200 text-xs sm:text-sm">
                     <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-200">
                       <div className="flex items-center gap-1.5 font-bold text-slate-900 text-sm">
@@ -357,6 +412,12 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                             <span>{evalItem.theoryFeedback.missingPoints}</span>
                           </div>
                         )}
+                      {evalItem.theoryFeedback.teacherExplanation && (
+                        <div>
+                          <strong className="text-blue-800">Teacher Explanation: </strong>
+                          <span>{evalItem.theoryFeedback.teacherExplanation}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

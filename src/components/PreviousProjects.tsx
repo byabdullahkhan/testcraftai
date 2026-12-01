@@ -32,6 +32,7 @@ import {
   TestSubmission,
   Question,
   QuestionType,
+  TheoryMarkingProfile,
 } from '../types';
 import { getStudentShareUrl } from '../utils/urlHelper';
 import { apiService } from '../services/apiService';
@@ -83,6 +84,9 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
 
   const [submissions, setSubmissions] = useState<TestSubmission[]>([]);
   const [selectedSubmission, setSelectedSubmission] = useState<TestSubmission | null>(null);
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, { marks: string; explanation: string }>>({});
+  const [savingReviewKey, setSavingReviewKey] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   const [loadingTests, setLoadingTests] = useState(true);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
@@ -153,6 +157,39 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
         console.error(err);
         if (!silent) setLoadingSubmissions(false);
       });
+  };
+
+  const handleSaveTheoryReview = async (submission: TestSubmission, questionId: string) => {
+    if (!selectedTestId) return;
+    const key = `${submission.id}:${questionId}`;
+    const draft = reviewDrafts[key] || { marks: '', explanation: '' };
+    const marks = Number(draft.marks);
+    if (!Number.isFinite(marks) || !draft.explanation.trim()) {
+      setReviewError('Enter teacher marks and an explanation before saving the review.');
+      return;
+    }
+    setSavingReviewKey(key);
+    setReviewError(null);
+    try {
+      const updated = await apiService.reviewTheorySubmission(
+        selectedTestId,
+        submission.id,
+        questionId,
+        marks,
+        draft.explanation.trim()
+      );
+      setSubmissions(prev => prev.map(sub => (sub.id === updated.id ? updated : sub)));
+      setSelectedSubmission(updated);
+      setReviewDrafts(prev => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    } catch (err: any) {
+      setReviewError(err?.message || 'Teacher review could not be saved.');
+    } finally {
+      setSavingReviewKey(null);
+    }
   };
 
   // Fetch and live-sync submissions when a project is opened
@@ -852,11 +889,21 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                                 {' '}· {sub.tabSwitchCount} tab switch{sub.tabSwitchCount === 1 ? '' : 'es'}
                               </span>
                             )}
+                            {(sub.pendingReviewCount || 0) > 0 && (
+                              <span className="text-amber-700 font-bold">
+                                {' '}· Review needed ({sub.pendingReviewCount})
+                              </span>
+                            )}
                           </p>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-3">
+                        {(sub.pendingReviewCount || 0) > 0 && (
+                          <span className="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-800 border border-amber-200 font-extrabold text-xs">
+                            Teacher review needed
+                          </span>
+                        )}
                         <span className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white font-extrabold text-xs sm:text-sm font-mono tabular-nums">
                           {sub.totalScore} / {sub.maxScore} Marks
                         </span>
@@ -910,6 +957,15 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                           </span>
                         </>
                       )}
+                      {(selectedSubmission.pendingReviewCount || 0) > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 font-bold text-amber-700">
+                            <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                            Provisional — {selectedSubmission.pendingReviewCount} review pending
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
 
@@ -929,12 +985,20 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   {selectedSubmission.evaluations.map((ev, idx) => {
                     const isCorrect = ev.status === 'correct';
                     const isPartial = ev.status === 'partial';
+                    const isUnderReview = ev.status === 'under_review';
+                    const reviewKey = `${selectedSubmission.id}:${ev.questionId}`;
+                    const reviewDraft = reviewDrafts[reviewKey] || {
+                      marks: String(ev.theoryFeedback?.suggestedMarks ?? ''),
+                      explanation: '',
+                    };
 
                     return (
                       <div
                         key={ev.questionId || idx}
                         className={`p-5 rounded-xl border bg-white ${
-                          isCorrect
+                          isUnderReview
+                            ? 'border-amber-300'
+                            : isCorrect
                             ? 'border-slate-200'
                             : isPartial
                             ? 'border-amber-200'
@@ -949,14 +1013,20 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             <span aria-hidden="true" className="text-slate-300">·</span>
                             <span
                               className={`font-bold inline-flex items-center gap-1 ${
-                                isCorrect
+                                isUnderReview
+                                  ? 'text-amber-700'
+                                  : isCorrect
                                   ? 'text-emerald-700'
                                   : isPartial
                                   ? 'text-amber-700'
                                   : 'text-rose-700'
                               }`}
                             >
-                              {isCorrect ? (
+                              {isUnderReview ? (
+                                <>
+                                  <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" /> Teacher review needed
+                                </>
+                              ) : isCorrect ? (
                                 <>
                                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> Right
                                 </>
@@ -973,7 +1043,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                           </div>
 
                           <span className="text-xs font-extrabold font-mono text-slate-700 tabular-nums">
-                            {ev.marksAwarded} / {ev.maxMarks} Marks
+                            {isUnderReview ? 'Pending' : ev.marksAwarded} / {ev.maxMarks} Marks
                           </span>
                         </div>
 
@@ -984,7 +1054,9 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                           <div
                             className={`p-3 rounded-xl border ${
-                              isCorrect
+                              isUnderReview
+                                ? 'bg-amber-50/70 border-amber-200'
+                                : isCorrect
                                 ? 'bg-emerald-50/60 border-emerald-200'
                                 : isPartial
                                 ? 'bg-amber-50/60 border-amber-200'
@@ -1008,6 +1080,76 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             </span>
                           </div>
                         </div>
+
+                        {ev.theoryFeedback?.teacherExplanation && (
+                          <div className="mt-3 p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-950">
+                            <span className="font-bold block mb-1">Teacher explanation:</span>
+                            <span>{ev.theoryFeedback.teacherExplanation}</span>
+                          </div>
+                        )}
+
+                        {isUnderReview && (
+                          <div className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
+                            <div className="text-xs text-amber-950 leading-relaxed">
+                              <span className="font-extrabold block mb-1">Borderline theory answer — teacher review required</span>
+                              <span>
+                                AI suggested {ev.theoryFeedback?.suggestedMarks ?? '—'} / {ev.maxMarks} marks
+                                {typeof ev.theoryFeedback?.confidence === 'number'
+                                  ? ` with ${ev.theoryFeedback.confidence}% confidence.`
+                                  : '.'}
+                              </span>
+                              {ev.theoryFeedback?.borderlineReason && (
+                                <span className="block mt-1">{ev.theoryFeedback.borderlineReason}</span>
+                              )}
+                              {ev.theoryFeedback?.spellingImpact && (
+                                <span className="block mt-1">Spelling/language impact: {ev.theoryFeedback.spellingImpact}</span>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-[140px_1fr] gap-3">
+                              <label className="text-xs font-bold text-slate-700">
+                                Teacher marks
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={ev.maxMarks}
+                                  step={0.5}
+                                  value={reviewDraft.marks}
+                                  onChange={e =>
+                                    setReviewDrafts(prev => ({
+                                      ...prev,
+                                      [reviewKey]: { ...reviewDraft, marks: e.target.value },
+                                    }))
+                                  }
+                                  className="mt-1 w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-blue-700"
+                                />
+                              </label>
+                              <label className="text-xs font-bold text-slate-700">
+                                Manual explanation
+                                <textarea
+                                  rows={3}
+                                  value={reviewDraft.explanation}
+                                  onChange={e =>
+                                    setReviewDrafts(prev => ({
+                                      ...prev,
+                                      [reviewKey]: { ...reviewDraft, explanation: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Explain why these marks are correct for the student."
+                                  className="mt-1 w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-blue-700"
+                                />
+                              </label>
+                            </div>
+                            {reviewError && <p className="text-xs font-bold text-rose-700">{reviewError}</p>}
+                            <button
+                              type="button"
+                              disabled={savingReviewKey === reviewKey}
+                              onClick={() => handleSaveTheoryReview(selectedSubmission, ev.questionId)}
+                              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white transition-colors cursor-pointer"
+                            >
+                              {savingReviewKey === reviewKey ? 'Saving review...' : 'Save teacher review'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1434,6 +1576,28 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                           }
                           className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 outline-none focus:border-blue-700"
                         />
+                        <label className="block text-xs font-bold text-slate-600 mt-3">
+                          Theory marking profile
+                          <select
+                            value={q.markingProfile || 'auto'}
+                            onChange={e =>
+                              handleUpdateQuestion(q.id, item => ({
+                                ...item,
+                                markingProfile:
+                                  e.target.value === 'auto'
+                                    ? undefined
+                                    : (e.target.value as TheoryMarkingProfile),
+                              }))
+                            }
+                            className="mt-1 w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 outline-none focus:border-blue-700"
+                          >
+                            <option value="auto">Auto from subject/question</option>
+                            <option value="accounting_ca">CA / Accounting — spelling low weight</option>
+                            <option value="language">English / Language — spelling & grammar count more</option>
+                            <option value="science">Science / Maths — terms, units & precision count</option>
+                            <option value="general">General — balanced</option>
+                          </select>
+                        </label>
                       </div>
                     )}
                   </div>
