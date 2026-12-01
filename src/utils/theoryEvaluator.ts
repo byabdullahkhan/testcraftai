@@ -11,7 +11,7 @@ export function inferTheoryMarkingProfile(
   modelAnswer = '',
   explicitProfile?: TheoryMarkingProfile
 ): TheoryMarkingProfile {
-  if (explicitProfile) return explicitProfile;
+  void explicitProfile;
   const haystack = `${subject} ${questionText} ${modelAnswer}`.toLowerCase();
   if (
     /\b(ca|caf|prc|foa|dsr|accounting|accountancy|audit|tax|finance|financial|ledger|trial balance|depreciation|inventory|accrual|prepayment|bank reconciliation|financial statements?)\b/.test(

@@ -35,7 +35,6 @@ import {
   QuestionType,
   Test,
   DocumentAnalysisResult,
-  TheoryMarkingProfile,
 } from '../types';
 import { AutoExpandingTextarea } from './AutoExpandingTextarea';
 import { getStudentShareUrl } from '../utils/urlHelper';
@@ -1914,27 +1913,9 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                           minRows={3}
                         />
 
-                        <label className="block text-xs font-semibold text-slate-600 mt-3">
-                          Theory marking profile
-                          <select
-                            value={question.markingProfile || 'auto'}
-                            onChange={(e) =>
-                              handleUpdateQuestion(qIndex, {
-                                markingProfile:
-                                  e.target.value === 'auto'
-                                    ? undefined
-                                    : (e.target.value as TheoryMarkingProfile),
-                              })
-                            }
-                            className="mt-1 w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-800 outline-none focus:border-blue-700"
-                          >
-                            <option value="auto">Auto from subject/question</option>
-                            <option value="accounting_ca">CA / Accounting — spelling low weight</option>
-                            <option value="language">English / Language — spelling & grammar count more</option>
-                            <option value="science">Science / Maths — terms, units & precision count</option>
-                            <option value="general">General — balanced</option>
-                          </select>
-                        </label>
+                        <p className="text-xs text-slate-500 mt-2">
+                          Marking profile is analyzed automatically from the subject, question, and model answer.
+                        </p>
 
                         <p className="text-xs text-slate-500 mt-2">
                           Students receive full conceptual credit when their explanation expresses these core ideas using their own wording.
