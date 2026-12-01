@@ -413,6 +413,11 @@ export const TestTaker: React.FC<TestTakerProps> = ({
       );
 
       if (checkData.hasAttempted) {
+        if (checkData.submissionId && onViewPriorResult) {
+          onViewPriorResult(checkData.submissionId);
+          setCheckingStudent(false);
+          return;
+        }
         setAlreadyAttemptedError({
           hasAttempted: true,
           submissionId: checkData.submissionId || '',

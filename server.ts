@@ -3444,10 +3444,40 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
     return res.json({ hasAttempted: false });
   }
 
-  const attemptId = getDeterministicAttemptId(test.id, name, rollNo);
-  const existing = await fsGetDoc<TestSubmission>(
-    `tests/${test.id}/submissions/${attemptId}`
-  ).catch(() => null);
+  const candidateIds = Array.from(
+    new Set(
+      [
+        getDeterministicAttemptId(test.id, name, rollNo),
+        name ? getDeterministicAttemptId(test.id, name, '') : '',
+      ]
+        .filter(Boolean)
+        .flatMap(id => [id, id.replace(/-/g, '_'), id.replace(/_/g, '-')])
+    )
+  );
+
+  const findByCandidateId = async (): Promise<TestSubmission | null> => {
+    if (hasFirebaseAdminCredentials()) {
+      for (const candidateId of candidateIds) {
+        const snap = await getConnectorFirestoreDb()
+          .collection('tests')
+          .doc(test.id)
+          .collection('submissions')
+          .doc(candidateId)
+          .get()
+          .catch(() => null);
+        if (snap?.exists) return { ...(snap.data() as any), id: snap.id } as TestSubmission;
+      }
+    }
+    for (const candidateId of candidateIds) {
+      const existing = await fsGetDoc<TestSubmission>(
+        `tests/${test.id}/submissions/${candidateId}`
+      ).catch(() => null);
+      if (existing) return existing;
+    }
+    return null;
+  };
+
+  const existing = await findByCandidateId();
   if (existing) {
     return res.json({
       hasAttempted: true,
@@ -3456,16 +3486,37 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
     });
   }
 
-  if (rollNo && name) {
-    const nameOnlyId = getDeterministicAttemptId(test.id, name, '');
-    const nameExisting = await fsGetDoc<TestSubmission>(
-      `tests/${test.id}/submissions/${nameOnlyId}`
-    ).catch(() => null);
-    if (nameExisting) {
+  if (name && hasFirebaseAdminCredentials()) {
+    const normalizedName = name.trim().toLowerCase();
+    const normalizedRoll = rollNo.trim().toLowerCase();
+    const snap = await getConnectorFirestoreDb()
+      .collection('tests')
+      .doc(test.id)
+      .collection('submissions')
+      .get()
+      .catch(() => null);
+    const matches = (snap?.docs || [])
+      .map(doc => ({ ...(doc.data() as any), id: doc.id }) as TestSubmission)
+      .filter(sub => {
+        const sameName = String(sub.studentName || '').trim().toLowerCase() === normalizedName;
+        const sameRoll =
+          normalizedRoll &&
+          String(sub.studentIdentifier || '').trim().toLowerCase() === normalizedRoll;
+        return sameName || sameRoll;
+      })
+      .sort((a, b) => Date.parse(b.submittedAt || '') - Date.parse(a.submittedAt || ''));
+    const preferred =
+      matches.find(
+        sub =>
+          String(sub.studentName || '').trim().toLowerCase() === normalizedName &&
+          (!normalizedRoll ||
+            String(sub.studentIdentifier || '').trim().toLowerCase() === normalizedRoll)
+      ) || matches[0];
+    if (preferred) {
       return res.json({
         hasAttempted: true,
-        submissionId: nameExisting.id,
-        submittedAt: nameExisting.submittedAt,
+        submissionId: preferred.id,
+        submittedAt: preferred.submittedAt,
       });
     }
   }
