@@ -176,6 +176,34 @@ async function requireAuthenticatedUser(req: express.Request, res: express.Respo
   return { idToken, decoded, isAdmin };
 }
 
+const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function rateLimit(
+  keyPrefix: string,
+  limit: number,
+  windowMs: number
+): express.RequestHandler {
+  return (req, res, next) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const key = `${keyPrefix}:${ip}`;
+    const now = Date.now();
+    const bucket = rateLimitBuckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      rateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    bucket.count += 1;
+    if (bucket.count > limit) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Too many requests. Please wait a little and try again.',
+      });
+    }
+    return next();
+  };
+}
+
 // Allowed CORS origins (supports production domain, GitHub Pages, Cloud Run & localhost)
 const ALLOWED_ORIGIN_PATTERNS = [
   /^https?:\/\/(www\.)?testcraftai\.online$/i,
@@ -1395,7 +1423,7 @@ Respond strictly in valid JSON format matching the schema.`;
 }
 
 // Public endpoint for evaluating theory questions via Gemini AI
-app.post('/api/evaluate-theory', async (req, res) => {
+app.post('/api/evaluate-theory', rateLimit('evaluate-theory', 240, 10 * 60 * 1000), async (req, res) => {
   try {
     const { questionText, modelAnswer, studentAnswer, maxMarks, subject, markingProfile } = req.body || {};
     const result = await evaluateTheoryWithAI(
@@ -1421,7 +1449,7 @@ app.post('/api/evaluate-theory', async (req, res) => {
 });
 
 // Public endpoint: Analyze student name via Gemini AI to determine gender & avatar emoji
-app.post('/api/analyze-student-name', async (req, res) => {
+app.post('/api/analyze-student-name', rateLimit('analyze-student-name', 240, 10 * 60 * 1000), async (req, res) => {
   const rawName = String(req.body?.name || '').trim().slice(0, 120);
   if (!rawName) {
     return res.json({ gender: 'neutral', avatarEmoji: '🧑' });
@@ -2017,7 +2045,9 @@ async function extractPdfTextWithPdfJs(buffer: Buffer): Promise<string> {
 }
 
 // Endpoint: Deeply analyze ANY uploaded document or image word-by-word via Gemini AI
-app.post('/api/generate-test-from-document', async (req, res) => {
+app.post('/api/generate-test-from-document', rateLimit('generate-test-from-document', 30, 60 * 60 * 1000), async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
   try {
     const body = req.body || {};
     const fileName = typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 200) : 'uploaded-document';
@@ -3974,7 +4004,7 @@ async function createSubmissionDoc(testId: string, submissionId: string, cleanSu
   await fsCreateDoc(`tests/${testId}/submissions`, submissionId, cleanSubDoc);
 }
 
-app.post('/api/tests/:id/submit', async (req, res) => {
+app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000), async (req, res) => {
   const { id } = req.params;
   const test = await findTestInFirestore(id);
 
@@ -4594,9 +4624,174 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
   }
 });
 
+async function regradeSubmissionFromAnswers(
+  test: Test,
+  submission: TestSubmission,
+  answers: any,
+  deterministicId: string
+): Promise<TestSubmission> {
+  const studentAnswersMap = new Map<string, any>();
+  if (Array.isArray(answers)) {
+    answers.forEach((ans: any) => {
+      if (ans?.questionId) studentAnswersMap.set(ans.questionId, ans);
+    });
+  } else if (answers && typeof answers === 'object') {
+    Object.entries(answers).forEach(([qId, val]: [string, any]) => {
+      if (typeof val === 'object' && val !== null && !Array.isArray(val)) {
+        studentAnswersMap.set(qId, { questionId: qId, ...val });
+      } else if (Array.isArray(val)) {
+        studentAnswersMap.set(qId, { questionId: qId, selectedOptionIds: val });
+      } else if (typeof val === 'boolean') {
+        studentAnswersMap.set(qId, { questionId: qId, selectedBoolean: val });
+      } else if (typeof val === 'string') {
+        studentAnswersMap.set(qId, { questionId: qId, theoryAnswer: val });
+      }
+    });
+  }
+
+  const evaluations: QuestionEvaluation[] = [];
+  let totalScore = 0;
+  for (const question of test.questions || []) {
+    const studentAns = studentAnswersMap.get(question.id);
+    if (question.type === 'mcq') {
+      const selectedIds: string[] = Array.isArray(studentAns?.selectedOptionIds)
+        ? studentAns.selectedOptionIds.map(String)
+        : [];
+      const correctIds: string[] = question.correctOptionIds || [];
+      const optionsMap = new Map(
+        (question.options || []).map((o, idx) => [
+          o.id,
+          `Option ${String.fromCharCode(65 + idx)} — ${o.text}`,
+        ])
+      );
+      let marksAwarded = 0;
+      let status: 'correct' | 'partial' | 'wrong' = 'wrong';
+      if (correctIds.length === 1) {
+        if (selectedIds.length === 1 && selectedIds[0] === correctIds[0]) {
+          marksAwarded = question.marks;
+          status = 'correct';
+        }
+      } else if (correctIds.length > 1) {
+        const correctSelected = selectedIds.filter(oid => correctIds.includes(oid)).length;
+        const incorrectSelected = selectedIds.filter(oid => !correctIds.includes(oid)).length;
+        if (correctSelected === correctIds.length && incorrectSelected === 0) {
+          marksAwarded = question.marks;
+          status = 'correct';
+        } else if (
+          correctSelected > 0 &&
+          incorrectSelected <= 1 &&
+          question.partialMarkingRule === 'half'
+        ) {
+          marksAwarded = Math.round(question.marks * 0.5 * 10) / 10;
+          status = 'partial';
+        }
+      }
+      totalScore += marksAwarded;
+      evaluations.push({
+        questionId: question.id,
+        questionType: 'mcq',
+        questionText: question.questionText,
+        marksAwarded,
+        maxMarks: question.marks,
+        status,
+        studentAnswerDisplay:
+          selectedIds.map(oid => optionsMap.get(oid) || oid).join(', ') || 'No option selected',
+        correctAnswerDisplay: correctIds.map(oid => optionsMap.get(oid) || oid).join(', '),
+      });
+    } else if (question.type === 'true_false') {
+      const selectedBool = studentAns?.selectedBoolean;
+      const correctBool = question.correctBoolean;
+      const marksAwarded = selectedBool === correctBool ? question.marks : 0;
+      totalScore += marksAwarded;
+      evaluations.push({
+        questionId: question.id,
+        questionType: 'true_false',
+        questionText: question.questionText,
+        marksAwarded,
+        maxMarks: question.marks,
+        status: marksAwarded > 0 ? 'correct' : 'wrong',
+        studentAnswerDisplay:
+          selectedBool === true ? 'True' : selectedBool === false ? 'False' : 'No answer',
+        correctAnswerDisplay: correctBool === true ? 'True' : 'False',
+      });
+    } else if (question.type === 'theory') {
+      const theoryText = String(studentAns?.theoryAnswer || '');
+      const { marks, feedback } = await evaluateTheoryWithAI(
+        question.questionText,
+        question.modelAnswer || '',
+        theoryText,
+        question.marks,
+        { subject: test.subject, markingProfile: question.markingProfile }
+      );
+      const underReview = feedback.reviewStatus === 'under_review';
+      const finalMarks = underReview ? 0 : marks;
+      totalScore += finalMarks;
+      evaluations.push({
+        questionId: question.id,
+        questionType: 'theory',
+        questionText: question.questionText,
+        marksAwarded: finalMarks,
+        maxMarks: question.marks,
+        status: underReview
+          ? 'under_review'
+          : marks >= question.marks * 0.85
+          ? 'correct'
+          : marks > 0
+          ? 'partial'
+          : 'wrong',
+        studentAnswerDisplay: theoryText || '(Blank response)',
+        correctAnswerDisplay: question.modelAnswer || '',
+        theoryFeedback: feedback,
+      });
+    }
+  }
+
+  const maxScore = test.totalMarks || evaluations.reduce((sum, ev) => sum + ev.maxMarks, 0) || 1;
+  const roundedScore = Math.round(totalScore * 10) / 10;
+  const percentage = Math.round((roundedScore / maxScore) * 100);
+  let grade = 'F';
+  if (percentage >= 90) grade = 'A+';
+  else if (percentage >= 80) grade = 'A';
+  else if (percentage >= 70) grade = 'B';
+  else if (percentage >= 60) grade = 'C';
+  else if (percentage >= 50) grade = 'D';
+  const pendingReviewEvaluations = evaluations.filter(ev => ev.status === 'under_review');
+  const safeAnswerTimes: Record<string, number> =
+    submission.questionAnswerTimes && typeof submission.questionAnswerTimes === 'object'
+      ? submission.questionAnswerTimes
+      : {};
+  const competitionScore = computeCompetitionScore({
+    questions: test.questions || [],
+    evaluations,
+    totalAccuracyScore: roundedScore,
+    maxScore,
+    questionAnswerTimes: safeAnswerTimes,
+    timeSpentSeconds: Number(submission.timeSpentSeconds) || 0,
+    timeLimitMinutes: test.timeLimitMinutes,
+  });
+
+  return {
+    ...submission,
+    id: deterministicId,
+    testId: test.id,
+    testTitle: test.title,
+    subject: test.subject,
+    totalScore: roundedScore,
+    maxScore,
+    percentage,
+    grade,
+    passed: percentage >= 50,
+    reviewStatus: pendingReviewEvaluations.length > 0 ? 'provisional' : 'final',
+    pendingReviewCount: pendingReviewEvaluations.length,
+    pendingReviewMarks: pendingReviewEvaluations.reduce((sum, ev) => sum + ev.maxMarks, 0),
+    competitionScore,
+    evaluations,
+  };
+}
+
 // Sync a client-graded submission to Firestore (create-only if missing)
 app.post('/api/submissions/sync', async (req, res) => {
-  const { testId, submission } = req.body || {};
+  const { testId, submission, answers } = req.body || {};
   if (!submission || !submission.id || !submission.studentName) {
     return res.status(400).json({ error: 'Invalid submission payload' });
   }
@@ -4631,15 +4826,34 @@ app.post('/api/submissions/sync', async (req, res) => {
     }
   }
 
+  const rawAnswers = answers || (submission as any).answers;
+  if (!rawAnswers) {
+    const existing = await fsGetDoc<TestSubmission>(
+      `tests/${matchedTest.id}/submissions/${deterministicId}`
+    ).catch(() => null);
+    if (existing) {
+      return res.json({ success: true, alreadyExists: true, syncedId: deterministicId });
+    }
+    return res.status(400).json({
+      error: 'Submission sync requires raw answers so the server can verify the score.',
+    });
+  }
+
   try {
-    const cleanSubDoc = sanitizeSubmissionDocForRules(
+    const verifiedSubmission = await regradeSubmissionFromAnswers(
+      matchedTest,
       submission,
+      rawAnswers,
+      deterministicId
+    );
+    const cleanSubDoc = sanitizeSubmissionDocForRules(
+      verifiedSubmission,
       matchedTest.id,
       deterministicId,
       matchedTest.creatorUid
     );
     await createSubmissionDoc(matchedTest.id, deterministicId, cleanSubDoc);
-    void notifyTeacherReviewNeeded(matchedTest, submission).catch(err => {
+    void notifyTeacherReviewNeeded(matchedTest, verifiedSubmission).catch(err => {
       console.warn('Teacher review notification failed:', err?.message || err);
     });
     return res.json({ success: true, syncedId: deterministicId });

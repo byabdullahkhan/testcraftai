@@ -53,7 +53,10 @@ const LOCAL_SUBMISSIONS_KEY_PREFIX = 'testcraft_local_submissions_v7_';
 const LOCAL_LIVE_KEY_PREFIX = 'testcraft_local_live_v7_';
 
 const isStaticHost = (): boolean =>
-  typeof window !== 'undefined' && window.location.hostname.includes('github.io');
+  typeof window !== 'undefined' &&
+  (window.location.hostname.includes('github.io') ||
+    window.location.hostname === 'testcraftai.online' ||
+    window.location.hostname === 'www.testcraftai.online');
 
 const CUSTOM_API_BASE = (
   ((import.meta as any)?.env?.VITE_API_BASE_URL as string | undefined) || ''
@@ -61,7 +64,7 @@ const CUSTOM_API_BASE = (
   .trim()
   .replace(/\/+$/, '');
 
-const PRODUCTION_API_ORIGIN = 'https://testcraftai.online';
+const PRODUCTION_API_ORIGIN = 'https://testcraftai-backend-gjnn.onrender.com';
 
 const getRemoteBackendUrl = (apiPath: string): string => {
   const base = CUSTOM_API_BASE || PRODUCTION_API_ORIGIN;
@@ -74,7 +77,7 @@ export const getPreferredEndpoint = (apiPath: string): string => {
   return apiPath;
 };
 
-const hasBackendOrigin = (): boolean => Boolean(CUSTOM_API_BASE) || !isStaticHost();
+const hasBackendOrigin = (): boolean => true;
 
 async function getAuthHeaders(
   includeJsonContentType = true,
@@ -1267,7 +1270,7 @@ export const apiService = {
       fetch(getPreferredEndpoint('/api/submissions/sync'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ testId: test.id, submission: finalSub, test }),
+        body: JSON.stringify({ testId: test.id, submission: finalSub, test, answers: payload.answers }),
       }).catch(() => {});
     }
 
@@ -1505,7 +1508,7 @@ export const apiService = {
         const timer = setTimeout(() => controller.abort(), isRemote ? 90000 : 120000);
         const res = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await getAuthHeaders(true, true),
           body: JSON.stringify(payload),
           signal: controller.signal,
         });
@@ -1533,6 +1536,10 @@ export const apiService = {
           !contentType.includes('application/json');
         if (shouldTryNextEndpoint) {
           continue;
+        }
+
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          break;
         }
 
         // Explicit backend validation/processing error (400, 413, 502, 503) when JSON came from real server

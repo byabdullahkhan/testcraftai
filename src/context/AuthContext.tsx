@@ -211,25 +211,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           })
           .catch(() => {});
       } else {
-        // Check if there is a locally stored fallback session
-        let restored = false;
         try {
-          const cachedSession = localStorage.getItem(LOCAL_SESSION_KEY);
-          if (cachedSession) {
-            const parsed = JSON.parse(cachedSession);
-            if (parsed && parsed.uid && String(parsed.uid).startsWith('usr_')) {
-              setUserProfile(parsed);
-              loadUserEmails(parsed.uid);
-              restored = true;
-            } else {
-              localStorage.removeItem(LOCAL_SESSION_KEY);
-            }
-          }
+          localStorage.removeItem(LOCAL_SESSION_KEY);
         } catch {}
-        if (!restored) {
-          setUserProfile(null);
-          setRecentEmails([]);
-        }
+        setUserProfile(null);
+        setRecentEmails([]);
       }
       setLoading(false);
     });
