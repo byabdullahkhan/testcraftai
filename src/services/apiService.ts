@@ -76,7 +76,10 @@ export const getPreferredEndpoint = (apiPath: string): string => {
 
 const hasBackendOrigin = (): boolean => Boolean(CUSTOM_API_BASE) || !isStaticHost();
 
-async function getAuthHeaders(includeJsonContentType = true): Promise<Record<string, string>> {
+async function getAuthHeaders(
+  includeJsonContentType = true,
+  forceRefresh = false
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
   if (includeJsonContentType) {
     headers['Content-Type'] = 'application/json';
@@ -84,7 +87,7 @@ async function getAuthHeaders(includeJsonContentType = true): Promise<Record<str
   try {
     const user = auth.currentUser;
     if (user) {
-      const token = await user.getIdToken();
+      const token = await user.getIdToken(forceRefresh);
       if (token) {
         headers.Authorization = `Bearer ${token}`;
       }
@@ -1278,7 +1281,7 @@ export const apiService = {
     marks: number,
     explanation: string
   ): Promise<TestSubmission> {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, true);
     const res = await fetch(
       getPreferredEndpoint(
         `/api/tests/${encodeURIComponent(testId)}/submissions/${encodeURIComponent(submissionId)}/review`

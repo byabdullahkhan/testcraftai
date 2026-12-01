@@ -4390,22 +4390,44 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
 
   try {
     let submission: TestSubmission | null = null;
+    let resolvedSubmissionId = cleanSubmissionId;
+    const candidateSubmissionIds = Array.from(
+      new Set(
+        [
+          submissionId,
+          cleanSubmissionId,
+          submissionId.replace(/-/g, '_'),
+          submissionId.replace(/_/g, '-'),
+        ].filter(Boolean)
+      )
+    );
     if (hasFirebaseAdminCredentials()) {
-      const snap = await getConnectorFirestoreDb()
-        .collection('tests')
-        .doc(test.id)
-        .collection('submissions')
-        .doc(cleanSubmissionId)
-        .get();
-      if (snap.exists) {
-        submission = { id: snap.id, ...(snap.data() as any) } as TestSubmission;
+      for (const candidateId of candidateSubmissionIds) {
+        const snap = await getConnectorFirestoreDb()
+          .collection('tests')
+          .doc(test.id)
+          .collection('submissions')
+          .doc(candidateId)
+          .get();
+        if (snap.exists) {
+          submission = { id: snap.id, ...(snap.data() as any) } as TestSubmission;
+          resolvedSubmissionId = snap.id;
+          break;
+        }
       }
     }
     if (!submission) {
-      submission = await fsGetDoc<TestSubmission>(
-        `tests/${test.id}/submissions/${cleanSubmissionId}`,
-        authResult.idToken
-      );
+      for (const candidateId of candidateSubmissionIds) {
+        const direct = await fsGetDoc<TestSubmission>(
+          `tests/${test.id}/submissions/${candidateId}`,
+          authResult.idToken
+        ).catch(() => null);
+        if (direct) {
+          submission = direct;
+          resolvedSubmissionId = direct.id || candidateId;
+          break;
+        }
+      }
     }
     if (!submission) {
       return res.status(404).json({ error: 'Submission not found' });
@@ -4481,7 +4503,7 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
 
     const updatedSubmission: TestSubmission = {
       ...submission,
-      id: cleanSubmissionId,
+      id: resolvedSubmissionId,
       testId: test.id,
       totalScore,
       maxScore,
@@ -4498,7 +4520,7 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
     const cleanSubDoc = sanitizeSubmissionDocForRules(
       updatedSubmission,
       test.id,
-      cleanSubmissionId,
+      resolvedSubmissionId,
       test.creatorUid
     );
     if (hasFirebaseAdminCredentials()) {
@@ -4506,10 +4528,10 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
         .collection('tests')
         .doc(test.id)
         .collection('submissions')
-        .doc(cleanSubmissionId)
+        .doc(resolvedSubmissionId)
         .set(cleanSubDoc);
     } else {
-      await fsPatchDoc(`tests/${test.id}/submissions/${cleanSubmissionId}`, cleanSubDoc, authResult.idToken);
+      await fsPatchDoc(`tests/${test.id}/submissions/${resolvedSubmissionId}`, cleanSubDoc, authResult.idToken);
     }
 
     logActivityToFirestore({

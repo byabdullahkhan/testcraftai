@@ -74,10 +74,10 @@ export function hasFirebaseAdminCredentials(): boolean {
 // Firebase ID tokens, exactly as before. The personal connector uses a
 // separate named Admin app below so other users' flows are not affected.
 function ensureAdminAuth() {
-  if (getApps().length === 0) {
+  const defaultApp =
+    getApps().find(app => app.name === '[DEFAULT]') ||
     initializeApp({ projectId: FIREBASE_PROJECT_ID });
-  }
-  return getAuth();
+  return getAuth(defaultApp);
 }
 
 const CONNECTOR_ADMIN_APP_NAME = 'testcraft-connector';
