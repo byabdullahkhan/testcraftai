@@ -4510,6 +4510,18 @@ app.get('/api/submissions/:submissionId', async (req, res) => {
     const testDocId = toValidFirestoreId(queryTestId, 'test');
     const cleanSubId = toValidFirestoreId(submissionId, '');
     if (cleanSubId) {
+      if (hasFirebaseAdminCredentials()) {
+        const snap = await getConnectorFirestoreDb()
+          .collection('tests')
+          .doc(testDocId)
+          .collection('submissions')
+          .doc(cleanSubId)
+          .get()
+          .catch(() => null);
+        if (snap?.exists) {
+          return res.json({ submission: { ...(snap.data() as any), id: snap.id } });
+        }
+      }
       const direct = await fsGetDoc<TestSubmission>(
         `tests/${testDocId}/submissions/${cleanSubId}`
       ).catch(() => null);
