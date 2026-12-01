@@ -4424,8 +4424,48 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
         ).catch(() => null);
         if (direct) {
           submission = direct;
-          resolvedSubmissionId = direct.id || candidateId;
+          resolvedSubmissionId = candidateId;
           break;
+        }
+      }
+    }
+    if (!submission) {
+      const normalizeSubmissionId = (value: string) =>
+        String(value || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[_-]+/g, '-');
+      const targetSubmissionId = normalizeSubmissionId(submissionId);
+      if (hasFirebaseAdminCredentials()) {
+        const allSnap = await getConnectorFirestoreDb()
+          .collection('tests')
+          .doc(test.id)
+          .collection('submissions')
+          .get()
+          .catch(() => null);
+        const matchedDoc = allSnap?.docs.find(docSnap => {
+          const data = docSnap.data() as any;
+          return (
+            normalizeSubmissionId(docSnap.id) === targetSubmissionId ||
+            normalizeSubmissionId(data?.id || '') === targetSubmissionId
+          );
+        });
+        if (matchedDoc) {
+          submission = { id: matchedDoc.id, ...(matchedDoc.data() as any) } as TestSubmission;
+          resolvedSubmissionId = matchedDoc.id;
+        }
+      }
+      if (!submission) {
+        const listed = await fsListCollection<TestSubmission>(
+          `tests/${test.id}/submissions`,
+          authResult.idToken
+        ).catch(() => [] as TestSubmission[]);
+        const matched = listed.find(
+          item => normalizeSubmissionId(item.id || '') === targetSubmissionId
+        );
+        if (matched) {
+          submission = matched;
+          resolvedSubmissionId = matched.id || cleanSubmissionId;
         }
       }
     }
