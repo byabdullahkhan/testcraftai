@@ -1090,7 +1090,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                   )}
                 </div>
 
-                <h3 className="text-base sm:text-lg font-bold text-slate-950 mb-5 leading-relaxed max-w-[68ch]">
+                <h3 className="text-base sm:text-lg font-bold text-slate-950 mb-5 leading-relaxed max-w-[68ch] whitespace-pre-line">
                   {question.questionText}
                 </h3>
 

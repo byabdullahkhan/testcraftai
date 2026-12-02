@@ -1050,7 +1050,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                           </span>
                         </div>
 
-                        <p className="text-sm font-bold text-slate-950 mb-3 leading-relaxed">
+                        <p className="text-sm font-bold text-slate-950 mb-3 leading-relaxed whitespace-pre-line">
                           {ev.questionText}
                         </p>
 

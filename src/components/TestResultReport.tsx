@@ -303,7 +303,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                 </div>
 
                 {/* Question Statement */}
-                <h4 className="text-base font-bold text-slate-950 mb-4 leading-relaxed max-w-[68ch]">
+                <h4 className="text-base font-bold text-slate-950 mb-4 leading-relaxed max-w-[68ch] whitespace-pre-line">
                   {evalItem.questionText}
                 </h4>
 
