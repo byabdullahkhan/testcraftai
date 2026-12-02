@@ -408,6 +408,17 @@ export const apiService = {
           const data = await res.json();
           if (data && Array.isArray(data.tests)) {
             serverTests = data.tests;
+            if (Array.isArray(data.deletedTestIds) && data.deletedTestIds.length > 0) {
+              try {
+                const stored = JSON.parse(localStorage.getItem('testcraft_deleted_test_ids') || '[]');
+                const merged = Array.from(new Set([...(Array.isArray(stored) ? stored : []), ...data.deletedTestIds]));
+                localStorage.setItem('testcraft_deleted_test_ids', JSON.stringify(merged));
+                const keptLocal = getStoredLocalTests().filter(
+                  t => !merged.includes(t.id) && !(t.slug && merged.includes(t.slug))
+                );
+                localStorage.setItem(LOCAL_TESTS_KEY, JSON.stringify(keptLocal));
+              } catch {}
+            }
             serverTests.forEach((t: any) => {
               if (t && Array.isArray(t.questions) && t.questions.length > 0) {
                 saveLocalTest(t as Test);
@@ -451,7 +462,8 @@ export const apiService = {
       getAuthHeaders(true)
         .then(headers => {
           localTests.forEach(lt => {
-            if (!serverIds.has(lt.id) && Array.isArray(lt.questions) && lt.questions.length > 0) {
+            const deletedIds: string[] = (() => { try { return JSON.parse(localStorage.getItem('testcraft_deleted_test_ids') || '[]'); } catch { return []; } })();
+            if (!serverIds.has(lt.id) && !deletedIds.includes(lt.id) && !(lt.slug && deletedIds.includes(lt.slug)) && Array.isArray(lt.questions) && lt.questions.length > 0) {
               fetch(getPreferredEndpoint('/api/tests/import'), {
                 method: 'POST',
                 headers,
@@ -464,8 +476,10 @@ export const apiService = {
     }
 
     const combinedMap = new Map<string, any>();
+    const deletedTestIdSet: string[] = (() => { try { return JSON.parse(localStorage.getItem('testcraft_deleted_test_ids') || '[]'); } catch { return []; } })();
     [...firestoreTests, ...serverTests, ...localTests].forEach(t => {
       if (!t || !t.id) return;
+      if (deletedTestIdSet.includes(t.id) || (t.slug && deletedTestIdSet.includes(t.slug))) return;
       const matchesUser = normUname
         ? (t.creatorUsername &&
             t.creatorUsername.toLowerCase().trim().replace(/^@/, '') === normUname) ||
@@ -1457,7 +1471,11 @@ export const apiService = {
     localStorage.setItem(LOCAL_TESTS_KEY, JSON.stringify(local));
     localStorage.removeItem(`${LOCAL_SUBMISSIONS_KEY_PREFIX}${testId}`);
 
-    await deleteTestFromFirestore(testId).catch(() => {});
+    try {
+      const stored = JSON.parse(localStorage.getItem('testcraft_deleted_test_ids') || '[]');
+      const merged = Array.from(new Set([...(Array.isArray(stored) ? stored : []), testId]));
+      localStorage.setItem('testcraft_deleted_test_ids', JSON.stringify(merged));
+    } catch {}
 
     if (hasBackendOrigin()) {
       try {
@@ -1469,11 +1487,14 @@ export const apiService = {
             headers,
           }
         );
+        await deleteTestFromFirestore(testId).catch(() => {});
         return res.ok;
       } catch {
+        await deleteTestFromFirestore(testId).catch(() => {});
         return true;
       }
     }
+    await deleteTestFromFirestore(testId).catch(() => {});
     return true;
   },
 

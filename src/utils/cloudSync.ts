@@ -994,6 +994,10 @@ export async function publishTestToCloud(test: Test): Promise<void> {
  */
 export function ensureTestPublishedToCloud(test: Test): void {
   if (!test || !Array.isArray(test.questions) || test.questions.length === 0) return;
+  try {
+    const deletedIds: string[] = JSON.parse(localStorage.getItem('testcraft_deleted_test_ids') || '[]');
+    if (deletedIds.includes(test.id) || (test.slug && deletedIds.includes(test.slug))) return;
+  } catch {}
   const testKey = test.id || test.slug || slugifyTitle(test.title);
   const authMarker = auth.currentUser ? auth.currentUser.uid : 'anon';
   const signature = `${authMarker}_${test.title}_${test.questions.length}_${test.totalMarks}`;

@@ -524,6 +524,65 @@ function isTombstonedParticipant(
   });
 }
 
+
+interface TestTombstone {
+  id: string;
+  slug: string;
+  creatorUid: string;
+  deletedAt: string;
+}
+
+async function writeTestTombstone(test: Test, deletedByUid: string): Promise<void> {
+  if (!hasFirebaseAdminCredentials()) return;
+  try {
+    await getConnectorFirestoreDb()
+      .collection('deletedTests')
+      .doc(test.id)
+      .set({
+        id: test.id,
+        slug: test.slug || test.id,
+        creatorUid: test.creatorUid || deletedByUid,
+        deletedAt: new Date().toISOString(),
+      });
+  } catch {
+    // Best effort: deletion still proceeds
+  }
+}
+
+async function getTestTombstone(idOrSlug: string): Promise<TestTombstone | null> {
+  if (!hasFirebaseAdminCredentials() || !idOrSlug) return null;
+  try {
+    const snap = await getConnectorFirestoreDb().collection('deletedTests').doc(idOrSlug).get();
+    if (!snap.exists) return null;
+    const data = snap.data() as any;
+    return {
+      id: String(data.id || snap.id),
+      slug: String(data.slug || snap.id),
+      creatorUid: String(data.creatorUid || ''),
+      deletedAt: String(data.deletedAt || ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function listTestTombstoneIds(uid: string | null): Promise<string[]> {
+  if (!hasFirebaseAdminCredentials()) return [];
+  try {
+    const col = getConnectorFirestoreDb().collection('deletedTests');
+    const snap = uid ? await col.where('creatorUid', '==', uid).get() : await col.get();
+    const ids = new Set<string>();
+    snap.docs.forEach(doc => {
+      const data = doc.data() as any;
+      ids.add(String(data.id || doc.id));
+      if (data.slug) ids.add(String(data.slug));
+    });
+    return Array.from(ids);
+  } catch {
+    return [];
+  }
+}
+
 async function deleteSubmissionWithTombstone(
   testId: string,
   submissionId: string
@@ -3080,7 +3139,9 @@ app.get('/api/tests', async (req, res) => {
       })
     );
 
-    res.json({ tests: enriched });
+    const tombstoneUid = isAdmin && !requestedUid ? null : isAdmin && requestedUid ? requestedUid : decoded.uid;
+    const deletedTestIds = await listTestTombstoneIds(tombstoneUid);
+    res.json({ tests: enriched, deletedTestIds });
   } catch (err: any) {
     console.warn('GET /api/tests Firestore error:', err?.message || err);
     res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
@@ -3187,7 +3248,8 @@ app.post('/api/tests', async (req, res) => {
   let counter = 1;
   while (counter < 30) {
     const existing = await fsGetDoc(`tests/${finalSlug}`, idToken).catch(() => null);
-    if (!existing) break;
+    const tombstoned = existing ? null : await getTestTombstone(finalSlug);
+    if (!existing && !tombstoned) break;
     counter++;
     finalSlug = toValidFirestoreId(`${baseSlug}-${counter}`, 'test');
   }
@@ -3414,12 +3476,20 @@ app.delete('/api/tests/:id', async (req, res) => {
   const { id } = req.params;
   const test = await findTestInFirestore(id, idToken);
   if (!test) {
+    const tombstone = await getTestTombstone(toValidFirestoreId(id, 'test'));
+    if (tombstone && (isAdmin || tombstone.creatorUid === decoded.uid)) {
+      return res.json({ message: 'Test already deleted', deletedId: tombstone.id });
+    }
     return res.status(404).json({ error: 'Test not found' });
   }
 
   if (!isAdmin && test.creatorUid !== decoded.uid) {
     return res.status(403).json({ error: 'Permission denied to delete this test.' });
   }
+
+  // Record a tombstone first so stale local copies on other devices
+  // can never resurrect this test through import or cloud publish.
+  await writeTestTombstone(test, decoded.uid);
 
   try {
     // Clean up child submissions & live sessions before deleting parent test document
@@ -3471,6 +3541,11 @@ app.post('/api/tests/import', async (req, res) => {
   const existing = await fsGetDoc<Test>(`tests/${testDocId}`, authResult.idToken).catch(() => null);
   if (existing) {
     return res.json({ message: 'Test already exists in Firestore', test: existing });
+  }
+
+  const tombstone = await getTestTombstone(testDocId);
+  if (tombstone) {
+    return res.status(410).json({ error: 'Test was deleted and cannot be restored from a local copy.', deleted: true });
   }
 
   const prepared: Test = {
