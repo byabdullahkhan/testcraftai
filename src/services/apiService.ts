@@ -381,6 +381,7 @@ function formatTestForStudent(test: Test): any {
     linkDurationMinutes: test.linkDurationMinutes ?? null,
     expiresAt: test.expiresAt ?? null,
     enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+    creatorName: test.showCreatorName === false ? undefined : test.creatorName || undefined,
     createdAt: test.createdAt,
     totalMarks: test.totalMarks,
     questionCount: (test.questions || []).length,

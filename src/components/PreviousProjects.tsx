@@ -103,6 +103,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
   const [editHasLinkWindow, setEditHasLinkWindow] = useState(false);
   const [editLinkDurationMinutes, setEditLinkDurationMinutes] = useState<number>(60);
   const [editEnableCompetitiveScoring, setEditEnableCompetitiveScoring] = useState(false);
+  const [editShowCreatorName, setEditShowCreatorName] = useState(true);
   const [editQuestions, setEditQuestions] = useState<Question[]>([]);
   const [uploadingEditedTest, setUploadingEditedTest] = useState(false);
   const [newlyUploadedTest, setNewlyUploadedTest] = useState<Test | null>(null);
@@ -270,6 +271,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
         setEditHasLinkWindow(Boolean(fullTest.linkDurationMinutes || fullTest.expiresAt));
         setEditLinkDurationMinutes(fullTest.linkDurationMinutes || 60);
         setEditEnableCompetitiveScoring(Boolean(fullTest.enableCompetitiveScoring));
+        setEditShowCreatorName(fullTest.showCreatorName !== false);
         setEditQuestions(JSON.parse(JSON.stringify(fullTest.questions || [])));
       }
     } catch (e) {
@@ -355,6 +357,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
         creatorUsername: userProfile?.username || user?.username || fullTest.creatorUsername,
         creatorUid: user?.uid || fullTest.creatorUid,
         creatorEmail: user?.email || fullTest.creatorEmail,
+        showCreatorName: fullTest.showCreatorName !== false,
         timeLimitMinutes: fullTest.timeLimitMinutes || null,
         linkDurationMinutes: fullTest.linkDurationMinutes || null,
         enableCompetitiveScoring: Boolean(fullTest.enableCompetitiveScoring),
@@ -416,6 +419,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
           ? Math.max(1, Number(editLinkDurationMinutes) || 60)
           : null,
         enableCompetitiveScoring: editEnableCompetitiveScoring,
+        showCreatorName: editShowCreatorName,
         questions: editQuestions,
       };
 
@@ -1364,6 +1368,18 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     />
                     <Zap className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
                     <span>Enable Competitive Speed + Accuracy Grading</span>
+                  </label>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 flex items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editShowCreatorName}
+                      onChange={e => setEditShowCreatorName(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-700"
+                    />
+                    <span>Show my name to students on the test page</span>
                   </label>
                 </div>
               </div>

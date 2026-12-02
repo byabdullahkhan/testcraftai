@@ -521,6 +521,7 @@ export function sanitizeTestDocForRules(test: Test): Record<string, any> {
         : null,
     expiresAt: test.expiresAt ? String(test.expiresAt).slice(0, 64) : null,
     enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+    showCreatorName: test.showCreatorName !== false,
     totalMarks: Math.max(0, Math.min(10000, Number(test.totalMarks) || 0)),
     createdAt: String(test.createdAt || new Date().toISOString()).slice(0, 64),
     creatorUid: String(test.creatorUid || 'instructor').slice(0, 128),

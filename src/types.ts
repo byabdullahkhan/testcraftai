@@ -58,6 +58,7 @@ export interface Test {
   totalMarks: number;
   createdAt: string;
   creatorName: string;
+  showCreatorName?: boolean; // default true: show instructor name (never email) to students
   creatorUsername?: string;
   creatorUid?: string;
   creatorEmail?: string;

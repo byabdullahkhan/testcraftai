@@ -369,6 +369,7 @@ function buildConnectorTest(
         ? new Date(Date.parse(createdAtIso) + linkDurationMinutes * 60_000).toISOString()
         : null,
     enableCompetitiveScoring: Boolean(body.enableCompetitiveScoring),
+    showCreatorName: body.showCreatorName !== false,
     questions: processed.questions,
     totalMarks: processed.totalMarks,
     createdAt: createdAtIso,
@@ -389,6 +390,9 @@ function applyConnectorTestUpdate(existing: Test, body: any): Test {
   }
   if (body.enableCompetitiveScoring !== undefined) {
     updated.enableCompetitiveScoring = Boolean(body.enableCompetitiveScoring);
+  }
+  if (body.showCreatorName !== undefined) {
+    updated.showCreatorName = Boolean(body.showCreatorName);
   }
   if (body.linkDurationMinutes !== undefined) {
     const mins = parseConnectorLinkDuration(body.linkDurationMinutes);
@@ -3137,6 +3141,7 @@ app.get('/api/tests/:id/take', async (req, res) => {
       linkDurationMinutes: test.linkDurationMinutes ?? null,
       expiresAt: test.expiresAt ?? null,
       enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+      creatorName: test.showCreatorName === false ? undefined : test.creatorName || undefined,
       createdAt: test.createdAt,
       totalMarks: test.totalMarks,
       questionCount: (test.questions || []).length,
@@ -3240,6 +3245,7 @@ app.post('/api/tests', async (req, res) => {
     linkDurationMinutes: parsedLinkDuration,
     expiresAt: computedExpiresAt,
     enableCompetitiveScoring: Boolean(body.enableCompetitiveScoring),
+    showCreatorName: body.showCreatorName !== false,
     questions: processedQuestions,
     totalMarks: calculatedTotalMarks,
     createdAt: createdAtIso,
@@ -3314,6 +3320,9 @@ app.put('/api/tests/:id', async (req, res) => {
   if (body.enableCompetitiveScoring !== undefined) {
     updated.enableCompetitiveScoring = Boolean(body.enableCompetitiveScoring);
   }
+  if (body.showCreatorName !== undefined) {
+    updated.showCreatorName = Boolean(body.showCreatorName);
+  }
   if (body.linkDurationMinutes !== undefined) {
     const mins =
       body.linkDurationMinutes && Number(body.linkDurationMinutes) > 0
@@ -3361,6 +3370,7 @@ app.put('/api/tests/:id', async (req, res) => {
       'linkDurationMinutes',
       'expiresAt',
       'enableCompetitiveScoring',
+      'showCreatorName',
       'totalMarks',
       'creatorName',
       'creatorUsername',

@@ -690,6 +690,11 @@ export const TestTaker: React.FC<TestTakerProps> = ({
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-display tracking-tight mb-2 [text-wrap:balance]">
               {testData.title}
             </h1>
+            {testData.creatorName && (
+              <p className="text-slate-500 text-xs font-semibold mb-2">
+                Instructor: {testData.creatorName}
+              </p>
+            )}
             <p className="text-slate-600 text-sm max-w-lg mx-auto leading-relaxed">
               {testData.instructions || 'Answer all questions carefully within the allocated duration.'}
             </p>

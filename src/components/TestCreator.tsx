@@ -62,6 +62,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('');
   const [creatorName, setCreatorName] = useState(user?.displayName || 'Prof. Instructor');
+  const [showCreatorName, setShowCreatorName] = useState(true);
   const [instructions, setInstructions] = useState('Read each question attentively. Note questions with multiple correct choices. Submit before the timer expires.');
   const [hasTimeLimit, setHasTimeLimit] = useState(true);
   const [timeLimitMinutes, setTimeLimitMinutes] = useState(20);
@@ -448,6 +449,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
       creatorUsername: userProfile?.username || user?.username || undefined,
       creatorUid: user?.uid,
       creatorEmail: user?.email,
+      showCreatorName,
       timeLimitMinutes: hasTimeLimit ? Math.max(1, timeLimitMinutes) : null,
       linkDurationMinutes: hasLinkWindow ? Math.max(1, Number(linkDurationMinutes) || 60) : null,
       enableCompetitiveScoring,
@@ -1384,6 +1386,15 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   placeholder="e.g. Prof. Anderson"
                   className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
                 />
+                <label className="flex items-center gap-2 mt-2 text-xs font-medium text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showCreatorName}
+                    onChange={(e) => setShowCreatorName(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 accent-blue-700"
+                  />
+                  Show my name to students on the test page
+                </label>
               </div>
 
               {/* Time Limit Setting */}
