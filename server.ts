@@ -2787,7 +2787,7 @@ function buildMemberEmailText(
   const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
   const unsubscribeUrl = includeUnsubscribe ? getEmailUnsubscribeUrl(recipient.email) : '';
   const footer = includeUnsubscribe
-    ? `\n\nYou received this email because you have a TestCraft AI account.${unsubscribeUrl ? `\nUnsubscribe from member update emails: ${unsubscribeUrl}` : ''}\nPrivacy contact: privacy@testcraftai.online`
+    ? `\n\nYou received this email because you have a TestCraft AI account.${unsubscribeUrl ? `\nUnsubscribe from member update emails: ${unsubscribeUrl}` : ''}\nPrivacy contact: mabdullahkhan@testcraftai.online`
     : '';
   return `${greeting}\n\n${bodyText}${footer}`;
 }
@@ -2849,7 +2849,7 @@ function buildMemberEmailHtml(
     .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
     .join('');
   const footer = unsubscribeUrl
-    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">You received this email because you have a TestCraft AI account. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#1d4ed8">Unsubscribe from member update emails</a>. Privacy contact: privacy@testcraftai.online</p>`
+    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">You received this email because you have a TestCraft AI account. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#1d4ed8">Unsubscribe from member update emails</a>. Privacy contact: mabdullahkhan@testcraftai.online</p>`
     : '';
   return `<!doctype html>
 <html>
