@@ -163,8 +163,8 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                 <h4 className="font-bold text-slate-900 text-sm">7. Contact Information</h4>
                 <p>
                   For privacy inquiries or deletion requests, contact us at{' '}
-                  <a href="mailto:mabdullahkhan@testcraftai.online" className="text-blue-600 font-bold underline">
-                    mabdullahkhan@testcraftai.online
+                  <a href="mailto:byabdullahkhan@gmail.com" className="text-blue-600 font-bold underline">
+                    byabdullahkhan@gmail.com
                   </a>.
                 </p>
               </section>
@@ -197,7 +197,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
               <section className="space-y-1.5">
                 <h4 className="font-bold text-slate-900 text-sm">4. Upload Rights &amp; Student Permission</h4>
                 <p>
-                  Only upload documents, photos, questions, or curriculum material that you have the right to use for teaching or testing. If you believe content on TestCraft AI infringes your rights, contact mabdullahkhan@testcraftai.online for review. Instructors must have permission to collect and view their students&apos; names, answers, and results.
+                  Only upload documents, photos, questions, or curriculum material that you have the right to use for teaching or testing. If you believe content on TestCraft AI infringes your rights, contact byabdullahkhan@gmail.com for review. Instructors must have permission to collect and view their students&apos; names, answers, and results.
                 </p>
               </section>
 
@@ -248,7 +248,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                 <ul className="list-disc pl-4 space-y-1 text-slate-600">
                   <li><strong>Website:</strong> <span className="font-mono text-blue-700">https://testcraftai.online</span></li>
                   <li><strong>Developer:</strong> Abdullah Khan</li>
-                  <li><strong>Contact Email:</strong> <a href="mailto:mabdullahkhan@testcraftai.online" className="text-blue-600 font-bold underline">mabdullahkhan@testcraftai.online</a></li>
+                  <li><strong>Contact Email:</strong> <a href="mailto:byabdullahkhan@gmail.com" className="text-blue-600 font-bold underline">byabdullahkhan@gmail.com</a></li>
                   <li><strong>GitHub:</strong> <a href="https://github.com/byabdullahkhan" target="_blank" rel="noopener noreferrer" className="text-blue-600 font-bold underline inline-flex items-center gap-1">github.com/byabdullahkhan <ExternalLink className="w-3 h-3" /></a></li>
                 </ul>
               </section>
