@@ -822,6 +822,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
               <ul className="list-disc list-inside space-y-1 text-slate-600 leading-relaxed">
                 <li>Click any option to select your answer; choices can be updated anytime before submitting.</li>
                 <li>Only one submission attempt is allowed per candidate.</li>
+                <li>Your name, roll number, answers, and result will be shared with your teacher.</li>
                 <li>Copy, right-click, print/screenshot, and tab switching are monitored and reported live.</li>
                 {testData.enableCompetitiveScoring && (
                   <li>Competitive Speed + Accuracy ranking is active: faster accurate answers earn a higher position.</li>

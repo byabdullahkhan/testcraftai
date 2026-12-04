@@ -139,11 +139,32 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
               </section>
 
               <section className="space-y-1.5">
-                <h4 className="font-bold text-slate-900 text-sm">4. Contact Information</h4>
+                <h4 className="font-bold text-slate-900 text-sm">4. Student Data &amp; Teacher Responsibility</h4>
                 <p>
-                  For privacy inquiries or deletion requests, contact our developer team at{' '}
-                  <a href="mailto:byabdullahkhan@gmail.com" className="text-blue-600 font-bold underline">
-                    byabdullahkhan@gmail.com
+                  Candidate names, roll numbers, answers, and results are shared with the instructor who created the test. Instructors are responsible for having permission from their school, class, or students before collecting student information through TestCraft AI.
+                </p>
+              </section>
+
+              <section className="space-y-1.5">
+                <h4 className="font-bold text-slate-900 text-sm">5. Email Updates &amp; Opt-Out</h4>
+                <p>
+                  Account holders may receive product update emails. Member update emails include an unsubscribe link, and unsubscribed addresses are excluded from future member update emails. Important test-review or account emails may still be sent when needed for a test you created.
+                </p>
+              </section>
+
+              <section className="space-y-1.5">
+                <h4 className="font-bold text-slate-900 text-sm">6. Retention, Deletion &amp; Service Providers</h4>
+                <p>
+                  Test and submission data is kept while the instructor account or test remains active, unless deletion is requested. We use service providers such as Firebase, Render, Resend, and Google Gemini to run authentication, storage, email delivery, and AI evaluation features.
+                </p>
+              </section>
+
+              <section className="space-y-1.5">
+                <h4 className="font-bold text-slate-900 text-sm">7. Contact Information</h4>
+                <p>
+                  For privacy inquiries or deletion requests, contact us at{' '}
+                  <a href="mailto:privacy@testcraftai.online" className="text-blue-600 font-bold underline">
+                    privacy@testcraftai.online
                   </a>.
                 </p>
               </section>
@@ -174,7 +195,14 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
               </section>
 
               <section className="space-y-1.5">
-                <h4 className="font-bold text-slate-900 text-sm">4. Disclaimer of Warranty</h4>
+                <h4 className="font-bold text-slate-900 text-sm">4. Upload Rights &amp; Student Permission</h4>
+                <p>
+                  Only upload documents, photos, questions, or curriculum material that you have the right to use for teaching or testing. If you believe content on TestCraft AI infringes your rights, contact privacy@testcraftai.online for review. Instructors must have permission to collect and view their students&apos; names, answers, and results.
+                </p>
+              </section>
+
+              <section className="space-y-1.5">
+                <h4 className="font-bold text-slate-900 text-sm">5. Disclaimer of Warranty</h4>
                 <p>
                   TestCraft AI is provided &ldquo;as is&rdquo; without warranties of any kind. AI evaluation provides assistive grading based on instructor model answers and should be reviewed by instructors for high-stakes examinations.
                 </p>
@@ -220,7 +248,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                 <ul className="list-disc pl-4 space-y-1 text-slate-600">
                   <li><strong>Website:</strong> <span className="font-mono text-blue-700">https://testcraftai.online</span></li>
                   <li><strong>Developer:</strong> Abdullah Khan</li>
-                  <li><strong>Contact Email:</strong> <a href="mailto:byabdullahkhan@gmail.com" className="text-blue-600 font-bold underline">byabdullahkhan@gmail.com</a></li>
+                  <li><strong>Contact Email:</strong> <a href="mailto:privacy@testcraftai.online" className="text-blue-600 font-bold underline">privacy@testcraftai.online</a></li>
                   <li><strong>GitHub:</strong> <a href="https://github.com/byabdullahkhan" target="_blank" rel="noopener noreferrer" className="text-blue-600 font-bold underline inline-flex items-center gap-1">github.com/byabdullahkhan <ExternalLink className="w-3 h-3" /></a></li>
                 </ul>
               </section>
@@ -230,7 +258,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
 
         {/* Footer */}
         <div className="px-6 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-          <span>Last Updated: October 2026 • TestCraft AI</span>
+          <span>Last Updated: December 2026 • TestCraft AI</span>
           <button
             onClick={onClose}
             className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold transition-all cursor-pointer"

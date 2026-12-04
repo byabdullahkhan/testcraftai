@@ -2702,13 +2702,104 @@ function emailSendingConfigured(): boolean {
   return Boolean(getResendConfig() || getSmtpConfig());
 }
 
+function normalizeEmailAddress(value: unknown): string {
+  return String(value || '').trim().toLowerCase();
+}
+
+function getEmailUnsubscribeSecret(): string {
+  return (
+    process.env.EMAIL_UNSUBSCRIBE_SECRET ||
+    process.env.TESTCRAFT_CONNECTOR_API_KEY ||
+    process.env.RESEND_API_KEY ||
+    process.env.SMTP_PASS ||
+    ''
+  ).trim();
+}
+
+function getEmailUnsubscribeToken(email: string): string {
+  const secret = getEmailUnsubscribeSecret();
+  if (!secret) return '';
+  return crypto
+    .createHmac('sha256', secret)
+    .update(normalizeEmailAddress(email))
+    .digest('hex');
+}
+
+function getEmailUnsubscribeUrl(email: string): string {
+  const token = getEmailUnsubscribeToken(email);
+  if (!token) return '';
+  const base = (
+    process.env.PUBLIC_API_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    'https://testcraftai-backend-gjnn.onrender.com'
+  ).replace(/\/$/, '');
+  return `${base}/api/email/unsubscribe?email=${encodeURIComponent(normalizeEmailAddress(email))}&token=${token}`;
+}
+
+function verifyEmailUnsubscribeToken(email: string, token: string): boolean {
+  const expected = getEmailUnsubscribeToken(email);
+  return Boolean(expected && token && timingSafeStringEqual(token, expected));
+}
+
+function emailSuppressionDocId(email: string): string {
+  return crypto.createHash('sha256').update(normalizeEmailAddress(email)).digest('hex');
+}
+
+async function getEmailSuppressionSet(): Promise<Set<string>> {
+  if (!hasFirebaseAdminCredentials()) return new Set();
+  try {
+    const snap = await getConnectorFirestoreDb().collection('emailSuppressions').get();
+    return new Set(
+      snap.docs.map(doc => normalizeEmailAddress(doc.data()?.email)).filter(Boolean)
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+async function recordEmailOptOut(emailRaw: string): Promise<void> {
+  const email = normalizeEmailAddress(emailRaw);
+  if (!email || !hasFirebaseAdminCredentials()) return;
+  const db = getConnectorFirestoreDb();
+  const optedOutAt = new Date().toISOString();
+  await db
+    .collection('emailSuppressions')
+    .doc(emailSuppressionDocId(email))
+    .set({ email, optedOutAt, source: 'member-email-unsubscribe' }, { merge: true });
+  const users = await db.collection('users').where('email', '==', email).get().catch(() => null);
+  if (users) {
+    await Promise.all(
+      users.docs.map(doc =>
+        doc.ref.set(
+          { emailOptOut: true, memberEmailOptOut: true, emailOptOutAt: optedOutAt },
+          { merge: true }
+        )
+      )
+    );
+  }
+}
+
+function buildMemberEmailText(
+  bodyText: string,
+  recipient: MemberEmailRecipient,
+  includeUnsubscribe: boolean
+): string {
+  const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
+  const unsubscribeUrl = includeUnsubscribe ? getEmailUnsubscribeUrl(recipient.email) : '';
+  const footer = includeUnsubscribe
+    ? `\n\nYou received this email because you have a TestCraft AI account.${unsubscribeUrl ? `\nUnsubscribe from member update emails: ${unsubscribeUrl}` : ''}\nPrivacy contact: privacy@testcraftai.online`
+    : '';
+  return `${greeting}\n\n${bodyText}${footer}`;
+}
+
 async function sendViaResend(
   config: { apiKey: string; from: string },
   recipient: MemberEmailRecipient,
   subject: string,
-  bodyText: string
+  bodyText: string,
+  includeUnsubscribe = true
 ): Promise<void> {
-  const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
+  const unsubscribeUrl = includeUnsubscribe ? getEmailUnsubscribeUrl(recipient.email) : '';
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -2719,8 +2810,16 @@ async function sendViaResend(
       from: `TestCraft AI <${config.from}>`,
       to: [recipient.email],
       subject,
-      text: `${greeting}\n\n${bodyText}`,
-      html: buildMemberEmailHtml(subject, bodyText, recipient.name),
+      text: buildMemberEmailText(bodyText, recipient, includeUnsubscribe),
+      html: buildMemberEmailHtml(subject, bodyText, recipient.name, unsubscribeUrl),
+      ...(unsubscribeUrl
+        ? {
+            headers: {
+              'List-Unsubscribe': `<${unsubscribeUrl}>`,
+              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+            },
+          }
+        : {}),
     }),
     signal: AbortSignal.timeout(30000),
   });
@@ -2738,12 +2837,20 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildMemberEmailHtml(subject: string, bodyText: string, recipientName?: string): string {
+function buildMemberEmailHtml(
+  subject: string,
+  bodyText: string,
+  recipientName?: string,
+  unsubscribeUrl = ''
+): string {
   const greeting = recipientName ? `Hello ${recipientName},` : 'Hello,';
   const paragraphs = `${greeting}\n\n${bodyText}`
     .split(/\n{2,}/)
     .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
     .join('');
+  const footer = unsubscribeUrl
+    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">You received this email because you have a TestCraft AI account. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#1d4ed8">Unsubscribe from member update emails</a>. Privacy contact: privacy@testcraftai.online</p>`
+    : '';
   return `<!doctype html>
 <html>
   <body style="margin:0;padding:24px;background:#f6f7fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
@@ -2757,6 +2864,7 @@ function buildMemberEmailHtml(subject: string, bodyText: string, recipientName?:
         <h1 style="font-size:18px;margin:0 0 14px">${escapeHtml(subject)}</h1>
         ${paragraphs}
         <p style="margin:18px 0 0;line-height:1.6">Thank you,<br><strong>Team TestCraft AI</strong></p>
+        ${footer}
       </div>
     </div>
   </body>
@@ -2771,8 +2879,10 @@ interface MemberEmailRecipient {
 async function sendMemberUpdateEmails(
   recipients: MemberEmailRecipient[],
   subject: string,
-  bodyText: string
+  bodyText: string,
+  options: { includeUnsubscribe?: boolean } = {}
 ): Promise<{ sent: number; failed: number; error?: string }> {
+  const includeUnsubscribe = options.includeUnsubscribe !== false;
   const resend = getResendConfig();
   const smtp = resend ? null : getSmtpConfig();
   if (!resend && !smtp) return { sent: 0, failed: recipients.length };
@@ -2793,15 +2903,23 @@ async function sendMemberUpdateEmails(
   for (const recipient of recipients) {
     try {
       if (resend) {
-        await sendViaResend(resend, recipient, subject, bodyText);
+        await sendViaResend(resend, recipient, subject, bodyText, includeUnsubscribe);
       } else {
-        const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
+        const unsubscribeUrl = includeUnsubscribe ? getEmailUnsubscribeUrl(recipient.email) : '';
         await transporter!.sendMail({
           from: `TestCraft AI <${smtp!.from}>`,
           to: recipient.email,
           subject,
-          text: `${greeting}\n\n${bodyText}`,
-          html: buildMemberEmailHtml(subject, bodyText, recipient.name),
+          text: buildMemberEmailText(bodyText, recipient, includeUnsubscribe),
+          html: buildMemberEmailHtml(subject, bodyText, recipient.name, unsubscribeUrl),
+          ...(unsubscribeUrl
+            ? {
+                headers: {
+                  'List-Unsubscribe': `<${unsubscribeUrl}>`,
+                  'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+                },
+              }
+            : {}),
         });
       }
       sent += 1;
@@ -2834,18 +2952,25 @@ async function notifyTeacherReviewNeeded(test: Test, submission: TestSubmission)
   const result = await sendMemberUpdateEmails(
     [{ email: teacherEmail, name: test.creatorName || undefined }],
     subject,
-    bodyText
+    bodyText,
+    { includeUnsubscribe: false }
   );
   if (result.failed > 0) {
     console.warn('Teacher review notification email failed:', result.error || 'unknown error');
   }
 }
 
-function toMemberEmailRecipients(users: any[]): MemberEmailRecipient[] {
+function toMemberEmailRecipients(
+  users: any[],
+  suppressedEmails: Set<string> = new Set()
+): MemberEmailRecipient[] {
   const byEmail = new Map<string, MemberEmailRecipient>();
   for (const u of users) {
-    const email = String(u?.email || '').trim().toLowerCase();
+    const email = normalizeEmailAddress(u?.email);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || byEmail.has(email)) continue;
+    if (u?.emailOptOut || u?.memberEmailOptOut || u?.unsubscribed || suppressedEmails.has(email)) {
+      continue;
+    }
     const name = String(u?.displayName || u?.username || '').trim();
     byEmail.set(email, name ? { email, name } : { email });
   }
@@ -2857,6 +2982,23 @@ app.get('/api/admin/email-status', async (req, res) => {
   if (!authz.ok) return;
   return res.json({ configured: emailSendingConfigured() });
 });
+
+async function handleEmailUnsubscribe(req: express.Request, res: express.Response) {
+  const email = normalizeEmailAddress(req.query.email || req.body?.email);
+  const token = String(req.query.token || req.body?.token || '');
+  if (!email || !verifyEmailUnsubscribeToken(email, token)) {
+    return res
+      .status(400)
+      .send('<!doctype html><html><body style="font-family:Arial,sans-serif;padding:24px"><h1>Unsubscribe link invalid</h1><p>Please use the unsubscribe link from a recent TestCraft AI email.</p></body></html>');
+  }
+  await recordEmailOptOut(email);
+  return res
+    .status(200)
+    .send('<!doctype html><html><body style="font-family:Arial,sans-serif;padding:24px"><h1>You are unsubscribed</h1><p>You will no longer receive TestCraft AI member update emails. Important account or test review emails may still be sent when needed.</p></body></html>');
+}
+
+app.get('/api/email/unsubscribe', handleEmailUnsubscribe);
+app.post('/api/email/unsubscribe', handleEmailUnsubscribe);
 
 app.post('/api/admin/send-member-email', async (req, res) => {
   const authz = await authorizeSuperAdmin(req, res);
@@ -2874,16 +3016,16 @@ app.post('/api/admin/send-member-email', async (req, res) => {
     return res.status(400).json({ error: 'Subject and message are required.' });
   }
 
-  const smtp = getSmtpConfig();
-  if (!smtp) {
+  if (!emailSendingConfigured()) {
     return res.status(503).json({
-      error: 'Email sending is not configured yet. Set SMTP_HOST, SMTP_USER, and SMTP_PASS on the server.',
+      error: 'Email sending is not configured yet. Set RESEND_API_KEY and EMAIL_FROM, or SMTP_HOST, SMTP_USER, and SMTP_PASS on the server.',
     });
   }
 
   try {
     const users = await fsListCollection<UserProfile>('users', authz.idToken);
-    const recipients = toMemberEmailRecipients(users);
+    const suppressedEmails = await getEmailSuppressionSet();
+    const recipients = toMemberEmailRecipients(users, suppressedEmails);
 
     const result = await sendMemberUpdateEmails(recipients, subject, bodyText);
     return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed, ...(result.error ? { error: result.error } : {}) });
@@ -2911,7 +3053,8 @@ app.post('/api/connector/send-member-email', async (req, res) => {
 
   try {
     const snap = await getConnectorFirestoreDb().collection('users').get();
-    let recipients = toMemberEmailRecipients(snap.docs.map(doc => doc.data()));
+    const suppressedEmails = await getEmailSuppressionSet();
+    let recipients = toMemberEmailRecipients(snap.docs.map(doc => doc.data()), suppressedEmails);
     const testEmail = String(req.body?.testEmail || '').trim().toLowerCase();
     if (testEmail) {
       const match = recipients.find(r => r.email === testEmail);

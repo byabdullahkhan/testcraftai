@@ -1190,6 +1190,9 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 <span className="text-xs text-slate-500 mt-1">
                   Supports PNG, JPG, WEBP, PDF, Word (.docx), and Text (.txt, .md, .csv) · Max 18 MB
                 </span>
+                <span className="text-[11px] text-slate-500 mt-2 max-w-md">
+                  Only upload documents or photos you have the right to use for teaching or testing.
+                </span>
                 <input
                   id="input-ai-document-upload"
                   type="file"
