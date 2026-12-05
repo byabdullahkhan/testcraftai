@@ -14,6 +14,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { Test, TestSubmission } from './types';
 import { apiService } from './services/apiService';
 import { extractAndSyncTestFromUrl, getStudentShareUrl } from './utils/urlHelper';
+import { FileText, HelpCircle, Lock, Mail, ShieldCheck } from 'lucide-react';
 
 export type AppView = 'home' | 'creator' | 'projects' | 'taker';
 
@@ -266,60 +267,77 @@ function AppContent() {
         onClose={() => setLegalModalOpen(false)}
       />
 
-      <footer className="py-6 px-5 sm:px-6 lg:px-8 border-t border-slate-200/80 bg-white text-slate-500 text-xs">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
-          <div className="flex flex-col sm:flex-row items-center gap-2.5">
-            <Logo size="xs" showText textClassName="text-xs" />
-            <span className="hidden sm:inline text-slate-300">·</span>
-            <span className="text-slate-500 font-medium">
-              Online Exam Maker &amp; AI Answer Evaluator for Educators
-            </span>
+      <footer className="border-t border-slate-200/80 bg-gradient-to-b from-white to-slate-50 px-5 py-7 text-xs text-slate-500 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-7xl">
+          <div className="flex flex-col items-center justify-between gap-5 md:flex-row md:items-start">
+            <div className="flex flex-col items-center gap-3 text-center md:items-start md:text-left">
+              <Logo size="sm" showText textClassName="text-sm" />
+              <p className="max-w-sm leading-relaxed text-slate-500">
+                Online Exam Maker &amp; AI Answer Evaluator for Educators
+              </p>
+              <a
+                href="mailto:byabdullahkhan@gmail.com"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-600 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+              >
+                <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                byabdullahkhan@gmail.com
+              </a>
+            </div>
+
+            <nav
+              aria-label="Legal"
+              className="grid grid-cols-2 gap-2 font-semibold text-slate-600 sm:flex sm:flex-wrap sm:justify-center md:justify-end"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalTab('privacy');
+                  setLegalModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+              >
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                Privacy Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalTab('terms');
+                  setLegalModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                Terms of Service
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalTab('security');
+                  setLegalModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                Security &amp; Safety
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalTab('about');
+                  setLegalModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+              >
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                About &amp; Contact
+              </button>
+            </nav>
           </div>
 
-          <div className="flex items-center flex-wrap justify-center gap-3 sm:gap-4 font-semibold text-xs text-slate-600">
-            <button
-              type="button"
-              onClick={() => {
-                setLegalTab('privacy');
-                setLegalModalOpen(true);
-              }}
-              className="hover:text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Privacy Policy
-            </button>
-            <span aria-hidden="true" className="text-slate-300">·</span>
-            <button
-              type="button"
-              onClick={() => {
-                setLegalTab('terms');
-                setLegalModalOpen(true);
-              }}
-              className="hover:text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Terms of Service
-            </button>
-            <span aria-hidden="true" className="text-slate-300">·</span>
-            <button
-              type="button"
-              onClick={() => {
-                setLegalTab('security');
-                setLegalModalOpen(true);
-              }}
-              className="hover:text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Security &amp; Safety
-            </button>
-            <span aria-hidden="true" className="text-slate-300">·</span>
-            <button
-              type="button"
-              onClick={() => {
-                setLegalTab('about');
-                setLegalModalOpen(true);
-              }}
-              className="hover:text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              About &amp; Contact
-            </button>
+          <div className="mt-6 flex flex-col items-center justify-between gap-2 border-t border-slate-200/70 pt-4 text-[11px] text-slate-400 sm:flex-row">
+            <span>© 2026 TestCraft AI. All rights reserved.</span>
+            <span>Built for educators and students.</span>
           </div>
         </div>
       </footer>
