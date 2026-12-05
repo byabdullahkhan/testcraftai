@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle,
-  ExternalLink,
   FileText,
   HelpCircle,
   Lock,
@@ -202,7 +201,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
 
               <LegalSection number="2" title="How Data is Used &amp; Stored">
                 <p>
-                  All test papers and answers are stored securely in Google Cloud Firebase Firestore databases with enterprise-grade encryption in transit and at rest. Data is used exclusively to display test questions, calculate marks, and evaluate conceptual theory answers.
+                  All test papers and answers are stored in Google Cloud Firebase Firestore databases. Data is used to display test questions, calculate marks, evaluate answers, and support account and test operations.
                 </p>
               </LegalSection>
 
@@ -257,7 +256,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                 </div>
               </div>
 
-              <LegalSection number="1" title="Non-Commercial Educational License">
+              <LegalSection number="1" title="Educational Use">
                 <p>
                   TestCraft AI is provided as an educational assessment utility designed to empower teachers, professors, educational coaching institutes, and students.
                 </p>
@@ -299,7 +298,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                   <div>
                     <h4 className="text-sm font-extrabold">Legitimate Educational Service</h4>
                     <p className="mt-1 leading-relaxed text-blue-800">
-                      Automated domain ranking algorithms sometimes flag brand-new domains with low scores only because the domain is newly registered. TestCraft AI is a legitimate educational tool.
+                      TestCraft AI is built for teachers, schools, and students to create and run online tests with clear access controls and teacher review.
                     </p>
                   </div>
                 </div>
@@ -323,9 +322,8 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
               <LegalSection number="✓" title="Security Infrastructure">
                 <ul className="list-disc space-y-1.5 pl-4">
                   <li><strong>Zero Financial Transactions:</strong> We do NOT take credit cards, payments, or banking info.</li>
-                  <li><strong>SSL / TLS Encryption:</strong> All connections are forced over HTTPS via Cloudflare and GitHub Pages global CDN with modern TLS 1.3 certificates.</li>
+                  <li><strong>HTTPS Encryption:</strong> Connections use HTTPS encryption.</li>
                   <li><strong>Google Firebase Security Rules:</strong> Database operations are isolated and protected through role-based access rules.</li>
-                  <li><strong>No Spam or Malware:</strong> Verified clean by Google Safe Browsing and DNSFilter.</li>
                 </ul>
               </LegalSection>
             </div>
@@ -358,11 +356,6 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                 </SummaryCard>
                 <SummaryCard icon={ShieldCheck} title="Developer">
                   Abdullah Khan
-                </SummaryCard>
-                <SummaryCard icon={ExternalLink} title="GitHub">
-                  <a href="https://github.com/byabdullahkhan" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-bold text-blue-700 underline">
-                    github.com/byabdullahkhan <ExternalLink className="h-3 w-3" aria-hidden={true} />
-                  </a>
                 </SummaryCard>
               </div>
             </div>
