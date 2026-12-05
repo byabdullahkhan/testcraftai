@@ -109,8 +109,39 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                 <div>
                   <h4 className="font-extrabold text-sm">Commitment to Data Privacy</h4>
                   <p className="text-[11px] mt-0.5 text-emerald-800">
-                    TestCraft AI (testcraftai.online) is a free educational platform. We do not sell data, do not display commercial ads, and never ask for credit cards or financial information.
+                    TestCraft AI (testcraftai.online) is an educational platform. We do not sell data, do not display commercial ads, and never ask for credit cards or financial information.
                   </p>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-900">
+                    <Lock className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                    Student data stays with the teacher
+                  </div>
+                  <p>Names, roll numbers, answers, and results are shown to the instructor who created the test.</p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-900">
+                    <Mail className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                    Email choice is respected
+                  </div>
+                  <p>Member update emails include an unsubscribe link, and opted-out addresses are excluded.</p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-900">
+                    <CheckCircle className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    No data selling
+                  </div>
+                  <p>Personal information, student answers, and teacher data are not sold or rented to advertisers.</p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-900">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    Deletion requests
+                  </div>
+                  <p>Privacy or deletion requests can be sent to byabdullahkhan@gmail.com.</p>
                 </div>
               </div>
 
@@ -176,7 +207,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
               <section className="space-y-1.5">
                 <h4 className="font-bold text-slate-900 text-sm">1. Non-Commercial Educational License</h4>
                 <p>
-                  TestCraft AI is provided as a 100% free educational assessment utility designed to empower teachers, professors, educational coaching institutes, and students.
+                  TestCraft AI is provided as an educational assessment utility designed to empower teachers, professors, educational coaching institutes, and students.
                 </p>
               </section>
 
@@ -222,10 +253,41 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                 </div>
               </div>
 
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-900">
+                    <Lock className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                    HTTPS connection
+                  </div>
+                  <p>Site traffic is protected with modern TLS encryption.</p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-900">
+                    <ShieldCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                    Access rules
+                  </div>
+                  <p>Firebase security rules isolate tests, submissions, and teacher data.</p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-900">
+                    <CheckCircle className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    No card payments
+                  </div>
+                  <p>TestCraft AI does not ask for credit cards or banking information.</p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="mb-1.5 flex items-center gap-2 font-bold text-slate-900">
+                    <AlertCircle className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    Teacher review
+                  </div>
+                  <p>Borderline theory answers stay under teacher review before final marks.</p>
+                </div>
+              </div>
+
               <section className="space-y-1.5">
                 <h4 className="font-bold text-slate-900 text-sm">Security Infrastructure</h4>
                 <ul className="list-disc pl-4 space-y-1 text-slate-600">
-                  <li><strong>Zero Financial Transactions:</strong> We do NOT take credit cards, payments, or banking info. The platform is completely free.</li>
+                  <li><strong>Zero Financial Transactions:</strong> We do NOT take credit cards, payments, or banking info.</li>
                   <li><strong>SSL / TLS Encryption:</strong> All connections are forced over HTTPS via Cloudflare and GitHub Pages global CDN with modern TLS 1.3 certificates.</li>
                   <li><strong>Google Firebase Security Rules:</strong> Database operations are isolated and protected through role-based access rules.</li>
                   <li><strong>No Spam or Malware:</strong> Verified clean by Google Safe Browsing and DNSFilter.</li>
