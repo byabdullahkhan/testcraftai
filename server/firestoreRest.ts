@@ -679,6 +679,24 @@ export function sanitizeLiveSessionDocForRules(
     submittedAt: participant.submittedAt
       ? String(participant.submittedAt).slice(0, 64)
       : undefined,
+    deadlineAt: participant.deadlineAt
+      ? String(participant.deadlineAt).slice(0, 64)
+      : undefined,
+    savedAnswers: Array.isArray(participant.savedAnswers)
+      ? participant.savedAnswers.slice(0, 200).map((a: any) => ({
+          questionId: String(a?.questionId || '').slice(0, 200),
+          selectedOptionIds: Array.isArray(a?.selectedOptionIds)
+            ? a.selectedOptionIds.slice(0, 20).map((x: any) => String(x).slice(0, 200))
+            : [],
+          selectedBoolean:
+            a?.selectedBoolean === true || a?.selectedBoolean === false
+              ? a.selectedBoolean
+              : null,
+          theoryAnswer:
+            typeof a?.theoryAnswer === 'string' ? a.theoryAnswer.slice(0, 20000) : '',
+          isLocked: Boolean(a?.isLocked),
+        }))
+      : undefined,
   });
 }
 

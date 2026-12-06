@@ -1026,6 +1026,10 @@ app.get('/api/connector/tests/:id/submissions', async (req, res) => {
   try {
     const test = await findConnectorTest(owner, req.params.id);
     if (!test) return res.status(404).json({ error: 'Test not found' });
+    await finalizeExpiredSessions(
+      test,
+      await listAllLiveSessions(test).catch(() => [])
+    ).catch(() => []);
     const snap = await getConnectorFirestoreDb()
       .collection('tests')
       .doc(test.id)
@@ -1077,6 +1081,61 @@ function getGeminiClient(): GoogleGenAI | null {
 // Ephemeral in-memory SSE state ONLY (persistent state lives strictly in Cloud Firestore)
 const liveBroadcastCache = new Map<string, LiveParticipant[]>();
 const liveSseClients = new Map<string, Set<express.Response>>();
+const liveTestCache = new Map<string, Test>();
+
+// Server-side attempt deadline: startedAt + per-student time limit, capped by
+// the test availability window. Derived from startedAt when deadlineAt was
+// not recorded (sessions started before this fix), so abandoned attempts
+// still auto-submit after their time limit.
+function attemptDeadlineMs(test: Test, session: LiveParticipant): number | null {
+  let deadline: number | null = null;
+  const recorded = session.deadlineAt ? Date.parse(session.deadlineAt) : NaN;
+  if (!Number.isNaN(recorded)) deadline = recorded;
+  const started = Date.parse(session.startedAt || '');
+  if (deadline === null && test.timeLimitMinutes && !Number.isNaN(started)) {
+    deadline = started + test.timeLimitMinutes * 60_000;
+  }
+  if (test.expiresAt) {
+    const exp = Date.parse(test.expiresAt);
+    if (!Number.isNaN(exp)) deadline = deadline === null ? exp : Math.min(deadline, exp);
+  }
+  return deadline;
+}
+
+function isAttemptExpired(test: Test, session: LiveParticipant, nowMs = Date.now()): boolean {
+  if (session.status === 'submitted') return false;
+  const deadline = attemptDeadlineMs(test, session);
+  return deadline !== null && nowMs >= deadline;
+}
+
+function deadlineIsoFor(test: Test, startedAtIso: string): string | undefined {
+  const probe = { startedAt: startedAtIso } as LiveParticipant;
+  const ms = attemptDeadlineMs(test, probe);
+  return ms === null ? undefined : new Date(ms).toISOString();
+}
+
+function sanitizeSavedAnswers(test: Test, raw: any): any[] {
+  const validIds = new Set((test.questions || []).map(q => q.id));
+  const list = Array.isArray(raw) ? raw : [];
+  return list
+    .filter((a: any) => a && validIds.has(a.questionId))
+    .slice(0, 200)
+    .map((a: any) => ({
+      questionId: a.questionId,
+      selectedOptionIds: Array.isArray(a.selectedOptionIds)
+        ? a.selectedOptionIds.slice(0, 20).map(String)
+        : [],
+      selectedBoolean:
+        a.selectedBoolean === true || a.selectedBoolean === false ? a.selectedBoolean : null,
+      theoryAnswer: typeof a.theoryAnswer === 'string' ? a.theoryAnswer.slice(0, 20000) : '',
+      isLocked: Boolean(a.isLocked),
+    }));
+}
+
+function withoutSavedAnswers(participant: LiveParticipant): LiveParticipant {
+  const { savedAnswers: _ignored, ...rest } = participant as any;
+  return rest as LiveParticipant;
+}
 
 function mergeRankedLiveSnapshot(
   test: Test,
@@ -1179,7 +1238,7 @@ function broadcastLiveUpdate(test: Test) {
     enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
     expiresAt: test.expiresAt || null,
     expired: isTestExpired(test),
-    participants: ranked,
+    participants: ranked.map(withoutSavedAnswers),
   });
 
   const keys = new Set([test.id, test.slug || '', slugifyTitle(test.title || test.id)].filter(Boolean));
@@ -1204,8 +1263,23 @@ async function persistLiveSessionToFirestore(
   const sessionDocId = participant.sessionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
   const payload = sanitizeLiveSessionDocForRules(participant, testDocId, sessionDocId);
 
+  if (hasFirebaseAdminCredentials()) {
+    // Admin SDK bypasses Firestore rules, so deadlineAt/savedAnswers persist
+    // even before the updated rules are published.
+    await getConnectorFirestoreDb()
+      .collection('tests')
+      .doc(testDocId)
+      .collection('liveSessions')
+      .doc(sessionDocId)
+      .set(payload, { merge: true });
+    return;
+  }
+
+  // REST path: live rules may not know the new fields yet; sending them
+  // would reject the whole write, so strip them here.
+  const { deadlineAt: _d, savedAnswers: _a, ...restPayload } = payload as any;
   try {
-    await fsCreateDoc(`tests/${testDocId}/liveSessions`, sessionDocId, payload);
+    await fsCreateDoc(`tests/${testDocId}/liveSessions`, sessionDocId, restPayload);
   } catch (err: any) {
     if (err instanceof FirestoreHttpError && err.status === 409) {
       // Document already exists -> update only mutable fields allowed by firestore.rules
@@ -1230,11 +1304,11 @@ async function persistLiveSessionToFirestore(
         'lastTabSwitchAt',
         'lastUpdatedAt',
         'submittedAt',
-      ].filter(field => payload[field] !== undefined);
+      ].filter(field => restPayload[field] !== undefined);
 
       const patchBody: Record<string, any> = {};
       updateMask.forEach(k => {
-        patchBody[k] = payload[k];
+        patchBody[k] = restPayload[k];
       });
       await fsPatchDoc(
         `tests/${testDocId}/liveSessions/${sessionDocId}`,
@@ -1246,6 +1320,119 @@ async function persistLiveSessionToFirestore(
     }
     throw err;
   }
+}
+
+// Deadline auto-submit: finalize an expired active session from its last
+// saved answers through the same grading core as a manual submit.
+const finalizingSessions = new Map<string, Promise<TestSubmission | null>>();
+
+async function finalizeExpiredSession(
+  test: Test,
+  session: LiveParticipant
+): Promise<TestSubmission | null> {
+  if (!isAttemptExpired(test, session)) return null;
+  const key = `${test.id}:${session.sessionId}`;
+  const inFlight = finalizingSessions.get(key);
+  if (inFlight) return inFlight;
+
+  const run = (async (): Promise<TestSubmission | null> => {
+    // Never resurrect a submission the teacher deleted (tombstone).
+    const tombstones = await listSubmissionTombstones(test.id).catch(() => []);
+    if (isTombstonedParticipant(session, tombstones, test.id)) return null;
+
+    const deadlineMs = attemptDeadlineMs(test, session) || Date.now();
+    const startedMs = Date.parse(session.startedAt || '') || deadlineMs;
+    const timeSpentSeconds = Math.max(1, Math.round((deadlineMs - startedMs) / 1000));
+    try {
+      return await gradeAndCreateSubmission(test, {
+        studentName: session.studentName,
+        studentIdentifier: session.studentIdentifier || '',
+        studentGender: session.studentGender,
+        studentAvatarEmoji: session.avatarEmoji,
+        tabSwitchCount: session.tabSwitchCount || 0,
+        questionAnswerTimes: session.questionAnswerTimes || {},
+        timeSpentSeconds,
+        answers: sanitizeSavedAnswers(test, session.savedAnswers || []),
+      });
+    } catch (err: any) {
+      if (err?.status === 409 && err?.priorSubmissionId) {
+        // Already submitted (manual submit won the race): reflect that.
+        const existing = await fsGetDoc<TestSubmission>(
+          `tests/${test.id}/submissions/${err.priorSubmissionId}`
+        ).catch(() => null);
+        const submittedSession: LiveParticipant = {
+          ...session,
+          status: 'submitted',
+          accuracyScore: existing?.totalScore ?? session.accuracyScore,
+          accuracyPercentage: existing?.percentage ?? session.accuracyPercentage,
+          submittedAt: existing?.submittedAt || new Date().toISOString(),
+          lastUpdatedAt: new Date().toISOString(),
+        };
+        upsertEphemeralLiveSession(test, submittedSession);
+        persistLiveSessionToFirestore(test, submittedSession).catch(() => {});
+        broadcastLiveUpdate(test);
+        return existing;
+      }
+      console.warn('Deadline auto-submit failed:', err?.message || err);
+      return null;
+    }
+  })();
+
+  finalizingSessions.set(key, run);
+  try {
+    return await run;
+  } finally {
+    finalizingSessions.delete(key);
+  }
+}
+
+async function finalizeExpiredSessions(
+  test: Test,
+  sessions: LiveParticipant[]
+): Promise<TestSubmission[]> {
+  liveTestCache.set(test.id, test);
+  const expired = sessions.filter(session => isAttemptExpired(test, session));
+  const results = await Promise.all(
+    expired.map(session => finalizeExpiredSession(test, session).catch(() => null))
+  );
+  return results.filter(Boolean) as TestSubmission[];
+}
+
+// All live sessions for a test from cache + Firestore (Admin SDK when
+// available so lazy finalization works after a backend restart/sleep).
+async function listAllLiveSessions(test: Test, idToken?: string | null): Promise<LiveParticipant[]> {
+  const byId = new Map<string, LiveParticipant>();
+  (liveBroadcastCache.get(test.id) || []).forEach(p => byId.set(p.sessionId, p));
+  const docIds = Array.from(
+    new Set([test.id, toValidFirestoreId(test.slug || test.id, 'test')].filter(Boolean))
+  );
+  for (const docId of docIds) {
+    let sessions: LiveParticipant[] = [];
+    if (hasFirebaseAdminCredentials()) {
+      try {
+        const snap = await getConnectorFirestoreDb()
+          .collection('tests')
+          .doc(docId)
+          .collection('liveSessions')
+          .get();
+        sessions = snap.docs.map(d => ({ ...(d.data() as any), sessionId: d.id }));
+      } catch {}
+    }
+    if (sessions.length === 0 && idToken) {
+      sessions = await fsListCollection<LiveParticipant>(
+        `tests/${docId}/liveSessions`,
+        idToken
+      ).catch(() => []);
+    }
+    sessions.forEach(p => {
+      if (!p?.sessionId) return;
+      const existing = byId.get(p.sessionId);
+      if (!existing || Date.parse(p.lastUpdatedAt || '') >= Date.parse(existing.lastUpdatedAt || '')) {
+        byId.set(p.sessionId, p);
+      }
+    });
+  }
+  return Array.from(byId.values());
 }
 
 // Helper to evaluate theory question using Gemini AI
@@ -3716,17 +3903,16 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  if (isTestExpired(test)) {
-    return res.status(410).json({
-      error: 'This test window has permanently closed.',
-      expired: true,
-      expiresAt: test.expiresAt,
-    });
-  }
-
   const name = ((req.query.name as string) || '').trim();
   const rollNo = ((req.query.rollNo as string) || '').trim();
   if (!name && !rollNo) {
+    if (isTestExpired(test)) {
+      return res.status(410).json({
+        error: 'This test window has permanently closed.',
+        expired: true,
+        expiresAt: test.expiresAt,
+      });
+    }
     return res.json({ hasAttempted: false });
   }
 
@@ -3772,6 +3958,30 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
     });
   }
 
+  // Deadline passed while the tab was closed: auto-submit from saved answers
+  // so reopening shows the result instead of a fresh/continue test.
+  if (name) {
+    const sessionIds = Array.from(
+      new Set([
+        makeParticipantSessionId(test.id, name, rollNo),
+        makeParticipantSessionId(test.id, name, ''),
+      ])
+    );
+    const sessions = await listAllLiveSessions(test).catch(() => []);
+    for (const session of sessions.filter(sess => sessionIds.includes(sess.sessionId))) {
+      if (isAttemptExpired(test, session)) {
+        const submission = await finalizeExpiredSession(test, session).catch(() => null);
+        if (submission) {
+          return res.json({
+            hasAttempted: true,
+            submissionId: submission.id,
+            submittedAt: submission.submittedAt,
+          });
+        }
+      }
+    }
+  }
+
   if (name && hasFirebaseAdminCredentials()) {
     const normalizedName = name.trim().toLowerCase();
     const normalizedRoll = rollNo.trim().toLowerCase();
@@ -3812,6 +4022,13 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
     }
   }
 
+  if (isTestExpired(test)) {
+    return res.status(410).json({
+      error: 'This test window has permanently closed.',
+      expired: true,
+      expiresAt: test.expiresAt,
+    });
+  }
   res.json({ hasAttempted: false });
 });
 
@@ -3826,21 +4043,36 @@ app.get('/api/tests/:id/live', async (req, res) => {
 
   let firestoreSessions: LiveParticipant[] = [];
   let submissions: TestSubmission[] = [];
+  // Lazy deadline finalization: expired attempts auto-submit on read, so the
+  // monitor never shows them in-progress even after the backend slept.
+  firestoreSessions = await listAllLiveSessions(test, idToken).catch(() => []);
+  await finalizeExpiredSessions(test, firestoreSessions).catch(() => []);
+  firestoreSessions = await listAllLiveSessions(test, idToken).catch(() => firestoreSessions);
   if (idToken) {
     try {
-      [firestoreSessions, submissions] = await Promise.all([
-        fsListCollection<LiveParticipant>(`tests/${test.id}/liveSessions`, idToken),
-        fsListCollection<TestSubmission>(`tests/${test.id}/submissions`, idToken),
-      ]);
+      submissions = await fsListCollection<TestSubmission>(
+        `tests/${test.id}/submissions`,
+        idToken
+      );
     } catch {
       // Unauthorized or offline -> fallback cleanly to ephemeral cache
     }
+  }
+  if (idToken && submissions.length === 0 && hasFirebaseAdminCredentials()) {
+    try {
+      const snap = await getConnectorFirestoreDb()
+        .collection('tests')
+        .doc(test.id)
+        .collection('submissions')
+        .get();
+      submissions = snap.docs.map(d => ({ ...(d.data() as any), id: d.id }));
+    } catch {}
   }
 
   const deletedSubmissions = await listSubmissionTombstones(test.id);
   const participants = mergeRankedLiveSnapshot(
     test,
-    firestoreSessions,
+    idToken ? firestoreSessions : [],
     submissions,
     deletedSubmissions
   );
@@ -3851,7 +4083,7 @@ app.get('/api/tests/:id/live', async (req, res) => {
     enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
     expiresAt: test.expiresAt || null,
     expired: isTestExpired(test),
-    participants,
+    participants: participants.map(withoutSavedAnswers),
     deletedSubmissions,
   });
 });
@@ -3875,9 +4107,13 @@ app.get('/api/tests/:id/live/stream', async (req, res) => {
 
   if (test) {
     const deletedSubmissions = await listSubmissionTombstones(test.id);
-    const participants = (liveBroadcastCache.get(test.id) || []).filter(
-      participant => !isTombstonedParticipant(participant, deletedSubmissions, test.id)
-    );
+    await finalizeExpiredSessions(
+      test,
+      await listAllLiveSessions(test).catch(() => [])
+    ).catch(() => []);
+    const participants = (liveBroadcastCache.get(test.id) || [])
+      .filter(participant => !isTombstonedParticipant(participant, deletedSubmissions, test.id))
+      .map(withoutSavedAnswers);
     res.write(
       `event: snapshot\ndata: ${JSON.stringify({
         testId: test.id,
@@ -3949,11 +4185,28 @@ app.post('/api/tests/:id/live/join', async (req, res) => {
   );
   const prev = existingFs || existingCached;
 
+  if (prev && (prev.status === 'submitted' || isAttemptExpired(test, prev))) {
+    const submission =
+      prev.status === 'submitted' ? null : await finalizeExpiredSession(test, prev);
+    const submittedSession =
+      (liveBroadcastCache.get(test.id) || []).find(p => p.sessionId === sessionId) ||
+      { ...prev, status: 'submitted' as const, submittedAt: submission?.submittedAt || nowIso };
+    return res.json({
+      participant: submittedSession,
+      totalParticipants: (liveBroadcastCache.get(test.id) || []).length,
+      enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+      expiresAt: test.expiresAt || null,
+      alreadySubmitted: true,
+      submissionId: submission?.id || null,
+    });
+  }
+
   const session: LiveParticipant = prev
     ? {
         ...prev,
         studentGender,
         avatarEmoji,
+        deadlineAt: prev.deadlineAt || deadlineIsoFor(test, prev.startedAt),
         lastUpdatedAt: nowIso,
       }
     : {
@@ -3978,8 +4231,11 @@ app.post('/api/tests/:id/live/join', async (req, res) => {
         tabSwitchCount: 0,
         startedAt: nowIso,
         lastUpdatedAt: nowIso,
+        deadlineAt: deadlineIsoFor(test, nowIso),
+        savedAnswers: [],
       };
 
+  liveTestCache.set(test.id, test);
   const ranked = upsertEphemeralLiveSession(test, session);
   const updated = ranked.find(p => p.sessionId === sessionId) || session;
 
@@ -4019,6 +4275,24 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
   );
   const prev = existingFs || existingCached;
 
+  if (prev && (prev.status === 'submitted' || isAttemptExpired(test, prev))) {
+    const submission =
+      prev.status === 'submitted' ? null : await finalizeExpiredSession(test, prev);
+    const submittedSession =
+      (liveBroadcastCache.get(test.id) || []).find(p => p.sessionId === sessionId) ||
+      { ...prev, status: 'submitted' as const, submittedAt: submission?.submittedAt || nowIso };
+    return res.json({
+      sessionId,
+      rankByAccuracy: submittedSession.rankByAccuracy,
+      rankByCompetition: submittedSession.rankByCompetition,
+      totalParticipants: (liveBroadcastCache.get(test.id) || []).length,
+      enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+      participant: submittedSession,
+      alreadySubmitted: true,
+      submissionId: submission?.id || null,
+    });
+  }
+
   const heur = inferGenderHeuristic(studentName);
   const gender: StudentGender =
     req.body?.studentGender === 'boy' || req.body?.studentGender === 'girl' || req.body?.studentGender === 'neutral'
@@ -4049,6 +4323,8 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
         tabSwitchCount: 0,
         startedAt: nowIso,
         lastUpdatedAt: nowIso,
+        deadlineAt: deadlineIsoFor(test, nowIso),
+        savedAnswers: [],
       };
 
   const answersMap = new Map<string, any>();
@@ -4115,7 +4391,10 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
   session.accuracyPercentage =
     session.maxScore > 0 ? Math.round((snap.accuracyScore / session.maxScore) * 100) : 0;
   session.competitionScore = compScore;
+  session.deadlineAt = session.deadlineAt || deadlineIsoFor(test, session.startedAt);
+  session.savedAnswers = sanitizeSavedAnswers(test, Array.from(answersMap.values()));
   session.lastUpdatedAt = nowIso;
+  liveTestCache.set(test.id, test);
 
   const ranked = upsertEphemeralLiveSession(test, session);
   const updated = ranked.find(p => p.sessionId === sessionId) || session;
@@ -4184,6 +4463,8 @@ app.post('/api/tests/:id/live/tab-switch', async (req, res) => {
       lastTabSwitchAt: nowIso,
       startedAt: nowIso,
       lastUpdatedAt: nowIso,
+      deadlineAt: deadlineIsoFor(test, nowIso),
+      savedAnswers: [],
     };
   } else {
     const requestedCount = Number(req.body?.tabSwitchCount);
@@ -4232,26 +4513,9 @@ async function createSubmissionDoc(testId: string, submissionId: string, cleanSu
   await fsCreateDoc(`tests/${testId}/submissions`, submissionId, cleanSubDoc);
 }
 
-app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000), async (req, res) => {
-  const { id } = req.params;
-  const test = await findTestInFirestore(id);
-
-  if (!test) {
-    return res.status(404).json({ error: 'Test not found' });
-  }
-
-  // Enforce hard access window (with 90s grace strictly for in-flight auto-submits triggered at deadline)
-  if (test.expiresAt) {
-    const expiresMs = Date.parse(test.expiresAt);
-    if (!Number.isNaN(expiresMs) && Date.now() > expiresMs + 90_000) {
-      return res.status(410).json({
-        error: 'This test window has permanently closed and can no longer accept submissions.',
-        expired: true,
-        expiresAt: test.expiresAt,
-      });
-    }
-  }
-
+// Shared grading + persistence core. Manual submit and deadline auto-submit
+// both go through here so server-side regrading/theory review stay identical.
+async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSubmission> {
   const {
     studentName,
     studentIdentifier,
@@ -4261,10 +4525,10 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
     studentAvatarEmoji,
     tabSwitchCount,
     questionAnswerTimes,
-  } = req.body || {};
+  } = input || {};
 
   if (!studentName || !String(studentName).trim()) {
-    return res.status(400).json({ error: 'Student name is required' });
+    throw Object.assign(new Error('Student name is required'), { status: 400 });
   }
 
   const cleanStudentName = String(studentName).trim();
@@ -4276,10 +4540,10 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
     `tests/${test.id}/submissions/${deterministicId}`
   ).catch(() => null);
   if (existingPrior) {
-    return res.status(409).json({
-      error: 'You have already submitted this test. Each individual can only perform this test once.',
-      priorSubmissionId: existingPrior.id,
-    });
+    throw Object.assign(
+      new Error('You have already submitted this test. Each individual can only perform this test once.'),
+      { status: 409, priorSubmissionId: existingPrior.id }
+    );
   }
 
   if (cleanStudentRoll) {
@@ -4288,10 +4552,7 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
       `tests/${test.id}/submissions/${nameOnlyId}`
     ).catch(() => null);
     if (priorByName) {
-      return res.status(409).json({
-        error: 'You have already submitted this test. Each individual can only perform this test once.',
-        priorSubmissionId: priorByName.id,
-      });
+      throw Object.assign(new Error('You have already submitted this test. Each individual can only perform this test once.'), { status: 409, priorSubmissionId: priorByName.id });
     }
   }
 
@@ -4525,14 +4786,11 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
     });
   } catch (err: any) {
     if (err instanceof FirestoreHttpError && err.status === 409) {
-      return res.status(409).json({
-        error: 'You have already submitted this test. Each individual can only perform this test once.',
-        priorSubmissionId: deterministicId,
-      });
+      throw Object.assign(new Error('You have already submitted this test. Each individual can only perform this test once.'), { status: 409, priorSubmissionId: deterministicId });
     }
-    console.warn('POST /api/tests/:id/submit Firestore error:', err?.message || err);
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to save graded submission.',
+    console.warn('Submission save Firestore error:', err?.message || err);
+    throw Object.assign(new Error(err?.message || 'Failed to save graded submission.'), {
+      status: err instanceof FirestoreHttpError ? err.status : 500,
     });
   }
 
@@ -4559,6 +4817,10 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
     startedAt: matchedLive?.startedAt || submittedAt,
     lastUpdatedAt: submittedAt,
     submittedAt,
+    deadlineAt: matchedLive?.deadlineAt,
+    savedAnswers: matchedLive?.savedAnswers?.length
+      ? matchedLive.savedAnswers
+      : sanitizeSavedAnswers(test, answers),
   };
 
   upsertEphemeralLiveSession(test, finalLive);
@@ -4585,10 +4847,42 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
     grade: submission.grade,
   }).catch(() => {});
 
-  res.status(201).json({
-    message: 'Test submitted and graded successfully',
-    submission,
-  });
+  return submission;
+}
+
+
+app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000), async (req, res) => {
+  const { id } = req.params;
+  const test = await findTestInFirestore(id);
+
+  if (!test) {
+    return res.status(404).json({ error: 'Test not found' });
+  }
+
+  // Enforce hard access window (with 90s grace strictly for in-flight auto-submits triggered at deadline)
+  if (test.expiresAt) {
+    const expiresMs = Date.parse(test.expiresAt);
+    if (!Number.isNaN(expiresMs) && Date.now() > expiresMs + 90_000) {
+      return res.status(410).json({
+        error: 'This test window has permanently closed and can no longer accept submissions.',
+        expired: true,
+        expiresAt: test.expiresAt,
+      });
+    }
+  }
+
+  try {
+    const submission = await gradeAndCreateSubmission(test, req.body || {});
+    res.status(201).json({
+      message: 'Test submitted and graded successfully',
+      submission,
+    });
+  } catch (err: any) {
+    res.status(err?.status || 500).json({
+      error: err?.message || 'Failed to save graded submission.',
+      ...(err?.priorSubmissionId ? { priorSubmissionId: err.priorSubmissionId } : {}),
+    });
+  }
 });
 
 // 7. Get submissions for a test (Owning teacher or super-admin)
@@ -4606,6 +4900,10 @@ app.get('/api/tests/:id/submissions', async (req, res) => {
   }
 
   try {
+    await finalizeExpiredSessions(
+      test,
+      await listAllLiveSessions(test, authResult.idToken).catch(() => [])
+    ).catch(() => []);
     const subs = await fsListCollection<TestSubmission>(
       `tests/${test.id}/submissions`,
       authResult.idToken
@@ -5277,6 +5575,17 @@ async function startServer() {
       });
     }
   }
+
+  // Periodic deadline sweep for sessions this process has seen. Lazy
+  // finalization on read covers restarts and Render free-tier sleep.
+  setInterval(() => {
+    for (const test of liveTestCache.values()) {
+      const sessions = liveBroadcastCache.get(test.id) || [];
+      if (sessions.some(session => isAttemptExpired(test, session))) {
+        finalizeExpiredSessions(test, sessions).catch(() => {});
+      }
+    }
+  }, 60_000).unref?.();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`TestCraft AI Server running on http://0.0.0.0:${PORT} (model: ${CONFIGURED_GEMINI_MODEL}, Firestore: ${FIREBASE_PROJECT_ID}/${FIRESTORE_DATABASE_ID})`);

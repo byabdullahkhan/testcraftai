@@ -186,7 +186,9 @@ service cloud.firestore {
           'lastTabSwitchAt',
           'startedAt',
           'lastUpdatedAt',
-          'submittedAt'
+          'submittedAt',
+          'deadlineAt',
+          'savedAnswers'
         ])
         && data.sessionId == sessionIdParam
         && data.testId == testIdParam
@@ -210,7 +212,9 @@ service cloud.firestore {
         && (!('lastTabSwitchAt' in data) || (data.lastTabSwitchAt is string && data.lastTabSwitchAt.size() <= 64))
         && data.startedAt is string && data.startedAt.size() <= 64
         && data.lastUpdatedAt is string && data.lastUpdatedAt.size() <= 64
-        && (!('submittedAt' in data) || (data.submittedAt is string && data.submittedAt.size() <= 64));
+        && (!('submittedAt' in data) || (data.submittedAt is string && data.submittedAt.size() <= 64))
+        && (!('deadlineAt' in data) || (data.deadlineAt is string && data.deadlineAt.size() <= 64))
+        && (!('savedAnswers' in data) || (data.savedAnswers is list && data.savedAnswers.size() <= 200));
     }
 
     // Schema Validation Blueprint: UserProfile
@@ -481,7 +485,9 @@ service cloud.firestore {
             'tabSwitchCount',
             'lastTabSwitchAt',
             'lastUpdatedAt',
-            'submittedAt'
+            'submittedAt',
+            'deadlineAt',
+            'savedAnswers'
           ]);
 
         allow delete: if isSignedIn()

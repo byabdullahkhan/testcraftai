@@ -453,40 +453,59 @@ export const TestTaker: React.FC<TestTakerProps> = ({
         enableCompetitiveScoring: joinRes.enableCompetitiveScoring,
       });
 
+      // Resume support: server keeps the attempt deadline and saved answers,
+      // so reopening before the deadline continues the same attempt instead
+      // of restarting the timer.
+      const savedById = new Map<string, StudentAnswer>(
+        (joinRes.participant.savedAnswers || []).map((a: StudentAnswer) => [a.questionId, a])
+      );
       const initialMap = new Map<string, StudentAnswer>();
       testData.questions.forEach((q: any) => {
+        const saved = savedById.get(q.id);
         initialMap.set(q.id, {
           questionId: q.id,
-          selectedOptionIds: [],
-          selectedBoolean: null,
-          theoryAnswer: '',
-          isLocked: false,
+          selectedOptionIds: saved?.selectedOptionIds || [],
+          selectedBoolean: saved?.selectedBoolean ?? null,
+          theoryAnswer: saved?.theoryAnswer || '',
+          isLocked: Boolean(saved?.isLocked),
         });
       });
 
       setAnswers(initialMap);
       answersRef.current = initialMap;
-      questionAnswerTimesRef.current = {};
-      tabSwitchCountRef.current = 0;
-      setTabSwitchCount(0);
+      questionAnswerTimesRef.current = { ...(joinRes.participant.questionAnswerTimes || {}) };
+      tabSwitchCountRef.current = joinRes.participant.tabSwitchCount || 0;
+      setTabSwitchCount(joinRes.participant.tabSwitchCount || 0);
 
       const nowMs = Date.now();
-      setStartTime(nowMs);
-      startTimeRef.current = nowMs;
+      const startedMs = Date.parse(joinRes.participant.startedAt || '');
+      const startMs = Number.isNaN(startedMs) ? nowMs : Math.min(startedMs, nowMs);
+      setStartTime(startMs);
+      startTimeRef.current = startMs;
       setHasStarted(true);
 
-      // Timer uses whichever deadline arrives first: per-student test timer OR hard upload-window expiration
-      const personalSecs = testData.timeLimitMinutes ? testData.timeLimitMinutes * 60 : null;
-      const windowSecs = testData.expiresAt
-        ? Math.max(0, Math.floor((Date.parse(testData.expiresAt) - nowMs) / 1000))
-        : null;
-
-      if (personalSecs !== null && windowSecs !== null) {
-        setSecondsRemaining(Math.min(personalSecs, windowSecs));
-      } else if (personalSecs !== null) {
-        setSecondsRemaining(personalSecs);
-      } else if (windowSecs !== null) {
-        setSecondsRemaining(windowSecs);
+      // Timer counts to the server-recorded deadline (per-student limit
+      // capped by the test window); fall back to local computation.
+      const deadlineMs = Date.parse(joinRes.participant.deadlineAt || '');
+      if (!Number.isNaN(deadlineMs)) {
+        setSecondsRemaining(Math.max(0, Math.floor((deadlineMs - nowMs) / 1000)));
+      } else {
+        const personalSecs = testData.timeLimitMinutes
+          ? Math.max(
+              0,
+              testData.timeLimitMinutes * 60 - Math.floor((nowMs - startMs) / 1000)
+            )
+          : null;
+        const windowSecs = testData.expiresAt
+          ? Math.max(0, Math.floor((Date.parse(testData.expiresAt) - nowMs) / 1000))
+          : null;
+        if (personalSecs !== null && windowSecs !== null) {
+          setSecondsRemaining(Math.min(personalSecs, windowSecs));
+        } else if (personalSecs !== null) {
+          setSecondsRemaining(personalSecs);
+        } else if (windowSecs !== null) {
+          setSecondsRemaining(windowSecs);
+        }
       }
     } catch (err: any) {
       console.error(err);

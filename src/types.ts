@@ -185,6 +185,8 @@ export interface LiveParticipant {
   startedAt: string;
   lastUpdatedAt: string;
   submittedAt?: string;
+  deadlineAt?: string;
+  savedAnswers?: StudentAnswer[];
 }
 
 export const isSuperAdmin = (userOrRole?: UserProfile | string | null): boolean => {
