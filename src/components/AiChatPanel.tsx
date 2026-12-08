@@ -98,11 +98,17 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Sure! Send your notes and I will make the test.',
+      text: "Hello! Chat with me, or send your notes — I'll ask a few questions and make your test.",
     },
   ]);
   const [input, setInput] = useState('');
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  // Notes sent for a test are kept and resent on every interview turn, so
+  // generation still has them after the planning questions are answered.
+  const [pendingNotes, setPendingNotes] = useState<{
+    notesText?: string;
+    attachment?: { fileName: string; mimeType: string; dataBase64?: string };
+  } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [preview, setPreview] = useState<DocumentAnalysisResult | null>(null);
   const [limit, setLimit] = useState<ChatLimit | null>(null);
@@ -154,14 +160,20 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
 
   const handleSend = async () => {
     const text = input.trim();
-    if ((!text && !attachedFile) || generating || limitReached) return;
+    // Note: the daily limit applies to TEST generations only. Casual chat
+    // stays available even after the test limit is finished, so the limit
+    // is not a send guard here — the server returns 429 for test requests.
+    if ((!text && !attachedFile) || generating) return;
     setError(null);
     setPdfBlocked(false);
 
     const userMessage: ChatMessage = {
       id: `msg-${++messageIdRef.current}`,
       role: 'user',
-      text: text || `Build a test from the attached file (${attachedFile?.name}).`,
+      // Notes attached with no instruction start the planning questions:
+      // label the attachment so the server asks name/count/type/etc.
+      // instead of auto-generating a test.
+      text: text || `Attached file: ${attachedFile?.name}`,
       attachmentName: attachedFile?.name,
     };
     const historyForRequest = [...messages, userMessage]
@@ -176,28 +188,51 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
     setGenerating(true);
 
     try {
-      let attachment: { fileName: string; mimeType: string; dataBase64?: string } | undefined;
-      let notesText = text;
+      // Pasted study notes (long, multi-line material) count as notes,
+      // just like an attached file. Ordinary chat text is not notes.
+      const pastedNotes =
+        (text.length >= 300 && text.split('\n').filter(l => l.trim()).length >= 4) ||
+        text.length >= 1000;
+      let attachment = pendingNotes?.attachment;
+      let notesText = pendingNotes?.notesText || '';
+      if (pastedNotes) {
+        notesText = [notesText, text].filter(Boolean).join('\n\n');
+      }
       if (fileToSend) {
         const prepared = await prepareAttachmentPayload(fileToSend);
+        attachment = {
+          fileName: prepared.fileName,
+          mimeType: prepared.mimeType,
+          dataBase64: prepared.dataBase64,
+        };
         if (prepared.textContent !== undefined) {
           notesText = [notesText, prepared.textContent].filter(Boolean).join('\n\n');
-        } else {
-          attachment = {
-            fileName: prepared.fileName,
-            mimeType: prepared.mimeType,
-            dataBase64: prepared.dataBase64,
-          };
         }
+      }
+      const notesProvided = Boolean(fileToSend || pastedNotes || pendingNotes);
+      if (fileToSend || pastedNotes) {
+        setPendingNotes({ notesText: notesText || undefined, attachment });
+      }
+      if (/^(cancel|rok do|stop|rehne do|chor do|choro)\b/i.test(text)) {
+        setPendingNotes(null);
       }
 
       const result = await apiService.chatGenerateTest({
         messages: historyForRequest,
         notesText: notesText || undefined,
         attachment,
+        notesProvided,
       });
 
       if (result.limit) setLimit(result.limit);
+      if (result.type === 'chat') {
+        // Casual conversation: a normal AI text reply, no test preview.
+        setMessages(prev =>
+          prev.map(m => (m.id === typingId ? { ...m, typing: false, text: result.reply } : m))
+        );
+        return;
+      }
+      setPendingNotes(null);
       setPreview(result);
       setSaveState('idle');
       setSavedTest(null);
@@ -249,7 +284,9 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
         creatorUid: currentUser.uid,
         creatorEmail: currentUser.email,
         showCreatorName: true,
-        timeLimitMinutes: null,
+        // Time limit from the chat interview: minutes when the teacher chose
+        // a timed test, null when they chose untimed.
+        timeLimitMinutes: preview.timeLimitMinutes ?? null,
         linkDurationMinutes: null,
         enableCompetitiveScoring: false,
         questions: preview.questions,
@@ -300,13 +337,13 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
           {limit ? (
             limit.remaining > 0 ? (
               <>
-                <span className="text-blue-700 font-bold">{limit.remaining}</span> chat{limit.remaining === 1 ? '' : 's'} left today
+                <span className="text-blue-700 font-bold">{limit.remaining}</span> test{limit.remaining === 1 ? '' : 's'} left today
               </>
             ) : (
-              'Limit reached today'
+              'Test limit reached today'
             )
           ) : (
-            'Free daily chats'
+            'Free · 3 tests a day'
           )}
         </span>
       </div>
@@ -353,6 +390,8 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
               <h3 className="text-base font-extrabold text-slate-950 font-display mt-0.5">{preview.title}</h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 {preview.subject} · {preview.questions.length} questions · {totalMarksOf(preview)} marks
+                {preview.timeLimitMinutes !== undefined &&
+                  (preview.timeLimitMinutes ? ` · ${preview.timeLimitMinutes} min time limit` : ' · No time limit')}
               </p>
             </div>
 
@@ -476,7 +515,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
 
         {limitReached && (
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
-            Today&apos;s limit is finished, try again tomorrow.
+            Today&apos;s test limit is finished, try again tomorrow. You can still chat here.
           </div>
         )}
 
@@ -518,7 +557,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={generating || limitReached}
+            disabled={generating}
             aria-label="Attach a file: PDF, image, or Word document"
             title="Attach a file: PDF, image, or Word document"
             className="w-10 h-10 shrink-0 rounded-full border border-slate-300 bg-white hover:bg-slate-50 hover:border-blue-300 text-slate-600 hover:text-blue-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
@@ -535,10 +574,10 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
               }
             }}
             rows={2}
-            disabled={generating || limitReached}
+            disabled={generating}
             placeholder={
               limitReached
-                ? "Today's limit is finished, try again tomorrow."
+                ? "Today's test limit is finished — you can still chat."
                 : 'Paste your notes or tell me the test you need…'
             }
             aria-label="Message the AI test builder"
@@ -547,7 +586,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
           <button
             type="button"
             onClick={() => void handleSend()}
-            disabled={generating || limitReached || (!input.trim() && !attachedFile)}
+            disabled={generating || (!input.trim() && !attachedFile)}
             aria-label="Send message"
             className="w-10 h-10 shrink-0 rounded-full bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-center"
           >

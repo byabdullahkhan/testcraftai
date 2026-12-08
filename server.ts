@@ -2687,9 +2687,230 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
 // API ROUTES: AI CHAT TEST BUILDER (homepage chat, no sign-in required)
 // ------------------------------------
 
-// Free daily allowance for AI chat test generations. One clearly-named constant:
-// change this number to change the free allowance for every teacher.
+// Free daily allowance for AI chat TEST generations. Only a generated test
+// consumes it: casual chat replies are free and unlimited.
 const AI_CHAT_DAILY_GENERATION_LIMIT = 3;
+
+// ------------------------------------
+// AI CHAT INTENT ROUTING
+// A test is built ONLY when the teacher explicitly asks for one. Greetings,
+// small talk and general questions are answered conversationally; a bare
+// topic, pasted notes, or an attached file with no instruction is clarified
+// (ask what they want made) instead of silently turning into a test.
+// The deterministic rule is the fast path and hard guard: a greeting or
+// clearly casual message can never reach test generation. Anything the
+// keywords cannot settle (an opinion about students, an indirect request
+// like "I need something for tomorrow's quiz", pasted notes) is understood
+// semantically by Gemini in conversation context, and only then routed:
+// casual talk gets a simple conversation reply, a test request in any
+// wording starts the guided interview, and notes start the interview with
+// the topic taken from the notes. If Gemini is unavailable, the
+// deterministic router plus a clarify question is the fallback — a test
+// is never guessed.
+// ------------------------------------
+type AiChatIntent = 'test' | 'chat' | 'clarify';
+
+const AI_CHAT_TEST_NOUN = /\b(test|tests|mcqs?|questions?|quiz|quizzes|paper|papers|sawal|sawalat)\b/;
+const AI_CHAT_TEST_VERB =
+  /\b(make|makes|build|builds|create|creates|generate|generates|prepare|prepares|give|gives|set|compose|banao|banayen|bana|banado|banaoo|banaye|banain|banaein|banaiye|banwa|bna|bnao|tayyar|tyar|tyaar|likho)\b/;
+const AI_CHAT_GREETING =
+  /\b(hello|hi|hey|hii+|salam|salaam|assalam|assalamu|aoa|adab|good\s+(morning|afternoon|evening)|namaste)\b|kya haal|kia haal|how are you|kaise ho|kese ho/;
+const AI_CHAT_QUESTION =
+  /\?|\b(what|how|why|when|where|who|which|whose|kya|kaise|kese|kyun|kyon|kab|kahan|kidhar|kon|kis|kin)\b/;
+
+function classifyAiChatIntent(messages: AiChatMessage[]): AiChatIntent {
+  const userMessages = messages.filter(m => m.role === 'user');
+  const latest =
+    userMessages.length > 0 ? userMessages[userMessages.length - 1].text.trim().toLowerCase() : '';
+  // Attachment / notes only, with no instruction at all.
+  if (!latest) return 'clarify';
+
+  // Follow-up confirmation: the assistant just asked for test details
+  // ("How many questions? MCQ or theory?") and the teacher answers with
+  // just a number / type / difficulty.
+  const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
+  if (
+    lastAssistant &&
+    /how many questions|kitne (questions|sawal|mcq)|mcq or theory|difficulty|marks|timed|time limit|naam kya|topic or subject/i.test(lastAssistant.text)
+  ) {
+    const words = latest.split(/\s+/).length;
+    if (
+      words <= 6 &&
+      (/\b\d{1,3}\b/.test(latest) || /\b(mcqs?|theory|easy|medium|hard|mixed|true|false)\b/.test(latest))
+    ) {
+      return 'test';
+    }
+  }
+
+  // "How many tests can I make?" asks about the limit, it is not a request.
+  if (/^\s*(how many|kitne|kitni)\b/.test(latest)) return 'chat';
+
+  const hasTestNoun = AI_CHAT_TEST_NOUN.test(latest);
+  const hasTestVerb = AI_CHAT_TEST_VERB.test(latest);
+  const hasCount = /\b\d{1,3}\s*(mcqs?|questions?|sawal|sawalat|true\s*\/\s*false)\b/.test(latest);
+  const wantsIt = /\b(chahiye|chahye|chahiyen)\b/.test(latest);
+  if ((hasTestVerb && hasTestNoun) || hasCount || (hasTestNoun && wantsIt)) return 'test';
+
+  if (AI_CHAT_GREETING.test(latest) || AI_CHAT_QUESTION.test(latest)) return 'chat';
+
+  // Anything else (bare topic, pasted notes, plain statement) is ambiguous:
+  // ask what they want instead of guessing a test.
+  return 'clarify';
+}
+
+const AI_CHAT_NOTES_TOPIC = 'From your notes';
+
+function aiChatLatestUserText(messages: AiChatMessage[]): string {
+  const userMessages = messages.filter(m => m.role === 'user');
+  return userMessages.length > 0 ? userMessages[userMessages.length - 1].text.trim() : '';
+}
+
+// Hard guard: a short greeting with no test words is always casual chat,
+// whatever any classifier might say.
+function isAiChatGreetingOnly(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  return (
+    t.length > 0 &&
+    t.split(/\s+/).length <= 5 &&
+    AI_CHAT_GREETING.test(t) &&
+    !AI_CHAT_TEST_NOUN.test(t)
+  );
+}
+
+// Pasted study notes look like material, not a sentence: long and
+// multi-line. This is only the fallback when Gemini cannot judge — with
+// Gemini available, meaning decides, so a long casual message stays chat.
+function looksLikePastedNotes(text: string): boolean {
+  const t = text.trim();
+  const lines = t.split(/\n/).filter(l => l.trim().length > 0).length;
+  return (t.length >= 300 && lines >= 4) || t.length >= 1000;
+}
+
+interface AiChatUnderstanding {
+  intent: 'casual' | 'test_request' | 'notes';
+  reply?: string;
+  topic?: string;
+}
+
+// Semantic understanding of the latest message in conversation context.
+// The teacher may write in English or Roman Urdu, in any wording: casual
+// talk (greetings, opinions, complaints, general questions — even about
+// students or teaching) is simple conversation; wanting a test/paper/quiz
+// made, however indirectly, is a test request; a message that IS study
+// material is notes. Returns null when Gemini cannot judge, so the caller
+// falls back to the deterministic router instead of guessing.
+async function understandAiChatMessage(
+  aiClient: GoogleGenAI,
+  messages: AiChatMessage[],
+  fileName: string
+): Promise<AiChatUnderstanding | null> {
+  const conversationText = messages
+    .map(m => `${m.role === 'assistant' ? 'AI' : 'Teacher'}: ${m.text.slice(0, 4000)}`)
+    .join('\n')
+    .slice(-12000);
+  const prompt = `A teacher is chatting on the TestCraft AI homepage. Understand the MEANING of the teacher's latest message in context. They may write English or Roman Urdu, in any wording.
+
+CONVERSATION:
+${conversationText}
+${fileName ? `\nThe teacher attached a file: ${fileName}.\n` : ''}
+Classify the latest teacher message:
+- "casual": greetings, small talk, opinions, complaints, general questions — even about students, teaching, or exams. Example: "aaj kal students parhte hi nahi hain" is casual. For casual, also write a short, natural reply in the teacher's own language, like a simple conversation. Do not ask interview questions, do not push making a test, and never invent TestCraft features, prices, or numbers.
+- "test_request": the teacher wants a test, paper, quiz, or questions made or prepared, in ANY wording, however indirect. Examples: "test banao", "kal class ke liye ek paper chahiye", "students ke liye sawal tayyar kar do", "I need something for tomorrow's quiz". Do not write a reply — the server will ask the planning questions. Set "topic" only if the teacher explicitly stated a topic or subject.
+- "notes": the latest message itself is pasted study notes or study material content, not an instruction or opinion.
+If unsure, choose "casual".`;
+  const schema = {
+    type: Type.OBJECT,
+    properties: {
+      intent: { type: Type.STRING, description: 'One of casual, test_request, notes.' },
+      reply: { type: Type.STRING, description: 'For casual only: short natural reply in the teacher language. Empty otherwise.' },
+      topic: { type: Type.STRING, description: 'For test_request only: topic/subject if explicitly stated, else empty.' },
+    },
+    propertyOrdering: ['intent', 'reply', 'topic'],
+    required: ['intent'],
+  };
+  for (const modelName of getCandidateGeminiModels()) {
+    try {
+      const response = await aiClient.models.generateContent({
+        model: modelName,
+        contents: { parts: [{ text: prompt }] },
+        config: {
+          systemInstruction:
+            'You understand a teacher chatting with TestCraft AI, in English or Roman Urdu, by meaning rather than keywords. Return ONLY one valid JSON object matching the schema.',
+          abortSignal: AbortSignal.timeout(60000),
+          maxOutputTokens: 1024,
+          ...(modelName.startsWith('gemini-4') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        },
+      });
+      let rawText = (response.text || '{}').trim();
+      if (rawText.startsWith('```')) {
+        rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+      }
+      const parsed = JSON.parse(rawText);
+      const intent = String(parsed?.intent || '').trim().toLowerCase();
+      if (intent === 'casual' || intent === 'test_request' || intent === 'notes') {
+        return {
+          intent,
+          reply: typeof parsed?.reply === 'string' ? parsed.reply.trim() : undefined,
+          topic: typeof parsed?.topic === 'string' && parsed.topic.trim() ? parsed.topic.trim().slice(0, 100) : undefined,
+        };
+      }
+    } catch (err: any) {
+      console.error(`Gemini AI chat understanding failed for ${modelName}:`, err?.message || err);
+    }
+  }
+  return null;
+}
+
+// Plain-text conversational reply via Gemini (no JSON schema, no test
+// generation). Used for greetings, general questions, and clarifications.
+async function generateAiChatReply(
+  aiClient: GoogleGenAI,
+  messages: AiChatMessage[],
+  intent: AiChatIntent,
+  fileName: string
+): Promise<string> {
+  const conversationText = messages
+    .map(m => `${m.role === 'assistant' ? 'AI' : 'Teacher'}: ${m.text}`)
+    .join('\n');
+  const clarifyNote =
+    intent === 'clarify'
+      ? '\nThe teacher has not clearly asked for a test. Do NOT build a test and do not start asking test-planning questions. Reply conversationally; if it fits naturally, you may ask what they would like help with.\n'
+      : '';
+  const prompt = `The teacher is chatting with you on the TestCraft AI homepage.
+
+CONVERSATION:
+${conversationText}
+${fileName ? `\nThe teacher attached a file: ${fileName}.\n` : ''}${clarifyNote}
+Reply helpfully in the same language the teacher uses (English or Roman Urdu). Keep the reply short (a few sentences).`;
+
+  let lastErr = 'AI chat failed.';
+  for (const modelName of getCandidateGeminiModels()) {
+    try {
+      const response = await aiClient.models.generateContent({
+        model: modelName,
+        contents: { parts: [{ text: prompt }] },
+        config: {
+          systemInstruction:
+            "You are TestCraft AI's friendly chat assistant on the homepage. Have a simple, natural conversation in the teacher's own language (English or Roman Urdu) and answer questions about TestCraft. You build tests from notes, PDFs, or photos of notes; tests are free; saving a test to an account needs sign-in. Never invent TestCraft features, prices, student counts, or testimonials. Casual talk is just conversation: do not steer it into making a test and do not ask test-planning questions unless the teacher asks for a test. Never generate test questions in chat.",
+          abortSignal: AbortSignal.timeout(60000),
+          maxOutputTokens: 1024,
+          ...(modelName.startsWith('gemini-4') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+        },
+      });
+      const text = (response.text || '').trim();
+      if (text) return text;
+      lastErr = 'AI chat returned an empty reply.';
+    } catch (err: any) {
+      console.error(`Gemini AI chat reply failed for ${modelName}:`, err?.message || err);
+      lastErr = err?.message || 'AI chat error';
+    }
+  }
+  throw new Error(lastErr);
+}
+
+// How many AI chat test generations this visitor/teacher has left today.
 
 // In-memory per-day usage for the chat builder, keyed by signed-in teacher uid
 // when a valid Firebase ID token is supplied, otherwise by client IP. This mirrors
@@ -2736,45 +2957,467 @@ interface AiChatMessage {
   text: string;
 }
 
-function parseAiChatPreferences(messages: AiChatMessage[]): {
-  questionCount: number;
-  difficulty: string;
-  questionTypes: string;
-} {
-  const userText = messages
-    .filter(m => m && m.role === 'user' && typeof m.text === 'string')
-    .map(m => m.text)
-    .join('\n')
-    .toLowerCase();
+// ------------------------------------
+// AI CHAT INTERVIEW — guided test planning, no guessing
+// When a teacher asks for a test, the AI interviews them first and
+// collects EVERY detail before any test is generated. The server enforces
+// this deterministically from the conversation history: the test-generation
+// path is unreachable while any field is missing, so no default (no
+// "tukka") can ever be invented for a title, count, difficulty, marks,
+// or time limit. Interview questions are fixed server-side strings, so the
+// interview works even when Gemini is not configured, costs nothing, and
+// never consumes the daily test limit. Interview state is derived from the
+// message history on every request (no server-side session): the last
+// assistant interview question sets the pending field, and the teacher's
+// next message answers it.
+// The eight details, asked in this order:
+//   title, topic, questionCount, questionTypes, difficulty,
+//   marksPerQuestion, timed (timed or untimed), timeLimitMinutes
+//   (only asked when the test is timed; an untimed test has no limit).
+// ------------------------------------
 
-  let questionCount = 0;
-  const countMatch = userText.match(/(\d{1,3})\s*(?:mcqs?|questions?|true\s*\/\s*false|theory)/);
-  if (countMatch) {
-    questionCount = Number(countMatch[1]);
-  } else {
-    const anyNumber = userText.match(/\b(\d{1,3})\b/);
-    if (anyNumber) questionCount = Number(anyNumber[1]);
+type AiChatInterviewField =
+  | 'title'
+  | 'topic'
+  | 'questionCount'
+  | 'questionTypes'
+  | 'difficulty'
+  | 'marksPerQuestion'
+  | 'timed'
+  | 'timeLimitMinutes';
+
+interface AiChatInterview {
+  title?: string;
+  topic?: string;
+  questionCount?: number;
+  questionTypes?: 'mcq' | 'true_false' | 'theory' | 'mixed';
+  difficulty?: 'easy' | 'medium' | 'hard' | 'easy-medium' | 'mixed';
+  marksPerQuestion?: number;
+  timed?: boolean;
+  timeLimitMinutes?: number | null;
+}
+
+const AI_CHAT_INTERVIEW_ORDER: AiChatInterviewField[] = [
+  'title',
+  'topic',
+  'questionCount',
+  'questionTypes',
+  'difficulty',
+  'marksPerQuestion',
+  'timed',
+  'timeLimitMinutes',
+];
+
+const AI_CHAT_INTERVIEW_QUESTIONS: Record<
+  AiChatInterviewField,
+  { en: string; ur: string; match: RegExp }
+> = {
+  title: {
+    en: 'What name should I give this test? (For example: Chapter 3 Test)',
+    ur: 'Is test ka naam kya rakhoon? (Masalan: Chapter 3 Test)',
+    match: /naam kya rakhoon|what name should i give/i,
+  },
+  topic: {
+    en: 'What is the topic or subject of this test?',
+    ur: 'Is test ka topic ya subject kya hai?',
+    match: /topic ya subject kya hai|what is the topic or subject/i,
+  },
+  questionCount: {
+    en: 'How many questions should the test have?',
+    ur: 'Test mein kitne questions hon?',
+    match: /kitne questions hon|how many questions should/i,
+  },
+  questionTypes: {
+    en: 'Should it be MCQ, theory, or a mix of both?',
+    ur: 'MCQ hon, theory ho, ya dono ka mix ho?',
+    match: /mcq hon, theory ho|should it be mcq, theory/i,
+  },
+  difficulty: {
+    en: 'What difficulty should it be — easy, medium, or hard?',
+    ur: 'Difficulty kya ho — easy, medium, ya hard?',
+    match: /difficulty kya ho|what difficulty should/i,
+  },
+  marksPerQuestion: {
+    en: 'How many marks should each question carry?',
+    ur: 'Har question ke kitne marks hon?',
+    match: /har question ke kitne marks|how many marks should each question/i,
+  },
+  timed: {
+    en: 'Should this test be timed or untimed — will it have a time limit?',
+    ur: 'Ye test timed hoga ya untimed? Matlab time limit hogi ya nahi?',
+    match: /timed hoga ya untimed|should this test be timed or untimed/i,
+  },
+  timeLimitMinutes: {
+    en: 'What should the time limit be, in minutes?',
+    ur: 'Time limit kitne minutes ki ho?',
+    match: /time limit kitne minutes|what should the time limit be/i,
+  },
+};
+
+const AI_CHAT_ROMAN_URDU =
+  /\b(banao|banayen|banado|bana|banwa|kitne|kitni|kya|kaise|kese|kyun|kyon|mujhe|mera|meri|naam|rakhoon|rakho|hai|hon|ho|chahiye|sawal|sawalat|asaan|asan|mushkil|nahi|nahin|timed hoga|untimed|haan|han|ji|theek)\b/;
+
+function aiChatUsesRomanUrdu(messages: AiChatMessage[]): boolean {
+  return messages.some(m => m.role === 'user' && AI_CHAT_ROMAN_URDU.test(m.text.toLowerCase()));
+}
+
+function aiChatClampCount(n: number): number {
+  return Math.min(30, Math.max(1, Math.round(n)));
+}
+
+function aiChatClampMarks(n: number): number {
+  return Math.min(50, Math.max(1, Math.round(n)));
+}
+
+function aiChatClampMinutes(n: number): number {
+  return Math.min(600, Math.max(1, Math.round(n)));
+}
+
+function aiChatParseCount(text: string): number | undefined {
+  const m = text.match(/(\d{1,3})\s*(?:mcqs?|questions?|sawal|sawalat|true\s*\/\s*false)/);
+  return m ? aiChatClampCount(Number(m[1])) : undefined;
+}
+
+function aiChatParseBareNumber(text: string): number | undefined {
+  const m = text.trim().match(/^(\d{1,3})$/);
+  return m ? Number(m[1]) : undefined;
+}
+
+function aiChatParseTypes(text: string): AiChatInterview['questionTypes'] {
+  const t = text.toLowerCase();
+  if (/\bmix|mixed|dono|both\b/.test(t)) return 'mixed';
+  if (/\btheory\b|descriptive|short answer|long answer/.test(t)) return 'theory';
+  if (/true\s*\/\s*false|true false/.test(t)) return 'true_false';
+  if (/\bmcq\b|multiple choice/.test(t)) return 'mcq';
+  return undefined;
+}
+
+function aiChatParseDifficulty(text: string): AiChatInterview['difficulty'] {
+  const t = text.toLowerCase();
+  if (/easy[\s-]*medium|medium[\s-]*easy/.test(t)) return 'easy-medium';
+  if (/\bhard\b|\bdifficult\b|\bmushkil\b/.test(t)) return 'hard';
+  if (/\bmedium\b/.test(t)) return 'medium';
+  if (/\beasy\b|\basaan\b|\basan\b/.test(t)) return 'easy';
+  return undefined;
+}
+
+function aiChatParseMarks(text: string): number | undefined {
+  const m = text.match(/(\d{1,3})\s*marks?\b/);
+  return m ? aiChatClampMarks(Number(m[1])) : undefined;
+}
+
+function aiChatParseTimeMinutes(text: string): number | undefined {
+  const m = text.match(/(\d{1,4})\s*(?:minutes?|mins?|min)\b/);
+  if (m) return aiChatClampMinutes(Number(m[1]));
+  const h = text.match(/(\d{1,2})\s*(?:hours?|hrs?|ghanta|ghantay)\b/);
+  if (h) return aiChatClampMinutes(Number(h[1]) * 60);
+  return undefined;
+}
+
+// Returns timed=true/false. A minutes value in the same message ("60
+// minutes") also means timed, and carries the minutes with it.
+function aiChatParseTimed(text: string): { timed: boolean; timeLimitMinutes?: number } | undefined {
+  const t = text.toLowerCase();
+  if (/\buntimed\b|no time limit|time limit nahi|bina time|without time|limit nahi|no limit\b/.test(t)) {
+    return { timed: false };
   }
-  questionCount = questionCount > 0 ? Math.min(30, Math.max(1, questionCount)) : 10;
+  const minutes = aiChatParseTimeMinutes(t);
+  if (minutes !== undefined) return { timed: true, timeLimitMinutes: minutes };
+  if (/\btimed\b|time limit|limit ho|limit hogi|limit hai|^(haan|han|yes|ji)\b/.test(t)) {
+    return { timed: true };
+  }
+  if (/^(nahi|nahin|no|na)\b/.test(t)) return { timed: false };
+  return undefined;
+}
 
-  const wantsEasy = /\beasy\b/.test(userText);
-  const wantsMedium = /\bmedium\b/.test(userText);
-  const wantsHard = /\bhard\b|\bdifficult\b/.test(userText);
-  const difficulty = wantsHard ? 'hard' : wantsEasy && wantsMedium ? 'easy-medium' : wantsEasy ? 'easy' : wantsMedium ? 'medium' : 'mixed';
+function aiChatCleanFreeText(s: string): string | undefined {
+  const c = s.replace(/[?.,;:!]+$/g, '').trim();
+  return c.length >= 2 && c.length <= 100 ? c : undefined;
+}
 
-  const mentionsMcq = /\bmcq\b|multiple choice/.test(userText);
-  const mentionsTrueFalse = /true\s*\/\s*false|true false/.test(userText);
-  const mentionsTheory = /\btheory\b|descriptive|short answer|long answer/.test(userText);
-  const questionTypes =
-    mentionsMcq && !mentionsTrueFalse && !mentionsTheory
-      ? 'mcq'
-      : mentionsTrueFalse && !mentionsMcq && !mentionsTheory
-      ? 'true_false'
-      : mentionsTheory && !mentionsMcq && !mentionsTrueFalse
-      ? 'theory'
-      : 'mixed';
+function aiChatParseTopic(text: string): string | undefined {
+  const t = text.trim();
+  let m = t.match(/\bon\s+([a-zA-Z][\w\s\-&]{1,58}?)(?:,|\s+(?:easy|medium|hard|mcqs?|questions?|test|theory)\b|\s*$)/i);
+  if (m) return aiChatCleanFreeText(m[1]);
+  m = t.match(/\babout\s+([a-zA-Z][\w\s\-&]{1,58}?)(?:,|\s+(?:easy|medium|hard|mcqs?|questions?|test|theory)\b|\s*$)/i);
+  if (m) return aiChatCleanFreeText(m[1]);
+  m = t.match(/^(.{3,60}?)\s+(?:ka|ki|ke)\s+(?:test|mcqs?|sawal)/i);
+  if (m) return aiChatCleanFreeText(m[1]);
+  return undefined;
+}
 
-  return { questionCount, difficulty, questionTypes };
+function aiChatParseTitle(text: string): string | undefined {
+  const t = text.trim();
+  let m = t.match(/(?:name|naam|title)\s*(?:is|hai|:|=|—|-)?\s+(.{2,100})/i);
+  if (m) return aiChatCleanFreeText(m[1]);
+  m = t.match(/(?:call it|name it|is ka naam|is test ka naam)\s+(.{2,100})/i);
+  if (m) return aiChatCleanFreeText(m[1]);
+  return undefined;
+}
+
+// A greeting, a bare command, or a message full of structured test details
+// is not a name/topic answer — the interview re-asks instead of recording it.
+function aiChatIsFreeTextAnswer(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 2 || t.length > 100) return false;
+  if (AI_CHAT_GREETING.test(t.toLowerCase())) return false;
+  if (/\d+\s*(?:mcqs?|questions?|marks?|minutes?|mins?)\b/i.test(t)) return false;
+  if (/\b(banao|banayen|make|create|generate)\b/i.test(t)) return false;
+  return true;
+}
+
+// Single-message test request (used to start / restart an interview).
+// A bare count ("20 MCQs") counts as a request when starting fresh, but
+// never restarts an interview that is already in progress.
+function isAiChatTestRequestText(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (/^\s*(how many|kitne|kitni)\b/.test(t)) return false;
+  const hasTestNoun = AI_CHAT_TEST_NOUN.test(t);
+  const hasTestVerb = AI_CHAT_TEST_VERB.test(t);
+  const hasCount = /\b\d{1,3}\s*(mcqs?|questions?|sawal|sawalat|true\s*\/\s*false)\b/.test(t);
+  const wantsIt = /\b(chahiye|chahye|chahiyen)\b/.test(t);
+  return (hasTestVerb && hasTestNoun) || hasCount || (hasTestNoun && wantsIt);
+}
+
+// An explicit new test request mid-interview ("aik aur test banao",
+// "make another test") restarts the interview from scratch.
+function isAiChatExplicitTestRequest(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  const hasTestNoun = AI_CHAT_TEST_NOUN.test(t);
+  const hasTestVerb = AI_CHAT_TEST_VERB.test(t);
+  const wantsIt = /\b(chahiye|chahye|chahiyen)\b/.test(t);
+  return (hasTestVerb && hasTestNoun) || (hasTestNoun && wantsIt);
+}
+
+const AI_CHAT_CANCEL = /^\s*(cancel|rok do|stop|rehne do|rehnay do|nahi chahiye|chor do|choro)\b/i;
+
+function aiChatMissingField(collected: AiChatInterview): AiChatInterviewField | null {
+  for (const f of AI_CHAT_INTERVIEW_ORDER) {
+    // An untimed test has no minutes question and no time limit.
+    if (f === 'timeLimitMinutes' && collected.timed === false) continue;
+    if (collected[f] === undefined) return f;
+  }
+  return null;
+}
+
+function collectAiChatInterview(
+  messages: AiChatMessage[],
+  options?: { notesProvided?: boolean; forceStartLatest?: boolean }
+): {
+  active: boolean;
+  cancelled: boolean;
+  collected: AiChatInterview;
+  missing: AiChatInterviewField | null;
+} {
+  const collected: AiChatInterview = {};
+  let active = false;
+  let cancelled = false;
+  let pendingField: AiChatInterviewField | null = null;
+  // Notes were sent with this request (attachment or pasted notes, resent
+  // by the panel on every interview turn): the interview runs from the
+  // notes and the topic question is skipped — the topic IS the notes.
+  if (options?.notesProvided) {
+    active = true;
+    collected.topic = AI_CHAT_NOTES_TOPIC;
+  }
+  const lastUserIndex = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') return i;
+    }
+    return -1;
+  })();
+
+  const resetCollected = () => {
+    for (const k of Object.keys(collected) as (keyof AiChatInterview)[]) delete collected[k];
+  };
+
+  const isFieldSet = (f: AiChatInterviewField): boolean => collected[f] !== undefined;
+
+  // Harvest any explicitly stated details from a message (count with its
+  // noun, "2 marks", "60 minutes", "on photosynthesis", difficulty words).
+  // Bare numbers are never harvested here — they only count as an answer
+  // to the question the AI actually asked (see answerPendingField).
+  const applyExplicitFields = (text: string) => {
+    const lower = text.toLowerCase();
+    if (collected.questionCount === undefined) {
+      const c = aiChatParseCount(lower);
+      if (c !== undefined) collected.questionCount = c;
+    }
+    if (collected.questionTypes === undefined) {
+      const ty = aiChatParseTypes(lower);
+      if (ty) collected.questionTypes = ty;
+    }
+    if (collected.difficulty === undefined) {
+      const d = aiChatParseDifficulty(lower);
+      if (d) collected.difficulty = d;
+    }
+    if (collected.marksPerQuestion === undefined) {
+      const mk = aiChatParseMarks(lower);
+      if (mk !== undefined) collected.marksPerQuestion = mk;
+    }
+    if (collected.topic === undefined) {
+      const tp = aiChatParseTopic(text);
+      if (tp) collected.topic = tp;
+    }
+    if (collected.title === undefined) {
+      const ti = aiChatParseTitle(text);
+      if (ti) collected.title = ti;
+    }
+    if (collected.timed === undefined) {
+      const tm = aiChatParseTimed(lower);
+      if (tm) {
+        collected.timed = tm.timed;
+        if (tm.timeLimitMinutes !== undefined) collected.timeLimitMinutes = tm.timeLimitMinutes;
+      }
+    }
+    if (collected.timeLimitMinutes === undefined && collected.timed) {
+      const mins = aiChatParseTimeMinutes(lower);
+      if (mins !== undefined) collected.timeLimitMinutes = mins;
+    }
+  };
+
+  // Interpret a message as the answer to the question the AI just asked.
+  const answerPendingField = (text: string) => {
+    if (!pendingField) return;
+    const lower = text.toLowerCase();
+    const trimmed = text.trim();
+    switch (pendingField) {
+      case 'title': {
+        const ti = aiChatParseTitle(text);
+        if (ti) collected.title = ti;
+        else if (aiChatIsFreeTextAnswer(trimmed)) collected.title = aiChatCleanFreeText(trimmed);
+        break;
+      }
+      case 'topic': {
+        const tp = aiChatParseTopic(text);
+        if (tp) collected.topic = tp;
+        else if (aiChatIsFreeTextAnswer(trimmed)) collected.topic = aiChatCleanFreeText(trimmed);
+        break;
+      }
+      case 'questionCount': {
+        const c = aiChatParseCount(lower) ?? aiChatParseBareNumber(trimmed);
+        if (c !== undefined) collected.questionCount = c;
+        break;
+      }
+      case 'questionTypes': {
+        const ty = aiChatParseTypes(lower);
+        if (ty) collected.questionTypes = ty;
+        break;
+      }
+      case 'difficulty': {
+        const d = aiChatParseDifficulty(lower);
+        if (d) collected.difficulty = d;
+        break;
+      }
+      case 'marksPerQuestion': {
+        const mk = aiChatParseMarks(lower) ?? aiChatParseBareNumber(trimmed);
+        if (mk !== undefined) collected.marksPerQuestion = aiChatClampMarks(mk);
+        break;
+      }
+      case 'timed': {
+        const tm = aiChatParseTimed(lower);
+        if (tm) {
+          collected.timed = tm.timed;
+          if (tm.timeLimitMinutes !== undefined) collected.timeLimitMinutes = tm.timeLimitMinutes;
+        }
+        break;
+      }
+      case 'timeLimitMinutes': {
+        const mins = aiChatParseTimeMinutes(lower) ?? aiChatParseBareNumber(trimmed);
+        if (mins !== undefined) collected.timeLimitMinutes = aiChatClampMinutes(mins);
+        break;
+      }
+    }
+    if (isFieldSet(pendingField)) pendingField = null;
+  };
+
+  for (let mi = 0; mi < messages.length; mi++) {
+    const m = messages[mi];
+    if (m.role === 'assistant') {
+      const text = m.text || '';
+      if (/notes mil gaye|got your notes|inhi notes se/i.test(text)) {
+        // Interview started from the teacher's notes: no topic question.
+        if (collected.topic === undefined) collected.topic = AI_CHAT_NOTES_TOPIC;
+        active = true;
+      }
+      const topicSummary = text.match(/(?:samajh gaya|understood) — topic:\s*([^.\n]+)/i);
+      if (topicSummary && collected.topic === undefined) {
+        const tp = aiChatCleanFreeText(topicSummary[1]);
+        if (tp) collected.topic = tp;
+      }
+      if (/your test is ready/i.test(text)) {
+        // A finished test ends the interview; a later request starts fresh.
+        resetCollected();
+        active = false;
+        cancelled = false;
+        pendingField = null;
+        continue;
+      }
+      for (const field of AI_CHAT_INTERVIEW_ORDER) {
+        if (AI_CHAT_INTERVIEW_QUESTIONS[field].match.test(text)) {
+          pendingField = field;
+          active = true;
+          cancelled = false;
+          break;
+        }
+      }
+      continue;
+    }
+
+    // User message.
+    const text = m.text || '';
+    if (AI_CHAT_CANCEL.test(text.trim()) || /\bcancel (karo|kar do)\b/i.test(text.toLowerCase())) {
+      resetCollected();
+      active = false;
+      cancelled = true;
+      pendingField = null;
+      continue;
+    }
+    // Any later message supersedes an earlier cancel.
+    cancelled = false;
+    if (/^attached file:/i.test(text.trim())) {
+      // Notes attached with no instruction: interview from the notes.
+      active = true;
+      if (collected.topic === undefined) collected.topic = AI_CHAT_NOTES_TOPIC;
+      continue;
+    }
+    if (!active && mi === lastUserIndex && options?.forceStartLatest) {
+      // Understood semantically as a test request (or notes) even though
+      // the keyword router missed the wording: start the interview and
+      // harvest whatever this message already stated.
+      active = true;
+      pendingField = null;
+      applyExplicitFields(text);
+      if (options?.notesProvided && collected.topic === undefined) {
+        collected.topic = AI_CHAT_NOTES_TOPIC;
+      }
+      continue;
+    }
+    if (!active && isAiChatTestRequestText(text)) {
+      // Fresh interview: harvest what this message already stated.
+      active = true;
+      cancelled = false;
+      pendingField = null;
+      applyExplicitFields(text);
+      continue;
+    }
+    if (active && isAiChatExplicitTestRequest(text)) {
+      // Explicit new request mid-interview: restart from scratch.
+      resetCollected();
+      active = true;
+      cancelled = false;
+      pendingField = null;
+      applyExplicitFields(text);
+      continue;
+    }
+    if (active) {
+      answerPendingField(text);
+      applyExplicitFields(text);
+    }
+  }
+
+  const missing = active ? aiChatMissingField(collected) : null;
+  return { active, cancelled, collected, missing };
 }
 
 // How many AI chat test generations this visitor/teacher has left today.
@@ -2783,7 +3426,10 @@ app.get('/api/ai-chat/limit', async (req, res) => {
   return res.json(getAiChatUsage(key));
 });
 
-// Chat with the AI to build a test from pasted notes and/or an attached file.
+// Chat with the AI on the homepage. The request is routed by intent:
+// casual conversation and ambiguous messages get a plain-text chat reply
+// (type: 'chat', free, no daily limit), and only an explicit test request
+// builds a test (type: 'test', consumes one of the 3 daily generations).
 // No sign-in required for chatting and previewing; saving the test to an
 // account happens separately through the authenticated test-create route.
 app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 1000), async (req, res) => {
@@ -2792,7 +3438,7 @@ app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 10
     const rawMessages = Array.isArray(body.messages) ? body.messages : [];
     const messages: AiChatMessage[] = rawMessages
       .filter((m: any) => m && typeof m.text === 'string' && m.text.trim().length > 0)
-      .slice(-10)
+      .slice(-30)
       .map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' as const : 'user' as const, text: String(m.text).slice(0, 20000) }));
     const notesText = typeof body.notesText === 'string' ? body.notesText.trim().slice(0, 60000) : '';
     const attachment = body.attachment && typeof body.attachment === 'object' ? body.attachment : null;
@@ -2805,9 +3451,159 @@ app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 10
     }
 
     const usageKey = await getAiChatUsageKey(req);
+    // Notes sent with this request: an attachment (the panel resends it on
+    // every interview turn so generation still has the notes), an explicit
+    // notes flag, or pasted notes text the panel recognised.
+    const notesProvided =
+      body.notesProvided === true || !!dataBase64Raw || (!!attachment && !!fileName);
+    let interview = collectAiChatInterview(messages, { notesProvided });
+    const romanUrdu = aiChatUsesRomanUrdu(messages);
+    // First interview question after notes arrive says so — and that line
+    // is also the history marker that keeps the topic question skipped.
+    const notesPrefix =
+      notesProvided && !messages.some(m => m.role === 'assistant' && /notes mil gaye|got your notes/i.test(m.text))
+        ? romanUrdu
+          ? 'Notes mil gaye hain, inhi notes se test banaoonga. '
+          : "Got your notes — I'll build the test from them. "
+        : '';
+    const askInterviewQuestion = (
+      state: typeof interview,
+      prefix = ''
+    ) => {
+      const question = AI_CHAT_INTERVIEW_QUESTIONS[state.missing as AiChatInterviewField];
+      return res.json({
+        type: 'chat',
+        reply: prefix + (romanUrdu ? question.ur : question.en),
+        limit: getAiChatUsage(usageKey),
+        interview: { missing: state.missing, collected: state.collected },
+      });
+    };
+
+    // Interview cancelled: acknowledge, no test, no limit consumed.
+    if (interview.cancelled) {
+      return res.json({
+        type: 'chat',
+        reply: romanUrdu
+          ? 'Theek hai, test nahi banaya. Jab chahen, dobara batayen.'
+          : 'Okay, no test made. Tell me whenever you want one.',
+        limit: getAiChatUsage(usageKey),
+      });
+    }
+
+    // Guided interview: a test request never generates immediately. The
+    // server asks one missing detail at a time (fixed server-side question,
+    // no Gemini call, free, no limit) and refuses to generate until every
+    // detail — name, topic, count, type, difficulty, marks, timed/untimed,
+    // and minutes if timed — is collected. No defaults are ever guessed.
+    if (interview.active && interview.missing) {
+      return askInterviewQuestion(interview, notesPrefix);
+    }
+
+    // Semantic understanding for anything the keyword router cannot
+    // settle: casual talk in any wording stays simple conversation, a
+    // test request in any wording starts the interview, and pasted notes
+    // start the interview from the notes. Hard guards first: a greeting
+    // or a limit question is always casual, whatever the classifier says.
+    if (!interview.active) {
+      const latestText = aiChatLatestUserText(messages);
+      const deterministic = classifyAiChatIntent(messages);
+      const hardCasual =
+        isAiChatGreetingOnly(latestText) || /^\s*(how many|kitne|kitni)\b/i.test(latestText);
+      const pastedNotes = looksLikePastedNotes(latestText);
+      const testishMention =
+        /\b(test|tests|mcqs?|quiz|quizzes|paper|papers|sawal|sawalat|exam|exams|class|students?|bachon|bachay)\b/i.test(
+          latestText
+        );
+      const ambiguous =
+        !hardCasual &&
+        (deterministic === 'clarify' || pastedNotes || (deterministic === 'chat' && testishMention));
+      if (ambiguous) {
+        const understandClient = getGeminiClient();
+        const understanding = understandClient
+          ? await understandAiChatMessage(understandClient, messages, fileName)
+          : null;
+        if (understanding?.intent === 'casual') {
+          const reply =
+            understanding.reply ||
+            (understandClient
+              ? await generateAiChatReply(understandClient, messages, 'chat', fileName)
+              : '');
+          if (reply) {
+            return res.json({ type: 'chat', reply, limit: getAiChatUsage(usageKey) });
+          }
+        } else if (understanding?.intent === 'test_request' || understanding?.intent === 'notes') {
+          const fromNotes = understanding.intent === 'notes' || notesProvided;
+          interview = collectAiChatInterview(messages, {
+            notesProvided: fromNotes,
+            forceStartLatest: true,
+          });
+          let prefix = fromNotes ? notesPrefix : '';
+          if (
+            understanding.topic &&
+            interview.collected.topic === undefined &&
+            !fromNotes
+          ) {
+            interview.collected.topic = understanding.topic;
+            interview.missing = aiChatMissingField(interview.collected);
+            prefix =
+              (romanUrdu
+                ? `Samajh gaya — topic: ${understanding.topic}. `
+                : `Understood — topic: ${understanding.topic}. `) + prefix;
+          }
+          if (interview.missing) {
+            return askInterviewQuestion(interview, prefix);
+          }
+          // Complete already: fall through to generation below.
+        } else if (pastedNotes) {
+          // No Gemini to judge: pasted material starts the notes
+          // interview rather than being guessed into a test.
+          interview = collectAiChatInterview(messages, {
+            notesProvided: true,
+            forceStartLatest: true,
+          });
+          if (interview.missing) {
+            return askInterviewQuestion(interview, notesPrefix);
+          }
+        }
+        // Otherwise fall through to the deterministic chat/clarify reply.
+      }
+    }
+
+    const intent = interview.active ? 'test' : classifyAiChatIntent(messages);
+
+    // Casual conversation: greetings, small talk, general questions, and
+    // ambiguous messages (bare topic / notes / file with no instruction)
+    // are answered as chat. They never build a test and never consume
+    // the daily test-generation limit.
+    if (intent === 'chat' || intent === 'clarify') {
+      const chatClient = getGeminiClient();
+      if (!chatClient) {
+        return res.status(503).json({
+          type: 'chat',
+          error: 'Gemini AI chat is not configured yet (missing GEMINI_API_KEY on server).',
+        });
+      }
+      const reply = await generateAiChatReply(chatClient, messages, intent, fileName);
+      return res.json({ type: 'chat', reply, limit: getAiChatUsage(usageKey) });
+    }
+
+    if (!interview.active) {
+      // A test request the interview parser did not recognise (e.g. a bare
+      // number answering an older assistant question): never generate from
+      // it — start the interview at the first question instead.
+      const question = AI_CHAT_INTERVIEW_QUESTIONS.title;
+      return res.json({
+        type: 'chat',
+        reply: romanUrdu ? question.ur : question.en,
+        limit: getAiChatUsage(usageKey),
+        interview: { missing: 'title', collected: {} },
+      });
+    }
+
     const usage = getAiChatUsage(usageKey);
     if (usage.remaining <= 0) {
       return res.status(429).json({
+        type: 'test',
         error: "Today's limit is finished, try again tomorrow.",
         limit: usage,
       });
@@ -2816,11 +3612,19 @@ app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 10
     const aiClient = getGeminiClient();
     if (!aiClient) {
       return res.status(503).json({
+        type: 'test',
         error: 'Gemini AI chat builder is not configured yet (missing GEMINI_API_KEY on server).',
       });
     }
 
-    const prefs = parseAiChatPreferences(messages);
+    // The interview is complete here: every detail was collected from the
+    // teacher. These values are authoritative — no defaults anywhere.
+    const interviewCollected = interview.collected;
+    const prefs = {
+      questionCount: interviewCollected.questionCount as number,
+      difficulty: interviewCollected.difficulty as string,
+      questionTypes: interviewCollected.questionTypes as string,
+    };
     const ext = fileName.includes('.') ? fileName.split('.').pop()?.toLowerCase() || '' : '';
     const isImage = mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
     const isPdf = mimeType === 'application/pdf' || ext === 'pdf';
@@ -2877,9 +3681,13 @@ ${conversationText}
 ${extractedText ? `--- SOURCE NOTES FROM THE TEACHER ---\n${extractedText.slice(0, 60000)}\n--- END SOURCE NOTES ---\n` : 'The teacher has not pasted notes or attached a file yet: build the test from the topic described in the conversation, using your subject knowledge.'}
 
 REQUIREMENTS:
+- Test title: "${interviewCollected.title}". Use exactly this title.
+- Subject/topic: ${interviewCollected.topic === AI_CHAT_NOTES_TOPIC ? 'the topic of the teacher\'s notes above — infer the subject from the notes' : `"${interviewCollected.topic}"`}.
 - Build exactly ${prefs.questionCount} questions.
 - Difficulty: ${prefs.difficulty}.
 - Question mix: ${prefs.questionTypes === 'mcq' ? 'all multiple choice (MCQ)' : prefs.questionTypes === 'true_false' ? 'all True/False' : prefs.questionTypes === 'theory' ? 'all theory/descriptive' : 'a balanced mix of MCQ, True/False, and theory'}.
+- Every question carries exactly ${interviewCollected.marksPerQuestion} marks.
+- Time limit: ${interviewCollected.timed ? `${interviewCollected.timeLimitMinutes} minutes` : 'none — this is an untimed test'}.
 - Infer the academic level from the notes/topic (school, college, university) and match vocabulary and depth to that level.
 
 ACCURACY RULES:
@@ -2959,10 +3767,12 @@ ACCURACY RULES:
       throw new Error(lastErr);
     }
 
+    // Enforce the teacher's chosen marks per question server-side: every
+    // question carries exactly the marks collected in the interview.
     const normalizedQuestions = applyAnswerKeyToQuestions(
       dedupeNormalizedQuestions(normalizeAnalyzedQuestions(Array.isArray(parsed?.questions) ? parsed.questions : [], prefs.questionTypes)),
       new Map<number, string>()
-    );
+    ).map(q => ({ ...q, marks: interviewCollected.marksPerQuestion as number }));
 
     if (normalizedQuestions.length === 0) {
       return res.status(502).json({
@@ -2974,8 +3784,15 @@ ACCURACY RULES:
     const updatedUsage = getAiChatUsage(usageKey);
 
     return res.json({
-      title: String(parsed?.title || 'Chat-Built Test').trim(),
-      subject: String(parsed?.subject || 'General').trim(),
+      type: 'test',
+      // Title and subject are exactly what the teacher gave in the interview.
+      title: interviewCollected.title as string,
+      subject:
+        interviewCollected.topic === AI_CHAT_NOTES_TOPIC
+          ? String(parsed?.subject || '').trim() || 'From your notes'
+          : (interviewCollected.topic as string),
+      // Untimed tests carry no time limit, exactly as the teacher chose.
+      timeLimitMinutes: interviewCollected.timed ? (interviewCollected.timeLimitMinutes as number) : null,
       instructions:
         String(parsed?.instructions || '').trim() ||
         'Read every question carefully and select or write the most accurate answer.',

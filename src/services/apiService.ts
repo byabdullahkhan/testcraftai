@@ -1630,11 +1630,17 @@ export const apiService = {
     return { limit: 3, used: 0, remaining: 3 };
   },
 
+  // AI chat (homepage): returns a plain-text chat reply (type 'chat', free)
+  // or a generated test preview (type 'test', consumes one daily generation).
   async chatGenerateTest(payload: {
     messages: Array<{ role: 'user' | 'assistant'; text: string }>;
     notesText?: string;
     attachment?: { fileName: string; mimeType: string; dataBase64?: string };
-  }): Promise<DocumentAnalysisResult & { limit?: { limit: number; used: number; remaining: number } }> {
+    notesProvided?: boolean;
+  }): Promise<
+    | { type: 'chat'; reply: string; limit?: { limit: number; used: number; remaining: number } }
+    | (DocumentAnalysisResult & { type: 'test'; limit?: { limit: number; used: number; remaining: number } })
+  > {
     const endpoint = getPreferredEndpoint('/api/ai-chat/generate');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120000);
@@ -1647,8 +1653,11 @@ export const apiService = {
       });
       const contentType = res.headers.get('content-type') || '';
       const data = contentType.includes('application/json') ? await res.json() : null;
+      if (res.ok && data && data.type === 'chat' && typeof data.reply === 'string') {
+        return { type: 'chat', reply: data.reply, limit: data.limit };
+      }
       if (res.ok && data && Array.isArray(data.questions) && data.questions.length > 0) {
-        return { ...(data as DocumentAnalysisResult), usedAiBackend: true, limit: data.limit };
+        return { ...(data as DocumentAnalysisResult), type: 'test' as const, usedAiBackend: true, limit: data.limit };
       }
       const err: any = new Error(
         (data && data.error) || `Failed to build a test from this chat (HTTP ${res.status}).`

@@ -39,6 +39,9 @@ export interface DocumentAnalysisResult {
   analysisSummary: string;
   usedAiBackend?: boolean;
   fallbackReason?: string;
+  // From the AI chat interview: minutes when the teacher chose a timed test,
+  // null when they chose untimed. Absent for document-built tests.
+  timeLimitMinutes?: number | null;
   questions: Question[];
 }
 
