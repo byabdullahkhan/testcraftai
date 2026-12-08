@@ -2684,6 +2684,317 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
 });
 
 // ------------------------------------
+// API ROUTES: AI CHAT TEST BUILDER (homepage chat, no sign-in required)
+// ------------------------------------
+
+// Free daily allowance for AI chat test generations. One clearly-named constant:
+// change this number to change the free allowance for every teacher.
+const AI_CHAT_DAILY_GENERATION_LIMIT = 3;
+
+// In-memory per-day usage for the chat builder, keyed by signed-in teacher uid
+// when a valid Firebase ID token is supplied, otherwise by client IP. This mirrors
+// the in-memory rate-limit buckets above (usage resets on server restart).
+const aiChatDailyUsage = new Map<string, { day: string; count: number }>();
+
+function getAiChatDayString(date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
+
+async function getAiChatUsageKey(req: express.Request): Promise<string> {
+  const idToken = extractBearerToken(req);
+  if (idToken) {
+    const decoded = await verifyFirebaseToken(idToken).catch(() => null);
+    if (decoded?.uid) return `user:${decoded.uid}`;
+  }
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  return `anon:${ip}`;
+}
+
+function getAiChatUsage(key: string): { limit: number; used: number; remaining: number } {
+  const today = getAiChatDayString();
+  const entry = aiChatDailyUsage.get(key);
+  const used = entry && entry.day === today ? entry.count : 0;
+  return {
+    limit: AI_CHAT_DAILY_GENERATION_LIMIT,
+    used,
+    remaining: Math.max(0, AI_CHAT_DAILY_GENERATION_LIMIT - used),
+  };
+}
+
+function recordAiChatGeneration(key: string): void {
+  const today = getAiChatDayString();
+  const entry = aiChatDailyUsage.get(key);
+  if (entry && entry.day === today) {
+    entry.count += 1;
+  } else {
+    aiChatDailyUsage.set(key, { day: today, count: 1 });
+  }
+}
+
+interface AiChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+function parseAiChatPreferences(messages: AiChatMessage[]): {
+  questionCount: number;
+  difficulty: string;
+  questionTypes: string;
+} {
+  const userText = messages
+    .filter(m => m && m.role === 'user' && typeof m.text === 'string')
+    .map(m => m.text)
+    .join('\n')
+    .toLowerCase();
+
+  let questionCount = 0;
+  const countMatch = userText.match(/(\d{1,3})\s*(?:mcqs?|questions?|true\s*\/\s*false|theory)/);
+  if (countMatch) {
+    questionCount = Number(countMatch[1]);
+  } else {
+    const anyNumber = userText.match(/\b(\d{1,3})\b/);
+    if (anyNumber) questionCount = Number(anyNumber[1]);
+  }
+  questionCount = questionCount > 0 ? Math.min(30, Math.max(1, questionCount)) : 10;
+
+  const wantsEasy = /\beasy\b/.test(userText);
+  const wantsMedium = /\bmedium\b/.test(userText);
+  const wantsHard = /\bhard\b|\bdifficult\b/.test(userText);
+  const difficulty = wantsHard ? 'hard' : wantsEasy && wantsMedium ? 'easy-medium' : wantsEasy ? 'easy' : wantsMedium ? 'medium' : 'mixed';
+
+  const mentionsMcq = /\bmcq\b|multiple choice/.test(userText);
+  const mentionsTrueFalse = /true\s*\/\s*false|true false/.test(userText);
+  const mentionsTheory = /\btheory\b|descriptive|short answer|long answer/.test(userText);
+  const questionTypes =
+    mentionsMcq && !mentionsTrueFalse && !mentionsTheory
+      ? 'mcq'
+      : mentionsTrueFalse && !mentionsMcq && !mentionsTheory
+      ? 'true_false'
+      : mentionsTheory && !mentionsMcq && !mentionsTrueFalse
+      ? 'theory'
+      : 'mixed';
+
+  return { questionCount, difficulty, questionTypes };
+}
+
+// How many AI chat test generations this visitor/teacher has left today.
+app.get('/api/ai-chat/limit', async (req, res) => {
+  const key = await getAiChatUsageKey(req);
+  return res.json(getAiChatUsage(key));
+});
+
+// Chat with the AI to build a test from pasted notes and/or an attached file.
+// No sign-in required for chatting and previewing; saving the test to an
+// account happens separately through the authenticated test-create route.
+app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 1000), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const messages: AiChatMessage[] = rawMessages
+      .filter((m: any) => m && typeof m.text === 'string' && m.text.trim().length > 0)
+      .slice(-10)
+      .map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' as const : 'user' as const, text: String(m.text).slice(0, 20000) }));
+    const notesText = typeof body.notesText === 'string' ? body.notesText.trim().slice(0, 60000) : '';
+    const attachment = body.attachment && typeof body.attachment === 'object' ? body.attachment : null;
+    const fileName = attachment && typeof attachment.fileName === 'string' ? attachment.fileName.trim().slice(0, 200) : '';
+    const mimeType = attachment && typeof attachment.mimeType === 'string' ? attachment.mimeType.trim().toLowerCase() : '';
+    const dataBase64Raw = attachment && typeof attachment.dataBase64 === 'string' ? attachment.dataBase64 : '';
+
+    if (messages.length === 0 && !notesText && !dataBase64Raw) {
+      return res.status(400).json({ error: 'Please write a message, paste your notes, or attach a file.' });
+    }
+
+    const usageKey = await getAiChatUsageKey(req);
+    const usage = getAiChatUsage(usageKey);
+    if (usage.remaining <= 0) {
+      return res.status(429).json({
+        error: "Today's limit is finished, try again tomorrow.",
+        limit: usage,
+      });
+    }
+
+    const aiClient = getGeminiClient();
+    if (!aiClient) {
+      return res.status(503).json({
+        error: 'Gemini AI chat builder is not configured yet (missing GEMINI_API_KEY on server).',
+      });
+    }
+
+    const prefs = parseAiChatPreferences(messages);
+    const ext = fileName.includes('.') ? fileName.split('.').pop()?.toLowerCase() || '' : '';
+    const isImage = mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+    const isPdf = mimeType === 'application/pdf' || ext === 'pdf';
+    const isDocx =
+      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || ext === 'docx';
+
+    let extractedText = notesText;
+    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+
+    if (dataBase64Raw) {
+      const cleanBase64 = dataBase64Raw.includes(',')
+        ? dataBase64Raw.slice(dataBase64Raw.indexOf(',') + 1).replace(/\s/g, '')
+        : dataBase64Raw.replace(/\s/g, '');
+      if (cleanBase64.length > 26_000_000) {
+        return res.status(413).json({ error: 'Attached file is too large. Please keep files under 18 MB.' });
+      }
+      if (isImage) {
+        const resolvedMime = mimeType && mimeType.startsWith('image/') ? mimeType : `image/${ext === 'jpg' ? 'jpeg' : ext || 'png'}`;
+        parts.push({ inlineData: { mimeType: resolvedMime, data: cleanBase64 } });
+      } else if (isPdf) {
+        const pdfText = await extractPdfTextWithPdfJs(Buffer.from(cleanBase64, 'base64'));
+        if (pdfText.length >= 10) {
+          extractedText = [extractedText, pdfText].filter(Boolean).join('\n\n');
+        } else {
+          parts.push({ inlineData: { mimeType: 'application/pdf', data: cleanBase64 } });
+        }
+      } else if (isDocx) {
+        try {
+          const buffer = Buffer.from(cleanBase64, 'base64');
+          const xmlExtracted = extractDocxXmlWithCues(buffer).trim();
+          const docText =
+            xmlExtracted.length >= 15
+              ? xmlExtracted
+              : ((await mammoth.extractRawText({ buffer })).value || '').trim();
+          extractedText = [extractedText, docText].filter(Boolean).join('\n\n');
+        } catch (docErr: any) {
+          return res.status(400).json({
+            error: `Could not read Word (.docx) file: ${docErr?.message || 'Invalid DOCX archive.'}`,
+          });
+        }
+      } else {
+        const utfText = Buffer.from(cleanBase64, 'base64').toString('utf-8').replace(/\0/g, '').trim();
+        extractedText = [extractedText, utfText].filter(Boolean).join('\n\n');
+      }
+    }
+
+    const conversationText = messages.map(m => `${m.role === 'assistant' ? 'AI' : 'Teacher'}: ${m.text}`).join('\n');
+
+    const chatPrompt = `You are TestCraft AI's chat test builder. A teacher is chatting with you to build a test.
+
+CONVERSATION:
+${conversationText}
+
+${extractedText ? `--- SOURCE NOTES FROM THE TEACHER ---\n${extractedText.slice(0, 60000)}\n--- END SOURCE NOTES ---\n` : 'The teacher has not pasted notes or attached a file yet: build the test from the topic described in the conversation, using your subject knowledge.'}
+
+REQUIREMENTS:
+- Build exactly ${prefs.questionCount} questions.
+- Difficulty: ${prefs.difficulty}.
+- Question mix: ${prefs.questionTypes === 'mcq' ? 'all multiple choice (MCQ)' : prefs.questionTypes === 'true_false' ? 'all True/False' : prefs.questionTypes === 'theory' ? 'all theory/descriptive' : 'a balanced mix of MCQ, True/False, and theory'}.
+- Infer the academic level from the notes/topic (school, college, university) and match vocabulary and depth to that level.
+
+ACCURACY RULES:
+- Only use concepts supported by the notes or the stated topic. Do not import unrelated syllabus facts.
+- For EVERY question, write a brief 1-sentence "verificationReason" stating the key fact that proves the answer.
+- Marks are awarded only when an answer matches the exact question with the correct concept and valid logic: for every "mcq", put the EXACT verbatim correct option string(s) from "options" in "correctAnswers" and the matching 0-based index in "correctOptionIndices".
+- For every "true_false", double-check whether the exact wording is factually TRUE or FALSE and set "correctBoolean" accordingly (never default blindly to true).
+- For every "theory", write a clear, accurate "modelAnswer" capturing every concept needed for full marks.
+- For MCQs, make distractors plausible but clearly wrong to a student who understands the topic. Avoid trick wording, double negatives, and "all of the above" unless the source clearly supports it.
+- Never invent student counts, school names, or testimonials. Return ONLY one valid JSON object matching the schema.`;
+
+    const chatResponseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: 'Clean academic title for the test.' },
+        subject: { type: Type.STRING, description: 'Academic subject or course name.' },
+        instructions: { type: Type.STRING, description: 'Instructions for students.' },
+        analysisSummary: { type: Type.STRING, description: 'Concise summary of what was read and built.' },
+        questions: {
+          type: Type.ARRAY,
+          description: 'Complete list of questions with verified answers.',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              type: { type: Type.STRING, description: 'Must be one of mcq, true_false, or theory.' },
+              questionText: { type: Type.STRING, description: 'Complete clean question statement.' },
+              marks: { type: Type.NUMBER, description: 'Numeric marks for this question.' },
+              options: { type: Type.ARRAY, description: 'For mcq questions, array of clean choice strings.', items: { type: Type.STRING } },
+              verificationReason: { type: Type.STRING, description: 'Brief 1-sentence factual proof confirming the exact right answer.' },
+              correctAnswers: { type: Type.ARRAY, description: 'ALWAYS populate for mcq: exact verbatim correct option string(s). Use [] for non-mcq.', items: { type: Type.STRING } },
+              correctOptionIndices: { type: Type.ARRAY, description: 'ALWAYS populate for mcq: 0-based index/indices matching correctAnswers. Use [] for non-mcq.', items: { type: Type.INTEGER } },
+              correctBoolean: { type: Type.BOOLEAN, description: 'Required for true_false: verified true or false.' },
+              modelAnswer: { type: Type.STRING, description: 'Required for theory: thorough reference model answer.' },
+            },
+            propertyOrdering: ['type', 'questionText', 'marks', 'options', 'verificationReason', 'correctAnswers', 'correctOptionIndices', 'correctBoolean', 'modelAnswer'],
+            required: ['type', 'questionText', 'marks', 'verificationReason', 'correctAnswers', 'correctOptionIndices'],
+          },
+        },
+      },
+      propertyOrdering: ['title', 'subject', 'instructions', 'analysisSummary', 'questions'],
+      required: ['title', 'subject', 'questions'],
+    };
+
+    let parsed: any = null;
+    let usedModel = '';
+    let lastErr = 'AI chat builder failed.';
+    for (const modelName of getCandidateGeminiModels()) {
+      try {
+        const callParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> =
+          parts.length > 0 ? [...parts, { text: chatPrompt }] : [{ text: chatPrompt }];
+        const response = await aiClient.models.generateContent({
+          model: modelName,
+          contents: { parts: callParts },
+          config: {
+            systemInstruction:
+              'You are a meticulous academic assessment architect. Build source-grounded tests from a teacher chat, with verified answers. Return ONLY one valid JSON object matching the schema.',
+            abortSignal: AbortSignal.timeout(120000),
+            maxOutputTokens: 32768,
+            ...(modelName.startsWith('gemini-4') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            responseMimeType: 'application/json',
+            responseSchema: chatResponseSchema,
+          },
+        });
+        let rawText = (response.text || '{}').trim();
+        if (rawText.startsWith('```')) {
+          rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+        }
+        parsed = JSON.parse(rawText);
+        usedModel = modelName;
+        break;
+      } catch (err: any) {
+        console.error(`Gemini AI chat generation failed for ${modelName}:`, err?.message || err);
+        lastErr = err?.message || 'AI chat generation error';
+      }
+    }
+    if (!parsed) {
+      throw new Error(lastErr);
+    }
+
+    const normalizedQuestions = applyAnswerKeyToQuestions(
+      dedupeNormalizedQuestions(normalizeAnalyzedQuestions(Array.isArray(parsed?.questions) ? parsed.questions : [], prefs.questionTypes)),
+      new Map<number, string>()
+    );
+
+    if (normalizedQuestions.length === 0) {
+      return res.status(502).json({
+        error: 'No questions could be built from this chat. Please try clearer notes or a clearer photo or document.',
+      });
+    }
+
+    recordAiChatGeneration(usageKey);
+    const updatedUsage = getAiChatUsage(usageKey);
+
+    return res.json({
+      title: String(parsed?.title || 'Chat-Built Test').trim(),
+      subject: String(parsed?.subject || 'General').trim(),
+      instructions:
+        String(parsed?.instructions || '').trim() ||
+        'Read every question carefully and select or write the most accurate answer.',
+      detectedSourceType: 'mixed',
+      analysisSummary:
+        String(parsed?.analysisSummary || '').trim() ||
+        `Gemini AI (${usedModel}) built ${normalizedQuestions.length} verified questions from this chat.`,
+      usedAiBackend: true,
+      modelUsed: usedModel,
+      questions: normalizedQuestions,
+      limit: updatedUsage,
+    });
+  } catch (err: any) {
+    console.error('AI chat generation error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to build a test from this chat.' });
+  }
+});
+
+// ------------------------------------
 // API ROUTES: FIREBASE AUTH & FIRESTORE USER PROFILES
 // ------------------------------------
 

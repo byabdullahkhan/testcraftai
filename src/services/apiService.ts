@@ -1609,6 +1609,58 @@ export const apiService = {
     };
   },
 
+  // AI chat test builder (homepage chat): chatting and previewing need no sign-in.
+  // The free daily limit is tracked per visitor/teacher on the server.
+  async getAiChatLimit(): Promise<{ limit: number; used: number; remaining: number }> {
+    try {
+      const res = await fetch(getPreferredEndpoint('/api/ai-chat/limit'), {
+        headers: await getAuthHeaders(false),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          limit: Number(data.limit) || 3,
+          used: Number(data.used) || 0,
+          remaining: Number(data.remaining) || 0,
+        };
+      }
+    } catch {
+      // Fall through to the default allowance below.
+    }
+    return { limit: 3, used: 0, remaining: 3 };
+  },
+
+  async chatGenerateTest(payload: {
+    messages: Array<{ role: 'user' | 'assistant'; text: string }>;
+    notesText?: string;
+    attachment?: { fileName: string; mimeType: string; dataBase64?: string };
+  }): Promise<DocumentAnalysisResult & { limit?: { limit: number; used: number; remaining: number } }> {
+    const endpoint = getPreferredEndpoint('/api/ai-chat/generate');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: await getAuthHeaders(true),
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json() : null;
+      if (res.ok && data && Array.isArray(data.questions) && data.questions.length > 0) {
+        return { ...(data as DocumentAnalysisResult), usedAiBackend: true, limit: data.limit };
+      }
+      const err: any = new Error(
+        (data && data.error) || `Failed to build a test from this chat (HTTP ${res.status}).`
+      );
+      err.status = res.status;
+      err.limit = data?.limit;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+
   // Analyze student name with AI to classify gender & assign avatar emoji
   async analyzeStudentName(name: string): Promise<{ gender: StudentGender; avatarEmoji: string }> {
     const clean = (name || '').trim();
