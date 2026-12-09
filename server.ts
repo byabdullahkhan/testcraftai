@@ -60,6 +60,21 @@ import {
   resolveConnectorOwner,
   type ConnectorOwner,
 } from './server/firestoreRest';
+import {
+  AI_CHAT_SOURCE_TEXT_CAP,
+  AI_CHAT_GENERATION_SOURCE_CAP,
+  chunkSourceText,
+  mergeConceptMaps,
+  allocateQuestions,
+  checkCoverage,
+  planCoverageRepair,
+  buildCoverageNote,
+  buildConceptExtractionPrompt,
+  buildCoverageGenerationPrompt,
+  buildCoverageRepairPrompt,
+  type AiChatConceptMap,
+  type AiChatGenerationRequirements,
+} from './server/aiChatCoverage';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -3404,6 +3419,82 @@ function collectAiChatInterview(
   return { active, cancelled, collected, missing };
 }
 
+// One structured Gemini call for the AI chat pipeline (concept map,
+// coverage generation, coverage repair), trying candidate models in
+// order. Returns null when every model fails so callers can fall back
+// honestly instead of consuming the teacher's daily limit.
+async function callAiChatGeminiJson(
+  aiClient: GoogleGenAI,
+  parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>,
+  schema: any,
+  systemInstruction: string,
+  maxOutputTokens = 32768
+): Promise<{ parsed: any; model: string } | null> {
+  for (const modelName of getCandidateGeminiModels()) {
+    try {
+      const response = await aiClient.models.generateContent({
+        model: modelName,
+        contents: { parts },
+        config: {
+          systemInstruction,
+          abortSignal: AbortSignal.timeout(120000),
+          maxOutputTokens,
+          ...(modelName.startsWith('gemini-4') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        },
+      });
+      let rawText = (response.text || '{}').trim();
+      if (rawText.startsWith('```')) {
+        rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+      }
+      return { parsed: JSON.parse(rawText), model: modelName };
+    } catch (err: any) {
+      console.error(`Gemini AI chat call failed for ${modelName}:`, err?.message || err);
+    }
+  }
+  return null;
+}
+
+const AI_CHAT_CONCEPT_MAP_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    subject: { type: Type.STRING, description: 'Academic subject of the document.' },
+    topics: {
+      type: Type.ARRAY,
+      description: 'Every topic in the document, in document order.',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          topic: { type: Type.STRING, description: 'Topic or heading name.' },
+          concepts: {
+            type: Type.ARRAY,
+            description: 'Every testable concept under this topic.',
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                name: { type: Type.STRING, description: 'Short, specific concept name.' },
+                importance: { type: Type.INTEGER, description: '1 minor detail to 5 core/exam-worthy.' },
+                keyFacts: {
+                  type: Type.STRING,
+                  description:
+                    'Exact facts, definitions, formulas, rules, values and example details from the document for this concept.',
+                },
+              },
+              propertyOrdering: ['name', 'importance', 'keyFacts'],
+              required: ['name', 'importance', 'keyFacts'],
+            },
+          },
+        },
+        propertyOrdering: ['topic', 'concepts'],
+        required: ['topic', 'concepts'],
+      },
+    },
+  },
+  propertyOrdering: ['subject', 'topics'],
+  required: ['subject', 'topics'],
+};
+
 // Sign-in gate for the AI chat: login first, then the AI answers. Reuses
 // requireAuthenticatedUser — the same Firebase teacher-auth verification the
 // document-generation endpoint (/api/generate-test-from-document) uses. No
@@ -3444,7 +3535,12 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-gener
       .filter((m: any) => m && typeof m.text === 'string' && m.text.trim().length > 0)
       .slice(-30)
       .map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' as const : 'user' as const, text: String(m.text).slice(0, 20000) }));
-    const notesText = typeof body.notesText === 'string' ? body.notesText.trim().slice(0, 60000) : '';
+    // Full document adoption: pasted notes are kept up to the generous
+    // source cap (was 60k chars, which silently dropped the end of long
+    // notes/PDFs). Truncation beyond the cap is reported, never silent.
+    const notesTextRaw = typeof body.notesText === 'string' ? body.notesText.trim() : '';
+    const notesText = notesTextRaw.slice(0, AI_CHAT_SOURCE_TEXT_CAP);
+    const notesTruncated = notesTextRaw.length > AI_CHAT_SOURCE_TEXT_CAP;
     const attachment = body.attachment && typeof body.attachment === 'object' ? body.attachment : null;
     const fileName = attachment && typeof attachment.fileName === 'string' ? attachment.fileName.trim().slice(0, 200) : '';
     const mimeType = attachment && typeof attachment.mimeType === 'string' ? attachment.mimeType.trim().toLowerCase() : '';
@@ -3669,17 +3765,87 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-gener
 
     const conversationText = messages.map(m => `${m.role === 'assistant' ? 'AI' : 'Teacher'}: ${m.text}`).join('\n');
 
-    const chatPrompt = `You are TestCraft AI's chat test builder. A teacher is chatting with you to build a test.
+    // Full document adoption: cap the adopted source text explicitly and
+    // remember whether anything had to be left out, so it is reported to
+    // the teacher instead of silently dropped (the old 60k slice dropped
+    // the end of long PDFs without a word).
+    const sourceTruncated = notesTruncated || extractedText.length > AI_CHAT_SOURCE_TEXT_CAP;
+    if (extractedText.length > AI_CHAT_SOURCE_TEXT_CAP) {
+      extractedText = extractedText.slice(0, AI_CHAT_SOURCE_TEXT_CAP);
+    }
+    const hasDocument = Boolean(extractedText) || parts.length > 0;
+
+    const requirements: AiChatGenerationRequirements = {
+      title: interviewCollected.title as string,
+      topicLabel:
+        interviewCollected.topic === AI_CHAT_NOTES_TOPIC
+          ? "the topic of the teacher's document — infer the subject from the document"
+          : `"${interviewCollected.topic}"`,
+      questionCount: prefs.questionCount,
+      difficulty: prefs.difficulty,
+      questionTypes: prefs.questionTypes,
+      marksPerQuestion: interviewCollected.marksPerQuestion as number,
+      timed: Boolean(interviewCollected.timed),
+      timeLimitMinutes: interviewCollected.timeLimitMinutes as number | undefined,
+    };
+
+    // Step 1 (document attached): extract a concept map covering every
+    // topic and concept in the document. Long documents are read in
+    // chunks and merged so the end of the PDF is adopted too. If concept
+    // extraction fails entirely, generation falls back to the direct
+    // prompt below with the full text — never to a truncated document.
+    let conceptMap: AiChatConceptMap | null = null;
+    if (hasDocument) {
+      const chunks = extractedText ? chunkSourceText(extractedText) : [''];
+      const rawMaps: any[] = [];
+      for (let i = 0; i < chunks.length; i += 1) {
+        const prompt = buildConceptExtractionPrompt(
+          chunks[i] || '(The document is attached as a file/image — read every page of it.)',
+          i,
+          chunks.length
+        );
+        const callParts =
+          i === 0 && parts.length > 0 ? [...parts, { text: prompt }] : [{ text: prompt }];
+        const result = await callAiChatGeminiJson(
+          aiClient,
+          callParts,
+          AI_CHAT_CONCEPT_MAP_SCHEMA,
+          'You are a meticulous academic analyst. Adopt the teacher\'s document completely and map every topic and concept in it, for any subject. Return ONLY one valid JSON object matching the schema.'
+        );
+        if (result?.parsed) rawMaps.push(result.parsed);
+      }
+      if (rawMaps.length > 0) {
+        const merged = mergeConceptMaps(rawMaps);
+        if (merged.concepts.length > 0) conceptMap = merged;
+      }
+    }
+
+    // Step 2: generate. With a concept map, the question count is
+    // distributed across every concept and each question is tagged with
+    // the concept it tests. Without a document (topic only) or if the
+    // map failed, the direct prompt is used as before, now with the full
+    // source text instead of a 60k slice.
+    const allocation = conceptMap ? allocateQuestions(conceptMap.concepts, prefs.questionCount) : null;
+    const chatPrompt =
+      conceptMap && allocation
+        ? buildCoverageGenerationPrompt({
+            requirements,
+            conversationText,
+            sourceText: extractedText,
+            conceptMap,
+            allocation,
+          })
+        : `You are TestCraft AI's chat test builder. A teacher is chatting with you to build a test.
 
 CONVERSATION:
 ${conversationText}
 
-${extractedText ? `--- SOURCE NOTES FROM THE TEACHER ---\n${extractedText.slice(0, 60000)}\n--- END SOURCE NOTES ---\n` : 'The teacher has not pasted notes or attached a file yet: build the test from the topic described in the conversation, using your subject knowledge.'}
+${extractedText ? `--- SOURCE NOTES FROM THE TEACHER ---\n${extractedText.slice(0, AI_CHAT_GENERATION_SOURCE_CAP)}\n--- END SOURCE NOTES ---\n` : 'The teacher has not pasted notes or attached a file yet: build the test from the topic described in the conversation, using your subject knowledge.'}
 
 REQUIREMENTS:
 - Test title: "${interviewCollected.title}". Use exactly this title.
-- Subject/topic: ${interviewCollected.topic === AI_CHAT_NOTES_TOPIC ? 'the topic of the teacher\'s notes above — infer the subject from the notes' : `"${interviewCollected.topic}"`}.
-- Build exactly ${prefs.questionCount} questions.
+- Subject/topic: ${requirements.topicLabel}.
+- Build exactly ${prefs.questionCount} questions${extractedText ? ', covering every topic and concept in the source notes — no concept left behind; distribute questions across the whole document, not just the beginning' : ''}.
 - Difficulty: ${prefs.difficulty}.
 - Question mix: ${prefs.questionTypes === 'mcq' ? 'all multiple choice (MCQ)' : prefs.questionTypes === 'true_false' ? 'all True/False' : prefs.questionTypes === 'theory' ? 'all theory/descriptive' : 'a balanced mix of MCQ, True/False, and theory'}.
 - Every question carries exactly ${interviewCollected.marksPerQuestion} marks.
@@ -3696,6 +3862,32 @@ ACCURACY RULES:
 - For MCQs, make distractors plausible but clearly wrong to a student who understands the topic. Avoid trick wording, double negatives, and "all of the above" unless the source clearly supports it.
 - Never invent student counts, school names, or testimonials. Return ONLY one valid JSON object matching the schema.`;
 
+    const chatQuestionItemSchema = {
+      type: Type.OBJECT,
+      properties: {
+        type: { type: Type.STRING, description: 'Must be one of mcq, true_false, or theory.' },
+        questionText: { type: Type.STRING, description: 'Complete clean question statement.' },
+        marks: { type: Type.NUMBER, description: 'Numeric marks for this question.' },
+        conceptId: {
+          type: Type.STRING,
+          description: 'When a concept map is given: the [C#] id of the concept this question tests. Otherwise empty string.',
+        },
+        alsoCoversConceptIds: {
+          type: Type.ARRAY,
+          description: 'Other concept ids this question genuinely also tests, or [].',
+          items: { type: Type.STRING },
+        },
+        options: { type: Type.ARRAY, description: 'For mcq questions, array of clean choice strings.', items: { type: Type.STRING } },
+        verificationReason: { type: Type.STRING, description: 'Brief 1-sentence factual proof confirming the exact right answer.' },
+        correctAnswers: { type: Type.ARRAY, description: 'ALWAYS populate for mcq: exact verbatim correct option string(s). Use [] for non-mcq.', items: { type: Type.STRING } },
+        correctOptionIndices: { type: Type.ARRAY, description: 'ALWAYS populate for mcq: 0-based index/indices matching correctAnswers. Use [] for non-mcq.', items: { type: Type.INTEGER } },
+        correctBoolean: { type: Type.BOOLEAN, description: 'Required for true_false: verified true or false.' },
+        modelAnswer: { type: Type.STRING, description: 'Required for theory: thorough reference model answer.' },
+      },
+      propertyOrdering: ['type', 'questionText', 'marks', 'conceptId', 'alsoCoversConceptIds', 'options', 'verificationReason', 'correctAnswers', 'correctOptionIndices', 'correctBoolean', 'modelAnswer'],
+      required: ['type', 'questionText', 'marks', 'verificationReason', 'correctAnswers', 'correctOptionIndices'],
+    };
+
     const chatResponseSchema = {
       type: Type.OBJECT,
       properties: {
@@ -3706,68 +3898,87 @@ ACCURACY RULES:
         questions: {
           type: Type.ARRAY,
           description: 'Complete list of questions with verified answers.',
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              type: { type: Type.STRING, description: 'Must be one of mcq, true_false, or theory.' },
-              questionText: { type: Type.STRING, description: 'Complete clean question statement.' },
-              marks: { type: Type.NUMBER, description: 'Numeric marks for this question.' },
-              options: { type: Type.ARRAY, description: 'For mcq questions, array of clean choice strings.', items: { type: Type.STRING } },
-              verificationReason: { type: Type.STRING, description: 'Brief 1-sentence factual proof confirming the exact right answer.' },
-              correctAnswers: { type: Type.ARRAY, description: 'ALWAYS populate for mcq: exact verbatim correct option string(s). Use [] for non-mcq.', items: { type: Type.STRING } },
-              correctOptionIndices: { type: Type.ARRAY, description: 'ALWAYS populate for mcq: 0-based index/indices matching correctAnswers. Use [] for non-mcq.', items: { type: Type.INTEGER } },
-              correctBoolean: { type: Type.BOOLEAN, description: 'Required for true_false: verified true or false.' },
-              modelAnswer: { type: Type.STRING, description: 'Required for theory: thorough reference model answer.' },
-            },
-            propertyOrdering: ['type', 'questionText', 'marks', 'options', 'verificationReason', 'correctAnswers', 'correctOptionIndices', 'correctBoolean', 'modelAnswer'],
-            required: ['type', 'questionText', 'marks', 'verificationReason', 'correctAnswers', 'correctOptionIndices'],
-          },
+          items: chatQuestionItemSchema,
         },
       },
       propertyOrdering: ['title', 'subject', 'instructions', 'analysisSummary', 'questions'],
       required: ['title', 'subject', 'questions'],
     };
 
-    let parsed: any = null;
-    let usedModel = '';
-    let lastErr = 'AI chat builder failed.';
-    for (const modelName of getCandidateGeminiModels()) {
-      try {
-        const callParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> =
-          parts.length > 0 ? [...parts, { text: chatPrompt }] : [{ text: chatPrompt }];
-        const response = await aiClient.models.generateContent({
-          model: modelName,
-          contents: { parts: callParts },
-          config: {
-            systemInstruction:
-              'You are a meticulous academic assessment architect. Build source-grounded tests from a teacher chat, with verified answers. Return ONLY one valid JSON object matching the schema.',
-            abortSignal: AbortSignal.timeout(120000),
-            maxOutputTokens: 32768,
-            ...(modelName.startsWith('gemini-4') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-            responseMimeType: 'application/json',
-            responseSchema: chatResponseSchema,
-          },
-        });
-        let rawText = (response.text || '{}').trim();
-        if (rawText.startsWith('```')) {
-          rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
-        }
-        parsed = JSON.parse(rawText);
-        usedModel = modelName;
-        break;
-      } catch (err: any) {
-        console.error(`Gemini AI chat generation failed for ${modelName}:`, err?.message || err);
-        lastErr = err?.message || 'AI chat generation error';
-      }
+    const generation = await callAiChatGeminiJson(
+      aiClient,
+      parts.length > 0 ? [...parts, { text: chatPrompt }] : [{ text: chatPrompt }],
+      chatResponseSchema,
+      'You are a meticulous academic assessment architect. Build source-grounded tests from a teacher chat, with verified answers. Return ONLY one valid JSON object matching the schema.'
+    );
+    if (!generation) {
+      throw new Error('AI chat generation failed on every model. Please try again.');
     }
-    if (!parsed) {
-      throw new Error(lastErr);
+    const parsed: any = generation.parsed;
+    const usedModel = generation.model;
+
+    // Step 3 (document attached): verify concept coverage from the tags
+    // and, if allocated concepts were left uncovered while duplicate or
+    // untagged slots exist, make ONE repair call to replace those slots.
+    // Total extra calls are capped: concept chunks + generate + at most
+    // one repair. A failed repair keeps the original questions.
+    let rawQuestions: any[] = Array.isArray(parsed?.questions) ? parsed.questions : [];
+    let coverageNote = '';
+    let coveredTopics: string[] = [];
+    if (conceptMap && allocation) {
+      const repairPlan = planCoverageRepair(conceptMap, allocation, rawQuestions, prefs.questionCount);
+      if (repairPlan.needed) {
+        const repairPrompt = buildCoverageRepairPrompt({
+          requirements,
+          targetConcepts: repairPlan.targetConcepts,
+          existingQuestionTexts: rawQuestions.map(q => String(q?.questionText || '')).filter(Boolean),
+        });
+        const repair = await callAiChatGeminiJson(
+          aiClient,
+          [{ text: repairPrompt }],
+          {
+            type: Type.OBJECT,
+            properties: {
+              questions: { type: Type.ARRAY, items: chatQuestionItemSchema },
+            },
+            propertyOrdering: ['questions'],
+            required: ['questions'],
+          },
+          'You are a meticulous academic assessment architect. Write replacement questions covering exactly the uncovered concepts given, with verified answers. Return ONLY one valid JSON object matching the schema.'
+        );
+        const replacements: any[] = Array.isArray(repair?.parsed?.questions)
+          ? repair.parsed.questions
+          : [];
+        if (replacements.length > 0) {
+          const next = [...rawQuestions];
+          let r = 0;
+          for (const idx of repairPlan.replaceIndices) {
+            if (r >= replacements.length) break;
+            next[idx] = replacements[r];
+            r += 1;
+          }
+          while (r < replacements.length && next.length < prefs.questionCount) {
+            next.push(replacements[r]);
+            r += 1;
+          }
+          rawQuestions = next;
+        }
+      }
+      const report = checkCoverage(conceptMap, allocation, rawQuestions);
+      coveredTopics = report.coveredTopics;
+      coverageNote = buildCoverageNote(report, {
+        sourceTruncated,
+        droppedForSize: conceptMap.droppedForSize,
+      });
+    } else if (sourceTruncated) {
+      coverageNote =
+        'The document was longer than the maximum readable size, so only the first part could be adopted.';
     }
 
     // Enforce the teacher's chosen marks per question server-side: every
     // question carries exactly the marks collected in the interview.
     const normalizedQuestions = applyAnswerKeyToQuestions(
-      dedupeNormalizedQuestions(normalizeAnalyzedQuestions(Array.isArray(parsed?.questions) ? parsed.questions : [], prefs.questionTypes)),
+      dedupeNormalizedQuestions(normalizeAnalyzedQuestions(rawQuestions, prefs.questionTypes)),
       new Map<number, string>()
     ).map(q => ({ ...q, marks: interviewCollected.marksPerQuestion as number }));
 
@@ -3786,7 +3997,7 @@ ACCURACY RULES:
       title: interviewCollected.title as string,
       subject:
         interviewCollected.topic === AI_CHAT_NOTES_TOPIC
-          ? String(parsed?.subject || '').trim() || 'From your notes'
+          ? String(parsed?.subject || '').trim() || conceptMap?.subject || 'From your notes'
           : (interviewCollected.topic as string),
       // Untimed tests carry no time limit, exactly as the teacher chose.
       timeLimitMinutes: interviewCollected.timed ? (interviewCollected.timeLimitMinutes as number) : null,
@@ -3795,8 +4006,15 @@ ACCURACY RULES:
         'Read every question carefully and select or write the most accurate answer.',
       detectedSourceType: 'mixed',
       analysisSummary:
-        String(parsed?.analysisSummary || '').trim() ||
-        `Gemini AI (${usedModel}) built ${normalizedQuestions.length} verified questions from this chat.`,
+        [
+          String(parsed?.analysisSummary || '').trim() ||
+            `Gemini AI (${usedModel}) built ${normalizedQuestions.length} verified questions from this chat.`,
+          coverageNote,
+        ]
+          .filter(Boolean)
+          .join(' '),
+      coveredTopics,
+      coverageNote,
       usedAiBackend: true,
       modelUsed: usedModel,
       questions: normalizedQuestions,

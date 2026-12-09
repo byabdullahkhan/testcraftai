@@ -262,7 +262,12 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
             ? {
                 ...m,
                 typing: false,
-                text: `Your test is ready — ${result.questions.length} question${result.questions.length === 1 ? '' : 's'}, ${totalMarksOf(result)} marks. Review it below, then save it to your tests or download the PDF.`,
+                text:
+                  `Your test is ready — ${result.questions.length} question${result.questions.length === 1 ? '' : 's'}, ${totalMarksOf(result)} marks. Review it below, then save it to your tests or download the PDF.` +
+                  (result.coveredTopics && result.coveredTopics.length > 0
+                    ? ` Covers: ${result.coveredTopics.slice(0, 8).join(', ')}${result.coveredTopics.length > 8 ? ` and ${result.coveredTopics.length - 8} more topic(s)` : ''}.`
+                    : '') +
+                  (result.coverageNote ? ` ${result.coverageNote}` : ''),
               }
             : m
         )

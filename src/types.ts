@@ -42,6 +42,10 @@ export interface DocumentAnalysisResult {
   // From the AI chat interview: minutes when the teacher chose a timed test,
   // null when they chose untimed. Absent for document-built tests.
   timeLimitMinutes?: number | null;
+  // From the AI chat document pipeline: topics of the teacher's document
+  // covered by the questions, plus a short honest coverage line.
+  coveredTopics?: string[];
+  coverageNote?: string;
   questions: Question[];
 }
 
