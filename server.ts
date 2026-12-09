@@ -75,6 +75,11 @@ import {
   type AiChatConceptMap,
   type AiChatGenerationRequirements,
 } from './server/aiChatCoverage';
+import {
+  GeminiModelSession,
+  getGenerationGeminiModels,
+  getLiteGeminiModels,
+} from './server/geminiModelRouting';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -84,10 +89,16 @@ const CONFIGURED_GEMINI_MODEL =
     ? RAW_GEMINI_MODEL
     : 'gemini-3.5-flash-lite';
 
-function getCandidateGeminiModels(): string[] {
-  return Array.from(
-    new Set([CONFIGURED_GEMINI_MODEL, 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'])
-  );
+// Hybrid routing (see server/geminiModelRouting.ts): test generation tries
+// the big Flash models first and falls back to Flash-Lite when the big
+// free quota is exhausted; chat, understanding, name gender and theory
+// grading stay on Lite so they cannot consume the big-model quota.
+function getLiteCandidateGeminiModels(): string[] {
+  return getLiteGeminiModels(CONFIGURED_GEMINI_MODEL);
+}
+
+function newGenerationModelSession(): GeminiModelSession {
+  return new GeminiModelSession(getGenerationGeminiModels(CONFIGURED_GEMINI_MODEL));
 }
 
 interface SuperAdminConfig {
@@ -1528,7 +1539,7 @@ Universal level rule:
 
 Respond strictly in valid JSON format matching the schema.`;
 
-    const candidateModels = getCandidateGeminiModels();
+    const candidateModels = getLiteCandidateGeminiModels();
 
     for (const modelName of candidateModels) {
       try {
@@ -1730,7 +1741,7 @@ app.post('/api/analyze-student-name', rateLimit('analyze-student-name', 240, 10 
     return res.json(heuristic);
   }
 
-  const candidateModels = getCandidateGeminiModels();
+  const candidateModels = getLiteCandidateGeminiModels();
   for (const modelName of candidateModels) {
     try {
       const response = await aiClient.models.generateContent({
@@ -2589,10 +2600,14 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
               required: ['title', 'subject', 'questions'],
             };
 
+    // Hybrid routing: big Flash first, Flash-Lite fallback, one pinned
+    // model for the whole document run (all chunks + repair pass). The
+    // session only moves to the next model when a call actually fails.
+    const generationSession = newGenerationModelSession();
     const runGeminiAnalysis = async (callParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>) => {
       let lastErr = 'AI document analysis failed.';
-      for (const modelName of getCandidateGeminiModels()) {
-        try {
+      const result = await generationSession.run(
+        async modelName => {
           const response = await aiClient.models.generateContent({
             model: modelName,
             contents: { parts: callParts },
@@ -2609,13 +2624,15 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
           if (rawText.startsWith('```')) {
             rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
           }
-          return { parsed: JSON.parse(rawText), modelName };
-        } catch (err: any) {
+          return JSON.parse(rawText);
+        },
+        (modelName, err: any) => {
           console.error(`Gemini document analysis failed for ${modelName}:`, err?.message || err);
           lastErr = err?.message || 'Gemini analysis error';
         }
-      }
-      throw new Error(lastErr);
+      );
+      if (!result) throw new Error(lastErr);
+      return { parsed: result.value, modelName: result.model };
     };
 
     const chunks =
@@ -2678,6 +2695,7 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
       ? firstParsed.detectedSourceType
       : 'mixed';
 
+    console.log(`Document test generated with model: ${usedModel}`);
     return res.json({
       title: String(firstParsed?.title || fileName.replace(/\.[^.]+$/, '') || 'Generated Assessment').trim(),
       subject: String(firstParsed?.subject || 'General').trim(),
@@ -2843,7 +2861,7 @@ If unsure, choose "casual".`;
     propertyOrdering: ['intent', 'reply', 'topic'],
     required: ['intent'],
   };
-  for (const modelName of getCandidateGeminiModels()) {
+  for (const modelName of getLiteCandidateGeminiModels()) {
     try {
       const response = await aiClient.models.generateContent({
         model: modelName,
@@ -2901,7 +2919,7 @@ ${fileName ? `\nThe teacher attached a file: ${fileName}.\n` : ''}${clarifyNote}
 The teacher may write in English or Roman Urdu — understand both, but ALWAYS reply in English only. Keep the reply short (a few sentences).`;
 
   let lastErr = 'AI chat failed.';
-  for (const modelName of getCandidateGeminiModels()) {
+  for (const modelName of getLiteCandidateGeminiModels()) {
     try {
       const response = await aiClient.models.generateContent({
         model: modelName,
@@ -3419,19 +3437,22 @@ function collectAiChatInterview(
   return { active, cancelled, collected, missing };
 }
 
-// One structured Gemini call for the AI chat pipeline (concept map,
-// coverage generation, coverage repair), trying candidate models in
-// order. Returns null when every model fails so callers can fall back
-// honestly instead of consuming the teacher's daily limit.
+// One structured Gemini call for the AI chat generation pipeline (concept
+// map, coverage generation, coverage repair) through the run's pinned
+// model session: big Flash first, Flash-Lite fallback, and the same model
+// for every step unless a call fails. Returns null when every model fails
+// so callers can fall back honestly instead of consuming the teacher's
+// daily limit.
 async function callAiChatGeminiJson(
   aiClient: GoogleGenAI,
+  session: GeminiModelSession,
   parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>,
   schema: any,
   systemInstruction: string,
   maxOutputTokens = 32768
 ): Promise<{ parsed: any; model: string } | null> {
-  for (const modelName of getCandidateGeminiModels()) {
-    try {
+  const result = await session.run(
+    async modelName => {
       const response = await aiClient.models.generateContent({
         model: modelName,
         contents: { parts },
@@ -3448,12 +3469,13 @@ async function callAiChatGeminiJson(
       if (rawText.startsWith('```')) {
         rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
       }
-      return { parsed: JSON.parse(rawText), model: modelName };
-    } catch (err: any) {
+      return JSON.parse(rawText);
+    },
+    (modelName, err: any) => {
       console.error(`Gemini AI chat call failed for ${modelName}:`, err?.message || err);
     }
-  }
-  return null;
+  );
+  return result ? { parsed: result.value, model: result.model } : null;
 }
 
 const AI_CHAT_CONCEPT_MAP_SCHEMA = {
@@ -3794,6 +3816,9 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-gener
     // chunks and merged so the end of the PDF is adopted too. If concept
     // extraction fails entirely, generation falls back to the direct
     // prompt below with the full text — never to a truncated document.
+    // One pinned model session for this whole generation run (concept map
+    // -> generation -> repair): big Flash first, Lite fallback on failure.
+    const generationSession = newGenerationModelSession();
     let conceptMap: AiChatConceptMap | null = null;
     if (hasDocument) {
       const chunks = extractedText ? chunkSourceText(extractedText) : [''];
@@ -3808,6 +3833,7 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-gener
           i === 0 && parts.length > 0 ? [...parts, { text: prompt }] : [{ text: prompt }];
         const result = await callAiChatGeminiJson(
           aiClient,
+          generationSession,
           callParts,
           AI_CHAT_CONCEPT_MAP_SCHEMA,
           'You are a meticulous academic analyst. Adopt the teacher\'s document completely and map every topic and concept in it, for any subject. Return ONLY one valid JSON object matching the schema.'
@@ -3907,6 +3933,7 @@ ACCURACY RULES:
 
     const generation = await callAiChatGeminiJson(
       aiClient,
+      generationSession,
       parts.length > 0 ? [...parts, { text: chatPrompt }] : [{ text: chatPrompt }],
       chatResponseSchema,
       'You are a meticulous academic assessment architect. Build source-grounded tests from a teacher chat, with verified answers. Return ONLY one valid JSON object matching the schema.'
@@ -3916,6 +3943,7 @@ ACCURACY RULES:
     }
     const parsed: any = generation.parsed;
     const usedModel = generation.model;
+    console.log(`AI chat test generated with model: ${usedModel}`);
 
     // Step 3 (document attached): verify concept coverage from the tags
     // and, if allocated concepts were left uncovered while duplicate or
@@ -3935,6 +3963,7 @@ ACCURACY RULES:
         });
         const repair = await callAiChatGeminiJson(
           aiClient,
+          generationSession,
           [{ text: repairPrompt }],
           {
             type: Type.OBJECT,
