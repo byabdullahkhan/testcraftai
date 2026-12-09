@@ -7,6 +7,7 @@ import {
   FileText,
   FolderOpen,
   Loader2,
+  LogIn,
   Plus,
   Save,
   Send,
@@ -90,7 +91,7 @@ function correctOptionIds(q: Question): Set<string> {
 }
 
 export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
-  const { user, openAuthModal } = useAuth();
+  const { user, loading: authLoading, openAuthModal } = useAuth();
   const userRef = useRef(user);
   userRef.current = user;
 
@@ -121,7 +122,17 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const messageIdRef = useRef(0);
 
+  // The chat is gated behind teacher sign-in: login first, then the AI
+  // answers. Signed-out visitors see the panel and a sign-in prompt only —
+  // no counter is fetched for them (the server returns 401) and nothing
+  // they type or attach reaches the AI.
+  const signedOut = !authLoading && !user;
+
   useEffect(() => {
+    if (!user) {
+      setLimit(null);
+      return;
+    }
     let cancelled = false;
     apiService
       .getAiChatLimit()
@@ -129,22 +140,26 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
         if (!cancelled) setLimit(data);
       })
       .catch(() => {
-        // Counter is informational only; chatting still works and the server
-        // enforces the real limit.
+        // Counter is informational only; the server enforces the real limit.
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user?.uid]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [messages, preview]);
 
-  const limitReached = (limit?.remaining ?? 1) <= 0;
+  const limitReached = !!user && (limit?.remaining ?? 1) <= 0;
 
   const handleSelectFile = (file: File | null | undefined) => {
     if (!file) return;
+    if (!userRef.current) {
+      // No sign-in, no notes analysis: prompt to sign in first.
+      openAuthModal('signin');
+      return;
+    }
     setError(null);
     if (file.size > MAX_ATTACHMENT_BYTES) {
       setError('File size exceeds the 18 MB limit. Please attach a smaller file.');
@@ -159,6 +174,11 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
   };
 
   const handleSend = async () => {
+    if (!userRef.current) {
+      // No sign-in, no answers: open the sign-in modal instead of sending.
+      openAuthModal('signin');
+      return;
+    }
     const text = input.trim();
     // Note: the daily limit applies to TEST generations only. Casual chat
     // stays available even after the test limit is finished, so the limit
@@ -249,7 +269,13 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
       );
     } catch (err: any) {
       const status = Number(err?.status || 0);
-      if (status === 429) {
+      if (status === 401) {
+        // Session missing/expired: the server gave no AI reply. Prompt to
+        // sign in; the typed message stays in the chat for after sign-in.
+        setMessages(prev => prev.filter(m => m.id !== typingId));
+        setError('Please sign in to chat with AI.');
+        openAuthModal('signin');
+      } else if (status === 429) {
         if (err.limit) setLimit(err.limit);
         else setLimit(prev => (prev ? { ...prev, used: prev.limit, remaining: 0 } : { limit: 3, used: 3, remaining: 0 }));
         setMessages(prev =>
@@ -334,7 +360,9 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
           </span>
         </div>
         <span className="text-xs font-semibold text-slate-500 tabular-nums whitespace-nowrap">
-          {limit ? (
+          {signedOut ? (
+            'Sign in to chat'
+          ) : limit ? (
             limit.remaining > 0 ? (
               <>
                 <span className="text-blue-700 font-bold">{limit.remaining}</span> test{limit.remaining === 1 ? '' : 's'} left today
@@ -367,7 +395,9 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
                 </span>
               ) : (
                 <>
-                  {m.text}
+                  {m.id === 'welcome' && signedOut
+                    ? "Hello! Sign in to chat with me, send your notes, and I'll ask a few questions and make your test."
+                    : m.text}
                   {m.attachmentName && (
                     <span className="mt-1.5 flex items-center gap-1.5 text-xs opacity-80">
                       <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -540,67 +570,88 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({ onViewProjects }) => {
         </div>
       )}
 
-      {/* Input row */}
-      <div className="px-4 sm:px-5 py-3 border-t border-slate-200/80 bg-white shrink-0">
-        <div className="flex items-end gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*,.pdf,.docx,.txt,.md,.csv"
-            className="hidden"
-            aria-label="Attach a file"
-            onChange={e => {
-              handleSelectFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={generating}
-            aria-label="Attach a file: PDF, image, or Word document"
-            title="Attach a file: PDF, image, or Word document"
-            className="w-10 h-10 shrink-0 rounded-full border border-slate-300 bg-white hover:bg-slate-50 hover:border-blue-300 text-slate-600 hover:text-blue-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
-          >
-            <Plus className="w-5 h-5" aria-hidden="true" />
-          </button>
-          <textarea
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void handleSend();
-              }
-            }}
-            rows={2}
-            disabled={generating}
-            placeholder={
-              limitReached
-                ? "Today's test limit is finished — you can still chat."
-                : 'Paste your notes or tell me the test you need…'
-            }
-            aria-label="Message the AI test builder"
-            className="flex-1 min-w-0 resize-none rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 disabled:bg-slate-50 disabled:opacity-70"
-          />
-          <button
-            type="button"
-            onClick={() => void handleSend()}
-            disabled={generating || (!input.trim() && !attachedFile)}
-            aria-label="Send message"
-            className="w-10 h-10 shrink-0 rounded-full bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-center"
-          >
-            {generating ? (
-              <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Send className="w-5 h-5" aria-hidden="true" />
-            )}
-          </button>
+      {/* Input row — signed-out visitors get a sign-in prompt instead:
+          login first, then the AI answers. */}
+      {authLoading ? (
+        <div className="px-4 sm:px-5 py-4 border-t border-slate-200/80 bg-white shrink-0">
+          <p className="text-xs font-semibold text-slate-500 text-center">Checking sign-in…</p>
         </div>
-        <p className="text-[11px] text-slate-400 mt-2">
-          Attach a PDF, photo of notes, or Word file — or just paste your notes here.
-        </p>
-      </div>
+      ) : signedOut ? (
+        <div className="px-4 sm:px-5 py-4 border-t border-slate-200/80 bg-white shrink-0">
+          <button
+            type="button"
+            onClick={() => openAuthModal('signin')}
+            className="w-full h-11 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm transition-colors cursor-pointer flex items-center justify-center gap-2"
+          >
+            <LogIn className="w-4.5 h-4.5" aria-hidden="true" />
+            <span>Sign in to chat with AI</span>
+          </button>
+          <p className="text-[11px] text-slate-400 mt-2 text-center">
+            Sign in first — then chat, send your notes, and make your test. Free · 3 tests a day.
+          </p>
+        </div>
+      ) : (
+        <div className="px-4 sm:px-5 py-3 border-t border-slate-200/80 bg-white shrink-0">
+          <div className="flex items-end gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,.pdf,.docx,.txt,.md,.csv"
+              className="hidden"
+              aria-label="Attach a file"
+              onChange={e => {
+                handleSelectFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={generating}
+              aria-label="Attach a file: PDF, image, or Word document"
+              title="Attach a file: PDF, image, or Word document"
+              className="w-10 h-10 shrink-0 rounded-full border border-slate-300 bg-white hover:bg-slate-50 hover:border-blue-300 text-slate-600 hover:text-blue-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+            >
+              <Plus className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <textarea
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              rows={2}
+              disabled={generating}
+              placeholder={
+                limitReached
+                  ? "Today's test limit is finished — you can still chat."
+                  : 'Paste your notes or tell me the test you need…'
+              }
+              aria-label="Message the AI test builder"
+              className="flex-1 min-w-0 resize-none rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 disabled:bg-slate-50 disabled:opacity-70"
+            />
+            <button
+              type="button"
+              onClick={() => void handleSend()}
+              disabled={generating || (!input.trim() && !attachedFile)}
+              aria-label="Send message"
+              className="w-10 h-10 shrink-0 rounded-full bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-center"
+            >
+              {generating ? (
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="w-5 h-5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-2">
+            Attach a PDF, photo of notes, or Word file — or just paste your notes here.
+          </p>
+        </div>
+      )}
     </div>
   );
 };

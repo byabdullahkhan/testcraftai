@@ -2684,7 +2684,7 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
 });
 
 // ------------------------------------
-// API ROUTES: AI CHAT TEST BUILDER (homepage chat, no sign-in required)
+// API ROUTES: AI CHAT TEST BUILDER (homepage chat, teacher sign-in required)
 // ------------------------------------
 
 // Free daily allowance for AI chat TEST generations. Only a generated test
@@ -2814,7 +2814,7 @@ CONVERSATION:
 ${conversationText}
 ${fileName ? `\nThe teacher attached a file: ${fileName}.\n` : ''}
 Classify the latest teacher message:
-- "casual": greetings, small talk, opinions, complaints, general questions — even about students, teaching, or exams. Example: "aaj kal students parhte hi nahi hain" is casual. For casual, also write a short, natural reply in the teacher's own language, like a simple conversation. Do not ask interview questions, do not push making a test, and never invent TestCraft features, prices, or numbers.
+- "casual": greetings, small talk, opinions, complaints, general questions — even about students, teaching, or exams. Example: "aaj kal students parhte hi nahi hain" is casual. For casual, also write a short, natural reply ALWAYS in English (even if the teacher wrote in Roman Urdu), like a simple conversation. Do not ask interview questions, do not push making a test, and never invent TestCraft features, prices, or numbers.
 - "test_request": the teacher wants a test, paper, quiz, or questions made or prepared, in ANY wording, however indirect. Examples: "test banao", "kal class ke liye ek paper chahiye", "students ke liye sawal tayyar kar do", "I need something for tomorrow's quiz". Do not write a reply — the server will ask the planning questions. Set "topic" only if the teacher explicitly stated a topic or subject.
 - "notes": the latest message itself is pasted study notes or study material content, not an instruction or opinion.
 If unsure, choose "casual".`;
@@ -2822,7 +2822,7 @@ If unsure, choose "casual".`;
     type: Type.OBJECT,
     properties: {
       intent: { type: Type.STRING, description: 'One of casual, test_request, notes.' },
-      reply: { type: Type.STRING, description: 'For casual only: short natural reply in the teacher language. Empty otherwise.' },
+      reply: { type: Type.STRING, description: 'For casual only: short natural reply, always in English. Empty otherwise.' },
       topic: { type: Type.STRING, description: 'For test_request only: topic/subject if explicitly stated, else empty.' },
     },
     propertyOrdering: ['intent', 'reply', 'topic'],
@@ -2835,7 +2835,7 @@ If unsure, choose "casual".`;
         contents: { parts: [{ text: prompt }] },
         config: {
           systemInstruction:
-            'You understand a teacher chatting with TestCraft AI, in English or Roman Urdu, by meaning rather than keywords. Return ONLY one valid JSON object matching the schema.',
+            'You understand a teacher chatting with TestCraft AI, in English or Roman Urdu, by meaning rather than keywords. Any reply you write must be in English only. Return ONLY one valid JSON object matching the schema.',
           abortSignal: AbortSignal.timeout(60000),
           maxOutputTokens: 1024,
           ...(modelName.startsWith('gemini-4') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
@@ -2883,7 +2883,7 @@ async function generateAiChatReply(
 CONVERSATION:
 ${conversationText}
 ${fileName ? `\nThe teacher attached a file: ${fileName}.\n` : ''}${clarifyNote}
-Reply helpfully in the same language the teacher uses (English or Roman Urdu). Keep the reply short (a few sentences).`;
+The teacher may write in English or Roman Urdu — understand both, but ALWAYS reply in English only. Keep the reply short (a few sentences).`;
 
   let lastErr = 'AI chat failed.';
   for (const modelName of getCandidateGeminiModels()) {
@@ -2893,7 +2893,7 @@ Reply helpfully in the same language the teacher uses (English or Roman Urdu). K
         contents: { parts: [{ text: prompt }] },
         config: {
           systemInstruction:
-            "You are TestCraft AI's friendly chat assistant on the homepage. Have a simple, natural conversation in the teacher's own language (English or Roman Urdu) and answer questions about TestCraft. You build tests from notes, PDFs, or photos of notes; tests are free; saving a test to an account needs sign-in. Never invent TestCraft features, prices, student counts, or testimonials. Casual talk is just conversation: do not steer it into making a test and do not ask test-planning questions unless the teacher asks for a test. Never generate test questions in chat.",
+            "You are TestCraft AI's friendly chat assistant on the homepage. Have a simple, natural conversation and answer questions about TestCraft. The teacher may write in English or Roman Urdu — understand both, but ALWAYS reply in English only, never in Roman Urdu. You build tests from notes, PDFs, or photos of notes; tests are free; chatting with you and saving a test both need the teacher to be signed in. Never invent TestCraft features, prices, student counts, or testimonials. Casual talk is just conversation: do not steer it into making a test and do not ask test-planning questions unless the teacher asks for a test. Never generate test questions in chat.",
           abortSignal: AbortSignal.timeout(60000),
           maxOutputTokens: 1024,
           ...(modelName.startsWith('gemini-4') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
@@ -2910,25 +2910,20 @@ Reply helpfully in the same language the teacher uses (English or Roman Urdu). K
   throw new Error(lastErr);
 }
 
-// How many AI chat test generations this visitor/teacher has left today.
+// How many AI chat test generations this signed-in teacher has left today.
 
-// In-memory per-day usage for the chat builder, keyed by signed-in teacher uid
-// when a valid Firebase ID token is supplied, otherwise by client IP. This mirrors
-// the in-memory rate-limit buckets above (usage resets on server restart).
+// In-memory per-day usage for the chat builder, keyed by signed-in teacher
+// uid. The chat is gated behind teacher sign-in (see requireAiChatTeacher
+// below), so there is no anonymous/IP bucket. This mirrors the in-memory
+// rate-limit buckets above (usage resets on server restart).
 const aiChatDailyUsage = new Map<string, { day: string; count: number }>();
 
 function getAiChatDayString(date = new Date()): string {
   return date.toISOString().slice(0, 10);
 }
 
-async function getAiChatUsageKey(req: express.Request): Promise<string> {
-  const idToken = extractBearerToken(req);
-  if (idToken) {
-    const decoded = await verifyFirebaseToken(idToken).catch(() => null);
-    if (decoded?.uid) return `user:${decoded.uid}`;
-  }
-  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
-  return `anon:${ip}`;
+function aiChatUsageKeyForUid(uid: string): string {
+  return `user:${uid}`;
 }
 
 function getAiChatUsage(key: string): { limit: number; used: number; remaining: number } {
@@ -3008,58 +3003,47 @@ const AI_CHAT_INTERVIEW_ORDER: AiChatInterviewField[] = [
   'timeLimitMinutes',
 ];
 
+// Interview questions are ALWAYS asked in English, even when the teacher
+// writes in Roman Urdu (their answers are still understood in either
+// language). The match patterns also recognise the older Roman Urdu
+// wording so an interview already in progress keeps parsing.
 const AI_CHAT_INTERVIEW_QUESTIONS: Record<
   AiChatInterviewField,
-  { en: string; ur: string; match: RegExp }
+  { en: string; match: RegExp }
 > = {
   title: {
     en: 'What name should I give this test? (For example: Chapter 3 Test)',
-    ur: 'Is test ka naam kya rakhoon? (Masalan: Chapter 3 Test)',
     match: /naam kya rakhoon|what name should i give/i,
   },
   topic: {
     en: 'What is the topic or subject of this test?',
-    ur: 'Is test ka topic ya subject kya hai?',
     match: /topic ya subject kya hai|what is the topic or subject/i,
   },
   questionCount: {
     en: 'How many questions should the test have?',
-    ur: 'Test mein kitne questions hon?',
     match: /kitne questions hon|how many questions should/i,
   },
   questionTypes: {
     en: 'Should it be MCQ, theory, or a mix of both?',
-    ur: 'MCQ hon, theory ho, ya dono ka mix ho?',
     match: /mcq hon, theory ho|should it be mcq, theory/i,
   },
   difficulty: {
     en: 'What difficulty should it be — easy, medium, or hard?',
-    ur: 'Difficulty kya ho — easy, medium, ya hard?',
     match: /difficulty kya ho|what difficulty should/i,
   },
   marksPerQuestion: {
     en: 'How many marks should each question carry?',
-    ur: 'Har question ke kitne marks hon?',
     match: /har question ke kitne marks|how many marks should each question/i,
   },
   timed: {
     en: 'Should this test be timed or untimed — will it have a time limit?',
-    ur: 'Ye test timed hoga ya untimed? Matlab time limit hogi ya nahi?',
     match: /timed hoga ya untimed|should this test be timed or untimed/i,
   },
   timeLimitMinutes: {
     en: 'What should the time limit be, in minutes?',
-    ur: 'Time limit kitne minutes ki ho?',
     match: /time limit kitne minutes|what should the time limit be/i,
   },
 };
-
-const AI_CHAT_ROMAN_URDU =
-  /\b(banao|banayen|banado|bana|banwa|kitne|kitni|kya|kaise|kese|kyun|kyon|mujhe|mera|meri|naam|rakhoon|rakho|hai|hon|ho|chahiye|sawal|sawalat|asaan|asan|mushkil|nahi|nahin|timed hoga|untimed|haan|han|ji|theek)\b/;
-
-function aiChatUsesRomanUrdu(messages: AiChatMessage[]): boolean {
-  return messages.some(m => m.role === 'user' && AI_CHAT_ROMAN_URDU.test(m.text.toLowerCase()));
-}
 
 function aiChatClampCount(n: number): number {
   return Math.min(30, Math.max(1, Math.round(n)));
@@ -3420,19 +3404,39 @@ function collectAiChatInterview(
   return { active, cancelled, collected, missing };
 }
 
-// How many AI chat test generations this visitor/teacher has left today.
-app.get('/api/ai-chat/limit', async (req, res) => {
-  const key = await getAiChatUsageKey(req);
+// Sign-in gate for the AI chat: login first, then the AI answers. Reuses
+// requireAuthenticatedUser — the same Firebase teacher-auth verification the
+// document-generation endpoint (/api/generate-test-from-document) uses. No
+// token or an invalid token gets HTTP 401 before any routing, Gemini call,
+// or daily-limit accounting, so an anonymous visitor receives no AI reply
+// of any kind (no conversation, no interview questions, no test, no notes
+// analysis). Runs before the rate limiter so anonymous hits cannot burn a
+// signed-in teacher's IP bucket either.
+async function requireAiChatTeacher(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+  (req as any).aiChatTeacherUid = authResult.decoded.uid;
+  return next();
+}
+
+// How many AI chat test generations this signed-in teacher has left today.
+// Anonymous requests get 401 (sign-in required) rather than a usable
+// "3 tests left", so the panel shows its sign-in prompt instead.
+app.get('/api/ai-chat/limit', requireAiChatTeacher, async (req, res) => {
+  const key = aiChatUsageKeyForUid((req as any).aiChatTeacherUid);
   return res.json(getAiChatUsage(key));
 });
 
-// Chat with the AI on the homepage. The request is routed by intent:
-// casual conversation and ambiguous messages get a plain-text chat reply
+// Chat with the AI on the homepage. Teacher sign-in is required first (see
+// requireAiChatTeacher). The request is then routed by intent: casual
+// conversation and ambiguous messages get a plain-text chat reply
 // (type: 'chat', free, no daily limit), and only an explicit test request
 // builds a test (type: 'test', consumes one of the 3 daily generations).
-// No sign-in required for chatting and previewing; saving the test to an
-// account happens separately through the authenticated test-create route.
-app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 1000), async (req, res) => {
+app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-generate', 30, 60 * 60 * 1000), async (req, res) => {
   try {
     const body = req.body || {};
     const rawMessages = Array.isArray(body.messages) ? body.messages : [];
@@ -3450,21 +3454,18 @@ app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 10
       return res.status(400).json({ error: 'Please write a message, paste your notes, or attach a file.' });
     }
 
-    const usageKey = await getAiChatUsageKey(req);
+    const usageKey = aiChatUsageKeyForUid((req as any).aiChatTeacherUid);
     // Notes sent with this request: an attachment (the panel resends it on
     // every interview turn so generation still has the notes), an explicit
     // notes flag, or pasted notes text the panel recognised.
     const notesProvided =
       body.notesProvided === true || !!dataBase64Raw || (!!attachment && !!fileName);
     let interview = collectAiChatInterview(messages, { notesProvided });
-    const romanUrdu = aiChatUsesRomanUrdu(messages);
     // First interview question after notes arrive says so — and that line
     // is also the history marker that keeps the topic question skipped.
     const notesPrefix =
       notesProvided && !messages.some(m => m.role === 'assistant' && /notes mil gaye|got your notes/i.test(m.text))
-        ? romanUrdu
-          ? 'Notes mil gaye hain, inhi notes se test banaoonga. '
-          : "Got your notes — I'll build the test from them. "
+        ? "Got your notes — I'll build the test from them. "
         : '';
     const askInterviewQuestion = (
       state: typeof interview,
@@ -3473,7 +3474,7 @@ app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 10
       const question = AI_CHAT_INTERVIEW_QUESTIONS[state.missing as AiChatInterviewField];
       return res.json({
         type: 'chat',
-        reply: prefix + (romanUrdu ? question.ur : question.en),
+        reply: prefix + question.en,
         limit: getAiChatUsage(usageKey),
         interview: { missing: state.missing, collected: state.collected },
       });
@@ -3483,9 +3484,7 @@ app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 10
     if (interview.cancelled) {
       return res.json({
         type: 'chat',
-        reply: romanUrdu
-          ? 'Theek hai, test nahi banaya. Jab chahen, dobara batayen.'
-          : 'Okay, no test made. Tell me whenever you want one.',
+        reply: 'Okay, no test made. Tell me whenever you want one.',
         limit: getAiChatUsage(usageKey),
       });
     }
@@ -3545,10 +3544,7 @@ app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 10
           ) {
             interview.collected.topic = understanding.topic;
             interview.missing = aiChatMissingField(interview.collected);
-            prefix =
-              (romanUrdu
-                ? `Samajh gaya — topic: ${understanding.topic}. `
-                : `Understood — topic: ${understanding.topic}. `) + prefix;
+            prefix = `Understood — topic: ${understanding.topic}. ` + prefix;
           }
           if (interview.missing) {
             return askInterviewQuestion(interview, prefix);
@@ -3594,7 +3590,7 @@ app.post('/api/ai-chat/generate', rateLimit('ai-chat-generate', 30, 60 * 60 * 10
       const question = AI_CHAT_INTERVIEW_QUESTIONS.title;
       return res.json({
         type: 'chat',
-        reply: romanUrdu ? question.ur : question.en,
+        reply: question.en,
         limit: getAiChatUsage(usageKey),
         interview: { missing: 'title', collected: {} },
       });
@@ -3689,6 +3685,7 @@ REQUIREMENTS:
 - Every question carries exactly ${interviewCollected.marksPerQuestion} marks.
 - Time limit: ${interviewCollected.timed ? `${interviewCollected.timeLimitMinutes} minutes` : 'none — this is an untimed test'}.
 - Infer the academic level from the notes/topic (school, college, university) and match vocabulary and depth to that level.
+- Write the questions, options, instructions, and model answers in English only, even if the teacher chatted in Roman Urdu (keep the exact test title above unchanged).
 
 ACCURACY RULES:
 - Only use concepts supported by the notes or the stated topic. Do not import unrelated syllabus facts.

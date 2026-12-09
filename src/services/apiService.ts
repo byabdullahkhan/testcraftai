@@ -1609,9 +1609,12 @@ export const apiService = {
     };
   },
 
-  // AI chat test builder (homepage chat): chatting and previewing need no sign-in.
-  // The free daily limit is tracked per visitor/teacher on the server.
-  async getAiChatLimit(): Promise<{ limit: number; used: number; remaining: number }> {
+  // AI chat test builder (homepage chat): teacher sign-in is required before
+  // the AI answers anything. The free daily limit is tracked per signed-in
+  // teacher on the server. Returns null when signed out (HTTP 401) or when
+  // the counter cannot be read, so the panel shows its sign-in prompt
+  // instead of a usable-looking allowance.
+  async getAiChatLimit(): Promise<{ limit: number; used: number; remaining: number } | null> {
     try {
       const res = await fetch(getPreferredEndpoint('/api/ai-chat/limit'), {
         headers: await getAuthHeaders(false),
@@ -1625,9 +1628,10 @@ export const apiService = {
         };
       }
     } catch {
-      // Fall through to the default allowance below.
+      // Counter unavailable; the panel falls back to its sign-in prompt /
+      // static free-allowance label and the server enforces the real limit.
     }
-    return { limit: 3, used: 0, remaining: 3 };
+    return null;
   },
 
   // AI chat (homepage): returns a plain-text chat reply (type 'chat', free)
