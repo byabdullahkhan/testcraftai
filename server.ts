@@ -4338,6 +4338,51 @@ async function recordEmailOptOut(emailRaw: string): Promise<void> {
   }
 }
 
+async function getMemberEmailSubscriptionStatus(emailRaw: string) {
+  const email = normalizeEmailAddress(emailRaw);
+  const db = getConnectorFirestoreDb();
+  const [suppressionDoc, usersSnap] = await Promise.all([
+    db.collection('emailSuppressions').doc(emailSuppressionDocId(email)).get(),
+    db.collection('users').where('email', '==', email).get(),
+  ]);
+  const userOptOut = usersSnap.docs.some(doc => {
+    const data = doc.data();
+    return Boolean(data?.emailOptOut || data?.memberEmailOptOut || data?.unsubscribed);
+  });
+  const suppressed = suppressionDoc.exists;
+  return {
+    email,
+    suppressed,
+    userOptOut,
+    subscribed: !suppressed && !userOptOut,
+    userRecords: usersSnap.size,
+  };
+}
+
+async function resubscribeMemberEmail(emailRaw: string) {
+  const email = normalizeEmailAddress(emailRaw);
+  const db = getConnectorFirestoreDb();
+  const before = await getMemberEmailSubscriptionStatus(email);
+  await db.collection('emailSuppressions').doc(emailSuppressionDocId(email)).delete();
+  const usersSnap = await db.collection('users').where('email', '==', email).get();
+  const resubscribedAt = new Date().toISOString();
+  await Promise.all(
+    usersSnap.docs.map(doc =>
+      doc.ref.set(
+        {
+          emailOptOut: false,
+          memberEmailOptOut: false,
+          unsubscribed: false,
+          emailResubscribedAt: resubscribedAt,
+        },
+        { merge: true }
+      )
+    )
+  );
+  const after = await getMemberEmailSubscriptionStatus(email);
+  return { before, after, resubscribedAt };
+}
+
 function buildMemberEmailText(
   bodyText: string,
   recipient: MemberEmailRecipient,
@@ -4592,6 +4637,26 @@ app.post('/api/admin/send-member-email', async (req, res) => {
     return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
       error: err?.message || 'Failed to send member email.',
     });
+  }
+});
+
+app.get('/api/connector/member-email-subscription', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  try {
+    return res.json({ ok: true, ...(await getMemberEmailSubscriptionStatus(owner.email)) });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to check member email subscription.' });
+  }
+});
+
+app.post('/api/connector/member-email-resubscribe', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+  try {
+    return res.json({ ok: true, ...(await resubscribeMemberEmail(owner.email)) });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to resubscribe member email.' });
   }
 });
 
