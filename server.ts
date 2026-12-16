@@ -4535,6 +4535,119 @@ async function sendMemberUpdateEmails(
   return firstError ? { sent, failed, error: firstError } : { sent, failed };
 }
 
+
+function buildMarketingEmailText(bodyText: string, recipient: MemberEmailRecipient): string {
+  const unsubscribeUrl = getEmailUnsubscribeUrl(recipient.email);
+  const footer = unsubscribeUrl
+    ? `\n\nDon't want emails like this? Unsubscribe: ${unsubscribeUrl}`
+    : '';
+  return `${bodyText}${footer}`;
+}
+
+function buildMarketingEmailHtml(subject: string, bodyText: string, recipient: MemberEmailRecipient): string {
+  const unsubscribeUrl = getEmailUnsubscribeUrl(recipient.email);
+  const paragraphs = bodyText
+    .split(/\n{2,}/)
+    .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+  const footer = unsubscribeUrl
+    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">Don't want emails like this? <a href="${escapeHtml(unsubscribeUrl)}" style="color:#1d4ed8">Unsubscribe</a>.</p>`
+    : '';
+  return `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#f6f7fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">
+      <div style="padding:20px 24px;border-bottom:1px solid #e2e8f0">
+        <img src="https://testcraftai.online/favicon-192x192.png" alt="TestCraft AI" width="48" height="48" style="display:block;border-radius:12px">
+        <div style="font-size:20px;font-weight:800;margin-top:10px">TestCraft AI</div>
+        <div style="font-size:12px;color:#64748b">Smart Test Creator &amp; AI Evaluator</div>
+      </div>
+      <div style="padding:24px">
+        <h1 style="font-size:18px;margin:0 0 14px">${escapeHtml(subject)}</h1>
+        ${paragraphs}
+        ${footer}
+      </div>
+    </div>
+  </body>
+</html>`;
+}
+
+async function sendMarketingEmails(
+  recipients: MemberEmailRecipient[],
+  subject: string,
+  bodyText: string
+): Promise<{ sent: number; failed: number; sentEmails: string[]; failures: Array<{ email: string; error: string }> }> {
+  const resend = getResendConfig();
+  const smtp = resend ? null : getSmtpConfig();
+  const sentEmails: string[] = [];
+  const failures: Array<{ email: string; error: string }> = [];
+  if (!resend && !smtp) {
+    return {
+      sent: 0,
+      failed: recipients.length,
+      sentEmails,
+      failures: recipients.map(r => ({ email: r.email, error: 'Email sending is not configured.' })),
+    };
+  }
+  const transporter = smtp
+    ? nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.port === 465,
+        auth: { user: smtp.user, pass: smtp.pass },
+        connectionTimeout: 30000,
+        greetingTimeout: 30000,
+        socketTimeout: 30000,
+      })
+    : null;
+  for (const [index, recipient] of recipients.entries()) {
+    if (index > 0) await new Promise(resolve => setTimeout(resolve, 600));
+    try {
+      const unsubscribeUrl = getEmailUnsubscribeUrl(recipient.email);
+      if (!unsubscribeUrl) throw new Error('Unsubscribe link is not configured.');
+      const headers = {
+        'List-Unsubscribe': `<${unsubscribeUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      };
+      if (resend) {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resend.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: `TestCraft AI <${resend.from}>`,
+            to: [recipient.email],
+            subject,
+            text: buildMarketingEmailText(bodyText, recipient),
+            html: buildMarketingEmailHtml(subject, bodyText, recipient),
+            headers,
+          }),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (!response.ok) {
+          const detail = (await response.text().catch(() => '')).slice(0, 300);
+          throw new Error(`Resend HTTP ${response.status}: ${detail}`);
+        }
+      } else {
+        await transporter!.sendMail({
+          from: `TestCraft AI <${smtp!.from}>`,
+          to: recipient.email,
+          subject,
+          text: buildMarketingEmailText(bodyText, recipient),
+          html: buildMarketingEmailHtml(subject, bodyText, recipient),
+          headers,
+        });
+      }
+      sentEmails.push(recipient.email);
+    } catch (err: any) {
+      failures.push({ email: recipient.email, error: String(err?.message || err || 'Email send failed').slice(0, 300) });
+    }
+  }
+  return { sent: sentEmails.length, failed: failures.length, sentEmails, failures };
+}
+
 async function notifyTeacherReviewNeeded(test: Test, submission: TestSubmission): Promise<void> {
   const pendingCount = submission.pendingReviewCount || 0;
   if (pendingCount <= 0) return;
@@ -4689,6 +4802,47 @@ app.post('/api/connector/send-member-email', async (req, res) => {
     return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed, ...(result.error ? { error: result.error } : {}) });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to send member email.' });
+  }
+});
+
+
+app.post('/api/connector/send-marketing-email', async (req, res) => {
+  const owner = await requireConnector(req, res);
+  if (!owner) return;
+
+  const subject = String(req.body?.subject || '').trim().slice(0, 200);
+  const bodyText = String(req.body?.bodyText || '').trim().slice(0, 10000);
+  const rawRecipients = Array.isArray(req.body?.recipients) ? req.body.recipients.slice(0, 200) : [];
+  if (!subject || !bodyText || rawRecipients.length === 0) {
+    return res.status(400).json({ error: 'Subject, message and recipients are required.' });
+  }
+  if (!emailSendingConfigured()) {
+    return res.status(503).json({ error: 'Email sending is not configured yet.' });
+  }
+
+  try {
+    const suppressedEmails = await getEmailSuppressionSet();
+    const seen = new Set<string>();
+    const recipients: MemberEmailRecipient[] = [];
+    const skipped: string[] = [];
+    for (const item of rawRecipients) {
+      const email = normalizeEmailAddress(typeof item === 'string' ? item : item?.email);
+      const name = typeof item === 'string' ? '' : String(item?.name || '').trim().slice(0, 120);
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || seen.has(email)) {
+        if (email) skipped.push(email);
+        continue;
+      }
+      seen.add(email);
+      if (suppressedEmails.has(email)) {
+        skipped.push(email);
+        continue;
+      }
+      recipients.push(name ? { email, name } : { email });
+    }
+    const result = await sendMarketingEmails(recipients, subject, bodyText);
+    return res.json({ ok: true, total: recipients.length, skipped, ...result });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to send marketing email.' });
   }
 });
 
