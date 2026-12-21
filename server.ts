@@ -84,11 +84,13 @@ import {
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
 const PORT = Number(process.env.PORT) || 3000;
@@ -228,6 +230,11 @@ function rateLimit(
     const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
     const key = `${keyPrefix}:${ip}`;
     const now = Date.now();
+    if (rateLimitBuckets.size > 5000) {
+      for (const [k, b] of rateLimitBuckets) {
+        if (b.resetAt <= now) rateLimitBuckets.delete(k);
+      }
+    }
     const bucket = rateLimitBuckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
       rateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -245,13 +252,30 @@ function rateLimit(
   };
 }
 
+// Failed admin/connector credential attempts: lock the IP out after a
+// burst of failures so keys/passwords cannot be brute-forced.
+const authFailureBuckets = new Map<string, { count: number; resetAt: number }>();
+function authFailureBlocked(req: express.Request): boolean {
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const bucket = authFailureBuckets.get(ip);
+  return Boolean(bucket && bucket.resetAt > Date.now() && bucket.count >= 20);
+}
+function recordAuthFailure(req: express.Request): void {
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const now = Date.now();
+  const bucket = authFailureBuckets.get(ip);
+  if (!bucket || bucket.resetAt <= now) {
+    authFailureBuckets.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
+  } else {
+    bucket.count += 1;
+  }
+}
+
 // Allowed CORS origins (supports production domain, GitHub Pages, Cloud Run & localhost)
 const ALLOWED_ORIGIN_PATTERNS = [
   /^https?:\/\/(www\.)?testcraftai\.online$/i,
   /^https:\/\/byabdullahkhan\.github\.io$/i,
-  /^https:\/\/[a-z0-9-]+\.run\.app$/i,
-  /^https:\/\/[a-z0-9-]+\.onrender\.com$/i,
-  /^https:\/\/[a-z0-9-]+\.hf\.space$/i,
+  /^https:\/\/muse\.ai$/i,
   /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i,
 ];
 
@@ -260,8 +284,6 @@ app.use((req, res, next) => {
   if (origin && ALLOWED_ORIGIN_PATTERNS.some(re => re.test(origin))) {
     res.header('Access-Control-Allow-Origin', origin);
     res.header('Vary', 'Origin');
-  } else {
-    res.header('Access-Control-Allow-Origin', '*');
   }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.header('Access-Control-Expose-Headers', 'Mcp-Session-Id');
@@ -278,16 +300,7 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '35mb' }));
 
 app.get('/api/health', (_req, res) => {
-  const adminCfg = getSuperAdminConfig();
-  res.json({
-    ok: true,
-    aiConfigured: Boolean(process.env.GEMINI_API_KEY),
-    geminiModel: CONFIGURED_GEMINI_MODEL,
-    adminConfigured: Boolean(adminCfg),
-    storageBackend: 'firestore',
-    firebaseProject: FIREBASE_PROJECT_ID,
-    firestoreDatabase: FIRESTORE_DATABASE_ID,
-  });
+  res.json({ ok: true, aiConfigured: Boolean(process.env.GEMINI_API_KEY) });
 });
 
 // Personal connector API (Abdullah only). These routes are additive: existing
@@ -325,6 +338,10 @@ function logConnectorValidation(req: express.Request, res: express.Response): vo
 
 function requireConnectorKeyOnly(req: express.Request, res: express.Response): boolean {
   logConnectorValidation(req, res);
+  if (authFailureBlocked(req)) {
+    res.status(429).json({ error: 'Too many failed attempts. Please wait and try again.' });
+    return false;
+  }
   const expected = normalizeConnectorKey(process.env.TESTCRAFT_CONNECTOR_API_KEY);
   if (!expected || !hasFirebaseAdminCredentials()) {
     res.status(503).json({ error: 'TestCraft connector is not configured.' });
@@ -332,6 +349,7 @@ function requireConnectorKeyOnly(req: express.Request, res: express.Response): b
   }
   const provided = normalizeConnectorKey(extractConnectorApiKey(req));
   if (!provided || !timingSafeStringEqual(provided, expected)) {
+    recordAuthFailure(req);
     res.setHeader('WWW-Authenticate', 'Bearer realm="testcraftai"');
     res.status(401).json({ error: 'Invalid connector API key.' });
     return false;
@@ -411,6 +429,7 @@ function buildConnectorTest(
         : null,
     enableCompetitiveScoring: Boolean(body.enableCompetitiveScoring),
     showCreatorName: body.showCreatorName !== false,
+    options: parseTestOptions(body.options),
     questions: processed.questions,
     totalMarks: processed.totalMarks,
     createdAt: createdAtIso,
@@ -729,7 +748,8 @@ function connectorTestResponse(test: Test, submissionCount?: number) {
   };
 }
 
-app.get('/api/connector/diagnose', async (_req, res) => {
+app.get('/api/connector/diagnose', async (req, res) => {
+  if (!requireConnectorKeyOnly(req, res)) return;
   const keyConfigured = Boolean(normalizeConnectorKey(process.env.TESTCRAFT_CONNECTOR_API_KEY));
   const firebaseJsonParsed = hasFirebaseAdminCredentials();
   let ownerResolved = false;
@@ -1179,6 +1199,19 @@ function sanitizeSavedAnswers(test: Test, raw: any): any[] {
 function withoutSavedAnswers(participant: LiveParticipant): LiveParticipant {
   const { savedAnswers: _ignored, ...rest } = participant as any;
   return rest as LiveParticipant;
+}
+
+// Student-facing live responses must never carry the live score: a
+// student could otherwise change options and watch the score move to
+// find correct answers before submitting.
+function studentSafeParticipant(participant: any) {
+  if (!participant || typeof participant !== 'object') return participant;
+  const {
+    accuracyScore, accuracyPercentage, competitionScore,
+    rankByAccuracy, rankByCompetition, savedAnswers,
+    ...safe
+  } = participant;
+  return safe;
 }
 
 function mergeRankedLiveSnapshot(
@@ -1717,14 +1750,14 @@ Respond strictly in valid JSON format matching the schema.`;
 }
 
 // Public endpoint for evaluating theory questions via Gemini AI
-app.post('/api/evaluate-theory', rateLimit('evaluate-theory', 240, 10 * 60 * 1000), async (req, res) => {
+app.post('/api/evaluate-theory', rateLimit('evaluate-theory', 60, 10 * 60 * 1000), async (req, res) => {
   try {
     const { questionText, modelAnswer, studentAnswer, maxMarks, subject, markingProfile } = req.body || {};
     const result = await evaluateTheoryWithAI(
-      String(questionText || ''),
-      String(modelAnswer || ''),
-      String(studentAnswer || ''),
-      Number(maxMarks) || 5,
+      String(questionText || '').slice(0, 4000),
+      String(modelAnswer || '').slice(0, 8000),
+      String(studentAnswer || '').slice(0, 8000),
+      Math.min(100, Math.max(1, Number(maxMarks) || 5)),
       {
         subject: String(subject || ''),
         markingProfile:
@@ -1743,7 +1776,7 @@ app.post('/api/evaluate-theory', rateLimit('evaluate-theory', 240, 10 * 60 * 100
 });
 
 // Public endpoint: Analyze student name via Gemini AI to determine gender & avatar emoji
-app.post('/api/analyze-student-name', rateLimit('analyze-student-name', 240, 10 * 60 * 1000), async (req, res) => {
+app.post('/api/analyze-student-name', rateLimit('analyze-student-name', 120, 10 * 60 * 1000), async (req, res) => {
   const rawName = String(req.body?.name || '').trim().slice(0, 120);
   if (!rawName) {
     return res.json({ gender: 'neutral', avatarEmoji: '🧑' });
@@ -4257,8 +4290,14 @@ app.post('/api/auth/signin', (_req, res) => {
 // ------------------------------------
 
 app.post('/api/admin/verify', async (req, res) => {
+  if (authFailureBlocked(req)) {
+    return res.status(429).json({ error: 'Too many failed attempts. Please wait and try again.' });
+  }
   const authz = await authorizeSuperAdmin(req, res);
-  if (!authz.ok) return;
+  if (!authz.ok) {
+    recordAuthFailure(req);
+    return;
+  }
   return res.json({ ok: true, email: authz.email });
 });
 
@@ -5658,6 +5697,9 @@ app.post('/api/tests/import', async (req, res) => {
   const testDocId = toValidFirestoreId(test.slug || test.id || test.title, 'test');
   const existing = await fsGetDoc<Test>(`tests/${testDocId}`, authResult.idToken).catch(() => null);
   if (existing) {
+    if (existing.creatorUid !== authResult.decoded.uid) {
+      return res.status(409).json({ error: 'A test with this link already exists.' });
+    }
     return res.json({ message: 'Test already exists in Firestore', test: existing });
   }
 
@@ -5804,7 +5846,6 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
     if (preferred) {
       return res.json({
         hasAttempted: true,
-        submissionId: preferred.id,
         submittedAt: preferred.submittedAt,
       });
     }
@@ -5824,9 +5865,16 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
 app.get('/api/tests/:id/live', async (req, res) => {
   const { id } = req.params;
   const idToken = extractBearerToken(req);
+  const decoded = idToken ? await verifyFirebaseToken(idToken) : null;
+  if (!decoded) {
+    return res.status(401).json({ error: 'Sign in to view the live monitor.' });
+  }
   const test = await findTestInFirestore(id, idToken);
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
+  }
+  if (test.creatorUid !== decoded.uid) {
+    return res.status(403).json({ error: 'Permission denied to view the live monitor for this test.' });
   }
 
   let firestoreSessions: LiveParticipant[] = [];
@@ -5860,7 +5908,7 @@ app.get('/api/tests/:id/live', async (req, res) => {
   const deletedSubmissions = await listSubmissionTombstones(test.id);
   const participants = mergeRankedLiveSnapshot(
     test,
-    idToken ? firestoreSessions : [],
+    firestoreSessions,
     submissions,
     deletedSubmissions
   );
@@ -5878,7 +5926,17 @@ app.get('/api/tests/:id/live', async (req, res) => {
 
 app.get('/api/tests/:id/live/stream', async (req, res) => {
   const { id } = req.params;
-  const test = await findTestInFirestore(id);
+  const streamToken =
+    extractBearerToken(req) ||
+    (typeof req.query.token === 'string' ? req.query.token : null);
+  const streamDecoded = streamToken ? await verifyFirebaseToken(streamToken) : null;
+  if (!streamDecoded) {
+    return res.status(401).json({ error: 'Sign in to view the live monitor.' });
+  }
+  const test = await findTestInFirestore(id, streamToken);
+  if (test && test.creatorUid !== streamDecoded.uid) {
+    return res.status(403).json({ error: 'Permission denied to view the live monitor for this test.' });
+  }
   const channelKey = test ? test.id : toValidFirestoreId(id, 'test');
 
   res.setHeader('Content-Type', 'text/event-stream');
@@ -6033,7 +6091,7 @@ app.post('/api/tests/:id/live/join', async (req, res) => {
   broadcastLiveUpdate(test);
 
   return res.json({
-    participant: updated,
+    participant: studentSafeParticipant(updated),
     totalParticipants: ranked.length,
     enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
     expiresAt: test.expiresAt || null,
@@ -6194,11 +6252,9 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
 
   return res.json({
     sessionId: updated.sessionId,
-    rankByAccuracy: updated.rankByAccuracy,
-    rankByCompetition: updated.rankByCompetition,
     totalParticipants: ranked.length,
     enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
-    participant: updated,
+    participant: studentSafeParticipant(updated),
   });
 });
 
@@ -6380,9 +6436,12 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
     const studentAns = studentAnswersMap.get(question.id);
 
     if (question.type === 'mcq') {
-      const selectedIds: string[] = studentAns?.selectedOptionIds || [];
-      const correctIds: string[] = question.correctOptionIds || [];
       const optionsList = question.options || [];
+      const validOptionIds = new Set(optionsList.map(o => o.id));
+      const selectedIds: string[] = Array.from(
+        new Set((studentAns?.selectedOptionIds || []).filter((oid: string) => validOptionIds.has(oid)))
+      );
+      const correctIds: string[] = Array.from(new Set(question.correctOptionIds || []));
       const optionsMap = new Map(
         optionsList.map((o, idx) => {
           const letter = String.fromCharCode(65 + idx);
@@ -6672,16 +6731,14 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  // Enforce hard access window (with 90s grace strictly for in-flight auto-submits triggered at deadline)
-  if (test.expiresAt) {
-    const expiresMs = Date.parse(test.expiresAt);
-    if (!Number.isNaN(expiresMs) && Date.now() > expiresMs + 90_000) {
-      return res.status(410).json({
-        error: 'This test window has permanently closed and can no longer accept submissions.',
-        expired: true,
-        expiresAt: test.expiresAt,
-      });
-    }
+  // Enforce hard access window: closed, scheduled-close and expiry all
+  // stop submissions (90s grace strictly for in-flight auto-submits).
+  if (isTestExpired(test, Date.now() - 90_000)) {
+    return res.status(410).json({
+      error: 'This test window has permanently closed and can no longer accept submissions.',
+      expired: true,
+      expiresAt: test.expiresAt,
+    });
   }
 
   try {
@@ -7009,10 +7066,16 @@ async function regradeSubmissionFromAnswers(
   for (const question of test.questions || []) {
     const studentAns = studentAnswersMap.get(question.id);
     if (question.type === 'mcq') {
-      const selectedIds: string[] = Array.isArray(studentAns?.selectedOptionIds)
-        ? studentAns.selectedOptionIds.map(String)
-        : [];
-      const correctIds: string[] = question.correctOptionIds || [];
+      const validOptionIds = new Set((question.options || []).map(o => o.id));
+      const selectedIds: string[] = Array.from(
+        new Set(
+          (Array.isArray(studentAns?.selectedOptionIds)
+            ? studentAns.selectedOptionIds.map(String)
+            : []
+          ).filter((oid: string) => validOptionIds.has(oid))
+        )
+      );
+      const correctIds: string[] = Array.from(new Set(question.correctOptionIds || []));
       const optionsMap = new Map(
         (question.options || []).map((o, idx) => [
           o.id,
@@ -7156,6 +7219,19 @@ app.post('/api/submissions/sync', async (req, res) => {
     return res.status(404).json({ error: 'Parent test not found in Firestore' });
   }
 
+  const syncSubmittedMs = Date.parse(String(submission.submittedAt || ''));
+  if (
+    isTestExpired(
+      matchedTest,
+      Number.isNaN(syncSubmittedMs) ? Date.now() : syncSubmittedMs
+    )
+  ) {
+    return res.status(410).json({
+      error: 'This test window has permanently closed and can no longer accept submissions.',
+      expired: true,
+    });
+  }
+
   const deterministicId = getDeterministicAttemptId(
     matchedTest.id,
     submission.studentName,
@@ -7170,7 +7246,18 @@ app.post('/api/submissions/sync', async (req, res) => {
     if (isTombstonedAttempt(tombstone, submission.submittedAt)) {
       return res.json({ success: true, deleted: true, syncedId: deterministicId });
     }
-    if (tombstone && hasFirebaseAdminCredentials()) {
+    const submittedMs = Date.parse(String(submission.submittedAt || ''));
+    const deletedMs = Date.parse(String(tombstone?.deletedAt || ''));
+    if (
+      tombstone &&
+      hasFirebaseAdminCredentials() &&
+      !Number.isNaN(submittedMs) &&
+      !Number.isNaN(deletedMs) &&
+      submittedMs > deletedMs
+    ) {
+      // A genuinely new attempt taken after the teacher deleted the old
+      // one may clear the tombstone. An old deleted attempt being
+      // re-synced never can.
       await getConnectorFirestoreDb()
         .collection('tests')
         .doc(matchedTest.id)
@@ -7178,6 +7265,8 @@ app.post('/api/submissions/sync', async (req, res) => {
         .doc(toValidFirestoreId(tombstoneId, tombstoneId))
         .delete()
         .catch(() => null);
+    } else if (tombstone) {
+      return res.json({ success: true, deleted: true, syncedId: deterministicId });
     }
   }
 
@@ -7226,8 +7315,17 @@ app.post('/api/submissions/sync', async (req, res) => {
 app.get('/api/submissions/:submissionId', async (req, res) => {
   const { submissionId } = req.params;
   const queryTestId = ((req.query.testId as string) || '').trim();
+  const reportToken = extractBearerToken(req);
+  const reportDecoded = reportToken ? await verifyFirebaseToken(reportToken) : null;
+  if (!reportDecoded) {
+    return res.status(401).json({ error: 'Sign in to view this submission.' });
+  }
 
   if (queryTestId) {
+    const ownerTest = await findTestInFirestore(queryTestId, reportToken);
+    if (!ownerTest || ownerTest.creatorUid !== reportDecoded.uid) {
+      return res.status(403).json({ error: 'Permission denied to view this submission.' });
+    }
     const testDocId = toValidFirestoreId(queryTestId, 'test');
     const cleanSubId = toValidFirestoreId(submissionId, '');
     if (cleanSubId) {
