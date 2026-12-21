@@ -37,6 +37,8 @@ var tcPendingAppView = null;    /* app page asked for before auth resolved */
    This replaces the duplicate's later generic inline-SVG faces. */
 avatarImg = function (name, saved) {
   var a = parseSavedAvatar(saved, name);
+  if (!a || !TC_AVATARS[a.gender] || !TC_AVATARS[a.gender][a.index])
+    a = parseSavedAvatar(null, name);
   var src = TC_AVATARS[a.gender][a.index];
   return '<img class="avatar-img" src="' + src + '" alt="" loading="lazy" decoding="async">';
 };
@@ -397,10 +399,21 @@ function tcFetch(path, opts) {
   return tcIdToken().then(function (token) {
     var headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = "Bearer " + token;
+    var controller = typeof AbortController !== "undefined"
+      ? new AbortController() : null;
+    var timer = controller
+      ? setTimeout(function () { controller.abort(); }, 45000) : null;
     return fetch(TC_API + path, {
       method: opts.method || "GET",
       headers: headers,
-      body: opts.body ? JSON.stringify(opts.body) : undefined
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: controller ? controller.signal : undefined
+    }).then(function (res) {
+      if (timer) clearTimeout(timer);
+      return res;
+    }, function (err) {
+      if (timer) clearTimeout(timer);
+      throw err;
     });
   }).then(function (res) {
     return res.json().catch(function () { return null; })
@@ -408,7 +421,10 @@ function tcFetch(path, opts) {
   });
 }
 function tcErrText(r, fallback) {
-  return (r && r.data && r.data.error) || fallback ||
+  var serverError = r && r.data && r.data.error;
+  if (serverError && typeof serverError !== "string")
+    serverError = serverError.message || null;
+  return serverError || fallback ||
     ("Request failed" + (r ? " (HTTP " + r.status + ")" : ""));
 }
 
@@ -960,6 +976,11 @@ signOut = function () {
     user = null; signup = false;
     tests = [];
     activity = [];
+    draft = []; editingTestId = null;
+    pendingTest = null; pendingTests = {};
+    currentDetailSlug = null;
+    if ($("chatMsgs")) $("chatMsgs").innerHTML = "";
+    chatStarted = false;
     workspaceName = "";
     $("authPass").value = "";
     pendingAiRetry = null;
@@ -1335,7 +1356,10 @@ runToastUndo = function () {
 };
 var TC_SERVER_OPTION_KEYS = {
   availability: 1, closesAt: 1, lengthType: 1, time: 1,
-  competitive: 1, showCreator: 1, timed: 1
+  competitive: 1, showCreator: 1, timed: 1, secure: 1,
+  instantResult: 1, oneAttempt: 1, shuffleQuestions: 1,
+  rollRequired: 1, showAnswerKey: 1, negativeMark: 1,
+  passMark: 1, partialRule: 1
 };
 var tcUpdateTestOption = updateTestOption;
 updateTestOption = function (id, key, value) {
@@ -1663,6 +1687,24 @@ document.addEventListener("visibilitychange", function () {
     });
   }, 50);
 });
+/* The duplicate's 2-second local monitor must not overwrite the
+   server live monitor for a published test. */
+var tcRefreshMonitors = refreshMonitors;
+refreshMonitors = function () {
+  var t = currentDetailSlug ? findTest(currentDetailSlug) : null;
+  if (t && t.serverId) {
+    var am = $("anaMonitor");
+    if (am && $("view-analytics").classList.contains("on"))
+      am.innerHTML = liveMonitorHTML(null);
+    return;
+  }
+  tcRefreshMonitors();
+};
+var tcNewChat = newChat;
+newChat = function () {
+  tcChatHistory = [];
+  tcNewChat();
+};
 function tcRenderLiveMonitor(slug) {
   var box = $("detailMonitor");
   var t = findTest(slug);

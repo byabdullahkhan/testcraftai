@@ -3,7 +3,7 @@ services:
     name: testcraftai-backend
     runtime: node
     plan: free
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -19,8 +19,18 @@ services:
         sync: false
       - key: SUPER_ADMIN_EMAIL
         sync: false
-      - key: APP_URL
-        value: https://testcraftai.online
+      - key: PUBLIC_API_URL
+        value: https://testcraftai-backend-gjnn.onrender.com
+      - key: TESTCRAFT_CONNECTOR_API_KEY
+        sync: false
+      - key: FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_UNSUBSCRIBE_SECRET
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

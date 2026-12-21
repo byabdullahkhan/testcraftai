@@ -122,9 +122,11 @@ function dartLogoPlugin(rootDir: string) {
           encodePNG(s, renderLogo(s, false)),
         );
       }
+      // Apple touch icon must be opaque: iOS fills transparency with
+      // black, which would hide the black dart.
       fs.writeFileSync(
         path.join(dist, 'apple-touch-icon.png'),
-        encodePNG(180, renderLogo(180, false)),
+        encodePNG(180, renderLogo(180, true)),
       );
       fs.writeFileSync(
         path.join(dist, 'logo-bordered.png'),
