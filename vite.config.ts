@@ -1,5 +1,3 @@
-import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
@@ -162,7 +160,7 @@ export default defineConfig(() => {
   const rootDir = import.meta.dirname || path.resolve('.');
   return {
     base: './',
-    plugins: [react(), tailwindcss(), dartLogoPlugin(rootDir)],
+    plugins: [dartLogoPlugin(rootDir)],
     resolve: {
       alias: {
         '@': rootDir,
@@ -174,15 +172,6 @@ export default defineConfig(() => {
       target: 'es2022',
       sourcemap: false,
       chunkSizeWarningLimit: 1000,
-      rollupOptions: {
-        output: {
-          manualChunks(id) {
-            if (id.includes('node_modules') && id.includes('firebase')) {
-              return 'vendor-firebase';
-            }
-          },
-        },
-      },
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

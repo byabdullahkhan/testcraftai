@@ -18,14 +18,14 @@ import {
   StudentGender,
   UserProfile,
   cleanUsername,
-} from './src/types';
+} from './server/types';
 import {
   evaluateTheoryConceptuallyFallback,
   inferTheoryMarkingProfile,
   getTheoryMarkingProfileRules,
   applyTheoryReviewPolicy,
   type TheoryMarkingOptions,
-} from './src/utils/theoryEvaluator';
+} from './server/theoryEvaluator';
 import {
   getEmojiForGender,
   inferGenderHeuristic,
@@ -34,7 +34,7 @@ import {
   evaluateAnswersSnapshot,
   rankLiveParticipants,
   rankSubmissionsList,
-} from './src/utils/scoringUtils';
+} from './server/scoringUtils';
 import {
   FIREBASE_PROJECT_ID,
   FIRESTORE_DATABASE_ID,
@@ -2149,7 +2149,7 @@ async function readLiveSessionDoc(
 //
 // Theory "shak" (doubt) system: every theory answer is graded by AI (or the
 // deterministic fallback when AI is unavailable) and then passed through
-// applyTheoryReviewPolicy (src/utils/theoryEvaluator.ts). An answer goes to
+// applyTheoryReviewPolicy (server/theoryEvaluator.ts). An answer goes to
 // the teacher instead of being finalized when ANY of these hold:
 //   - the AI itself flags needsTeacherReview (borderline/ambiguous answer),
 //   - AI confidence < 70,

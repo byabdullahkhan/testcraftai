@@ -8,7 +8,7 @@ import type {
   Test,
   TestSubmission,
   LiveParticipant,
-} from '../src/types';
+} from './types';
 
 interface FirebaseConfigFile {
   projectId: string;
