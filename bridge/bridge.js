@@ -323,32 +323,58 @@ function tcRenderAdminPanel() {
     stat(d.counts.teachers, "Teachers") +
     stat(d.counts.tests, "Tests") +
     stat(d.counts.students, "Student submissions") + "</div>";
+  var tcPlural = function (n, word) {
+    return n + " " + word + (n === 1 ? "" : "s");
+  };
+  /* Test/debug sign-ups stay in the data untouched; they are only
+     hidden from this list so the panel reads professionally. */
+  var tcDebugTeacher = function (t) {
+    if (t.isAdmin) return false;
+    var who = ((t.displayName || "") + " " + (t.email || "")).toLowerCase();
+    return /(^|[^a-z])(e2e|debug|verify|test)([^a-z]|$)/.test(who) ||
+      who.indexOf("verify_") > -1;
+  };
+  var shownTeachers = d.teachers.filter(function (t) {
+    return !tcDebugTeacher(t);
+  });
+  var hiddenTeachers = d.teachers.length - shownTeachers.length;
   html += "<h3>Teachers</h3><div class=\"tc-admin-list\">";
-  html += d.teachers.length ? d.teachers.map(function (t) {
+  html += shownTeachers.length ? shownTeachers.map(function (t) {
+    var initials = esc(String(t.displayName || "T").trim().charAt(0).toUpperCase());
     var avatar = t.photoURL
-      ? '<span class="sav"><img class="avatar-img" src="' + esc(t.photoURL) +
-        '" alt="" referrerpolicy="no-referrer" loading="lazy"></span>'
+      ? '<span class="sav" style="display:grid;place-items:center;background:var(--tint);font-weight:800;color:var(--indigo)">' +
+        initials +
+        '<img class="avatar-img" src="' + esc(t.photoURL) +
+        '" alt="" referrerpolicy="no-referrer" loading="lazy" ' +
+        'style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" ' +
+        'onerror="this.remove()"></span>'
       : studentAvatarSpan(t.displayName, null);
     return tcAdminRow(avatar,
       esc(t.displayName) + (t.isAdmin ? '<span class="tc-admin-badge">ADMIN · YOU</span>' : ""),
       esc(t.email || ("@" + (t.username || ""))),
-      t.testsCount + " test(s)<br>" + t.submissionsCount + " submission(s)");
+      tcPlural(t.testsCount, "test") + "<br>" +
+        tcPlural(t.submissionsCount, "submission"));
   }).join("") : '<p class="hint">No teachers yet.</p>';
+  if (hiddenTeachers)
+    html += '<p class="hint">' + hiddenTeachers +
+      " test/debug account" + (hiddenTeachers === 1 ? "" : "s") +
+      " hidden from this list. Their data is untouched.</p>";
   html += "</div><h3>All tests</h3><div class=\"tc-admin-list\">";
   html += d.tests.length ? d.tests.map(function (t) {
     return tcAdminRow(studentAvatarSpan(t.teacherName || t.title, null),
-      esc(t.title),
+      esc(tcTitleCase(t.title)),
       esc((t.subject ? t.subject + " · " : "") + (t.teacherName || "Teacher") +
         (t.teacherEmail ? " · " + t.teacherEmail : "")),
-      t.questionCount + " question(s)<br>" + t.submissionCount + " submission(s)");
+      tcPlural(t.questionCount, "question") + "<br>" +
+        tcPlural(t.submissionCount, "submission"));
   }).join("") : '<p class="hint">No tests yet.</p>';
   html += "</div><h3>All students</h3><div class=\"tc-admin-list\">";
   html += d.students.length ? d.students.map(function (st) {
     return tcAdminRow(studentAvatarSpan(st.name, null),
       esc(st.name) + (st.identifier ? " · " + esc(st.identifier) : ""),
-      esc(st.testTitle + " · " + (st.teacherName || "Teacher")),
+      esc(tcTitleCase(st.testTitle) + " · " + (st.teacherName || "Teacher")),
       (st.percentage == null ? "" : st.percentage + "%<br>") +
-        esc(st.submittedAt ? new Date(st.submittedAt).toLocaleDateString() : ""));
+        esc(st.submittedAt ? tcPkDate(st.submittedAt) : ""));
   }).join("") : '<p class="hint">No student submissions yet.</p>';
   html += "</div>";
   body.innerHTML = html;
@@ -735,10 +761,21 @@ function tcRefreshViews() {
 function tcDashStatsKey(uid) { return "testcraft-dash-stats-" + uid; }
 function tcComputeDashStats() {
   var attempts = tests.reduce(function (a, t) { return a + (t.attempts || 0); }, 0);
+  /* Same hisaab as Results: mean of every attempt's percentage.
+     (Weighted mean of per-test rounded averages gave 41% on the
+     dashboard and 42% on Results for the same attempts.) */
+  var pcts = [];
+  tests.forEach(function (t) {
+    (t.attemptLog || []).forEach(function (a) {
+      if (typeof a.pct === "number") pcts.push(a.pct);
+    });
+  });
   var avgs = tests.filter(function (t) { return t.avg != null && t.attempts; });
-  var avg = avgs.length ? Math.round(
-    avgs.reduce(function (a, t) { return a + t.avg * t.attempts; }, 0) /
-    avgs.reduce(function (a, t) { return a + t.attempts; }, 0)) : null;
+  var avg = pcts.length
+    ? Math.round(pcts.reduce(function (a, x) { return a + x; }, 0) / pcts.length)
+    : avgs.length ? Math.round(
+        avgs.reduce(function (a, t) { return a + t.avg * t.attempts; }, 0) /
+        avgs.reduce(function (a, t) { return a + t.attempts; }, 0)) : null;
   return {
     tests: tests.length, attempts: attempts, avg: avg,
     open: tests.filter(isTestOpen).length
@@ -1514,9 +1551,9 @@ document.addEventListener("change", function (e) {
       return;
     }
     askConfirm("Import this backup?",
-      incoming.length + " test(s) from the backup will be created in your account " +
+      incoming.length + " test" + (incoming.length === 1 ? "" : "s") + " from the backup will be created in your account " +
       "with new links. Existing tests are kept.",
-      "Import " + incoming.length + " test(s)", function () {
+      "Import " + incoming.length + " test" + (incoming.length === 1 ? "" : "s"), function () {
         var chain = Promise.resolve(), done = 0, failed = 0;
         incoming.forEach(function (raw) {
           chain = chain.then(function () {
@@ -1532,7 +1569,7 @@ document.addEventListener("change", function (e) {
           });
         });
         chain.then(function () {
-          toast("Backup imported: " + done + " test(s) created" +
+          toast("Backup imported: " + done + " test" + (done === 1 ? "" : "s") + " created" +
             (failed ? ", " + failed + " failed" : ""));
           tcHydrate();
         });
@@ -1983,7 +2020,8 @@ renderAiStatus = function () {
   document.querySelectorAll("[data-ai-status]").forEach(function (el) {
     var context = el.getAttribute("data-ai-status");
     el.classList.remove("own"); el.classList.remove("empty");
-    var left = tcAiLimit ? tcAiLimit.remaining : null;
+    var left = (context === "settings" && tcAiLimit)
+      ? tcAiLimit.remaining : null;
     var actions = context === "settings"
       ? '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button>'
       : "";
@@ -2660,3 +2698,117 @@ document.addEventListener("keyup", function (e) {
    chat on this device, not account data. */
 var tcClearBtn = document.querySelector('[data-act="clearSavedData"]');
 if (tcClearBtn) tcClearBtn.textContent = "Clear draft & chat (this device)";
+
+/* ---------- professional polish (Abdullah, 21 Dec 2026) ----------
+   Browser check ke negative points, display-only fixes. Data ko
+   haath nahi lagta: test ka asal naam server par waisa hi rehta
+   hai, sirf dikhne mein capitalised hota hai. */
+function tcTitleCase(title) {
+  var t = String(title || "").trim();
+  if (!t) return t;
+  var small = { of: 1, the: 1, and: 1, for: 1, in: 1, on: 1, to: 1, a: 1, an: 1 };
+  var acronyms = { mcq: "MCQ", mcqs: "MCQs", foa: "FOA", dsr: "DSR",
+    bld: "BLD", qab: "QAB", bei: "BEI", icap: "ICAP", ppe: "PPE" };
+  return t.split(/\s+/).map(function (w, i) {
+    var lw = w.toLowerCase();
+    if (acronyms[lw]) return acronyms[lw];
+    if (/^[A-Z]{2,}$/.test(w)) return w; /* MCQ, FOA waghera */
+    if (/[A-Z]/.test(w.slice(1))) return w; /* teacher ki apni spelling */
+    if (i > 0 && small[lw]) return lw;
+    return lw.charAt(0).toUpperCase() + lw.slice(1);
+  }).join(" ");
+}
+function tcPkDate(value) {
+  var d = new Date(value);
+  if (isNaN(d)) return "";
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
+}
+
+var tcPolishRenderQ = renderQ;
+renderQ = function () {
+  tcPolishRenderQ();
+  if (!attempt) return;
+  var title = $("takeTitle");
+  if (title) title.textContent = tcTitleCase(attempt.title);
+  /* Exam screen par emoji/cartoon avatar nahi — sirf naam. */
+  var metaAvatar = document.querySelector("#takeMeta .meta-avatar");
+  if (metaAvatar) metaAvatar.remove();
+  /* Submit sirf aakhri sawal par dikhe, pehle sawal par Next ke
+     saath galti se dabne ka khatra na rahe. */
+  var submit = $("submitBtn");
+  if (submit)
+    submit.style.display =
+      attempt.i === attempt.qs.length - 1 ? "" : "none";
+};
+
+var tcPolishOpenStudent = openStudentTest;
+openStudentTest = function (t) {
+  tcPolishOpenStudent(t);
+  if (!t || pendingStudent !== t) return;
+  if ($("stuTitle")) $("stuTitle").textContent = tcTitleCase(t.title);
+  /* Subject + teacher cover par saaf dikhen (class ka field site
+     mein hai hi nahi, is liye jo data hai wahi dikhta hai). */
+  var o = optOf(t);
+  var creator = o.showCreator ? (t.creator || (user ? user.name : "")) : "";
+  var parts = [t.subject, t.cls || t.className || "",
+    creator ? "By " + creator : ""].filter(Boolean);
+  if ($("stuSubject") && parts.length)
+    $("stuSubject").textContent = parts.join(" · ");
+};
+
+var tcPolishRenderDash = renderDash;
+renderDash = function () {
+  tcPolishRenderDash();
+  document.querySelectorAll("#dashCards .tcard h3 button")
+    .forEach(function (b) { b.textContent = tcTitleCase(b.textContent); });
+  /* Dashboard average wahi hisaab jo Results ka hai. */
+  if (tcFbUser && tcHydratedFor === tcFbUser.uid) {
+    var stats = tcComputeDashStats();
+    var cells = document.querySelectorAll("#dashStats .stat b");
+    if (cells[2] && stats.avg != null) cells[2].textContent = stats.avg + "%";
+  }
+};
+
+var tcPolishRenderAnalytics = renderAnalytics;
+renderAnalytics = function () {
+  tcPolishRenderAnalytics();
+  document.querySelectorAll("#anaAttempts .meta").forEach(function (m) {
+    tests.forEach(function (t) {
+      if (t.title && m.textContent.indexOf(t.title + " ·") === 0)
+        m.textContent = tcTitleCase(t.title) +
+          m.textContent.slice(t.title.length);
+    });
+  });
+};
+
+var tcPolishOpenAudience = openAudience;
+openAudience = function (slug, keepScroll) {
+  tcPolishOpenAudience(slug, keepScroll);
+  var t = findTest(slug);
+  if (t && $("detailTitle"))
+    $("detailTitle").textContent = tcTitleCase(t.title);
+};
+
+/* Builder mein Publish neeche sticky bar mein hamesha mile, sirf
+   oopar scroll karke na dhoondhna pare. */
+var tcPolishSyncBuilderBar = syncBuilderBar;
+syncBuilderBar = function () {
+  tcPolishSyncBuilderBar();
+  var bar = $("builderBar");
+  if (!bar || !$("view-builder").classList.contains("on")) return;
+  bar.hidden = false;
+  var btn = $("builderBarBtn"), pub = $("publishBtn");
+  if (btn && pub) btn.disabled = pub.disabled;
+  var text = $("builderBarText");
+  if (text && typeof draft !== "undefined")
+    text.textContent = draft.length +
+      (draft.length === 1 ? " question" : " questions") + " in this test";
+};
+var tcPolishGo = go;
+go = function (v) {
+  var out = tcPolishGo(v);
+  if (v === "builder") syncBuilderBar();
+  return out;
+};

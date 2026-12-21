@@ -49,11 +49,11 @@ STATIC_REPLACEMENTS = [
     ("Objective answers are marked as soon as a student submits in this browser. You see each score, the average per topic, and which topic to reteach first. Results from other devices need the server version.",
      "Answers are marked on the server as soon as a student submits. You see each score, the average per topic, and which topic to reteach first — from every student's device."),
     ("Without your Gemini key it uses Smart Draft (offline templates); with your key, real Gemini answers.",
-     "TestCraft AI answers on your account; attach your own Gemini key any time to generate on your own quota."),
+     "TestCraft AI answers on your account."),
     ("<li><b>Smart Draft (offline) included</b> — template drafting in Builder and Assistant, no daily limit</li>",
      "<li><b>TestCraft AI included</b> — real AI drafting in Builder and Assistant on your account</li>"),
     ("<li>For real AI questions, attach your own Gemini API key and generate on your own quota</li>",
-     "<li>Attach your own Gemini API key any time to generate on your own quota</li>"),
+     "<li>AI drafting in Builder and Assistant — included in your account</li>"),
     ("<li>Access-code sharing in this browser version — students need no account or app</li>",
      "<li>One-link sharing — students need no account or app</li>"),
     ("Open the access code your teacher sends, attempt on any phone, and see your result and weak topics. No account needed.",
@@ -61,13 +61,16 @@ STATIC_REPLACEMENTS = [
     ("No. Students open the access code your teacher shares in any phone browser, attempt the test, and see their result. Nothing to install, no sign-up. In this browser version, results stay in the browser where the attempt was made; cross-device results need the server version.",
      "No. Students open the link your teacher shares in any phone browser, attempt the test, and see their result. Nothing to install, no sign-up. Their result reaches your dashboard as soon as they submit."),
     ("Smart Draft (offline) builds template questions from your material; attach your own Gemini key for real AI questions in English, Urdu or Roman Urdu. Edit anything before publishing.",
-     "TestCraft AI builds questions from your material on your account; attach your own Gemini key for generation on your own quota. Edit anything before publishing."),
+     "TestCraft AI builds questions from your material on your account. Edit anything before publishing."),
     ("<details><summary>Is Smart Draft real AI?</summary><p>No — Smart Draft is offline templates that build questions from your topic and notes, with no daily limit. For real AI generation, paste your own free Gemini API key in Settings; requests then go from your browser to Google on your quota. Writing questions manually is always free.</p></details>",
-     "<details><summary>Is the AI real?</summary><p>Yes — signed-in teachers get real AI generation on their TestCraft account, with a daily limit shown in the Builder. You can also paste your own free Gemini API key in Settings to generate on your own quota. Writing questions manually is always free.</p></details>"),
+     "<details><summary>Is the AI real?</summary><p>Yes — signed-in teachers get real AI generation on their TestCraft account. Writing questions manually is always free.</p></details>"),
     ("Start with one chapter: check the questions, share the access code with your class, and read the results from attempts in this browser.",
      "Start with one chapter: check the questions, share one link with your class, and read the results as students submit."),
     ("Test papers, access-code attempts and topic-wise results for teachers and academies. This version keeps data in this browser.",
      "Test papers, one-link attempts and topic-wise results for teachers and academies. Saved to your account."),
+    ('<h3>Academy <span class="chip a">Coming soon</span></h3>', '<h3>Academy</h3>'),
+    ("<li>Server accounts and cross-device results for your institute (coming soon)</li>",
+     "<li>Teacher accounts and cross-device results for your institute</li>"),
     # --- auth ---
     ('<h2 id="authTitle">Your browser profile</h2>', '<h2 id="authTitle">Welcome back</h2>'),
     ("This version has no server account yet. Your profile, tests and results are saved in this browser only.",
@@ -125,13 +128,13 @@ STATIC_REPLACEMENTS = [
     ('Profile in this browser: <b id="setWho" style="color:var(--ink)">Teacher</b> · Free · Data saved in this browser, not on a server',
      'Signed in as: <b id="setWho" style="color:var(--ink)">Teacher</b> · Free · Data saved to your account'),
     ("Let Smart Draft (offline) or your Gemini key draft it, or write questions yourself.",
-     "Let TestCraft AI or your Gemini key draft it, or write questions yourself."),
+     "Let TestCraft AI draft it, or write questions yourself."),
     ("Smart Draft is offline templates; real AI needs your Gemini key.",
-     "TestCraft AI generates on your account; your own Gemini key works too."),
+     "TestCraft AI generates on your account."),
     ("Ask in plain words — it interviews you step by step, then drafts. Smart Draft offline, or real Gemini with your key.",
      "Ask in plain words — it interviews you step by step, then drafts with TestCraft AI."),
     ("Without your Gemini key, replies are Smart Draft (offline templates), not real AI. Always glance over questions before students attempt them.",
-     "Replies use TestCraft AI on your account, or your own Gemini key if attached. Always glance over questions before students attempt them."),
+     "Replies use TestCraft AI on your account. Always glance over questions before students attempt them."),
     ("Smart Draft (offline templates) works without a key and has no daily limit. Attach your own free Gemini API key for real AI generation on your own Gemini quota.",
      "TestCraft AI works on your account with a daily limit. Attach your own free Gemini API key to generate on your own Gemini quota instead."),
     # --- help ---
@@ -177,6 +180,19 @@ STATIC_REPLACEMENTS = [
 ]
 
 DYNAMIC_REPLACEMENTS = [
+    # professional polish (Abdullah, 21 Dec 2026): one status chip,
+    # correct singular/plural, positive student label at 70%+
+    ('return {text:"LIVE · ALWAYS OPEN",cls:"c"};',
+     'return {text:"LIVE",cls:"c"};'),
+    ('(t.attempts?t.attempts+" student attempts · class average "+t.avg+"%":"No student attempts yet")',
+     '(t.attempts?t.attempts+" student attempt"+(t.attempts===1?"":"s")+" · class average "+t.avg+"%":"No student attempts yet")'),
+    ("st.avg>=75?\"ON TRACK\":st.avg>=60?\"WATCH\"",
+     "st.avg>=70?\"ON TRACK\":st.avg>=45?\"WATCH\""),
+    ("(st.avg>=75?\"c\":st.avg>=60?\"a\"",
+     "(st.avg>=70?\"c\":st.avg>=45?\"a\""),
+    ('stat(attempts.length,"Attempts here")+stat(studentsHere.length,"Students here")',
+     'stat(attempts.length,"Attempts")+stat(studentsHere.length,"Students")'),
+    ("+' attempted here · Last: '", "+' attempted · Last: '"),
     # student/teacher visible copy from the browser-only duplicate
     ("No attempts yet in this browser. Open the link as a student and submit — the marked attempt will appear here, under this test only.",
      "No attempts yet. Share the link with your class — marked attempts will appear here, under this test only."),
@@ -308,6 +324,68 @@ body:has(#view-take.on) nav{display:none!important}
 </style>
 """
 
+POLISH_CSS = """
+<style>
+/* Professional polish (Abdullah, 21 Dec 2026): browser check ke
+   negative points — hero chhota, bold balanced, options saaf,
+   timer aam rang mein, search box saaf dikhe. */
+.hero{padding:40px 44px 34px}
+.hero h1{font-size:clamp(34px,4vw,50px);font-weight:700;line-height:1.1;margin:16px 0 14px}
+.hero p.lead{font-size:17px;line-height:1.6}
+.hero-cta{margin-top:24px}
+.hero-note{font-weight:600}
+.scene-box{height:332px}
+h1,h2,h3{font-weight:700}
+.sec-head h2{font-size:clamp(27px,3.2vw,38px);font-weight:700}
+.app-head h2{font-size:clamp(24px,3vw,32px);font-weight:700}
+.app-head{margin-bottom:22px}
+.btn{font-weight:700}
+.stat b{font-size:29px;font-weight:700}
+.appnav{padding:4px;margin-bottom:22px;border-radius:14px}
+.appnav button{flex:none!important;font-weight:600;font-size:13.5px;
+  padding:8px 15px;min-height:38px;border-radius:10px}
+body .tc-admin-row{padding:11px 15px}
+body .tc-admin-row .sav{position:relative}
+body .tc-admin-row small{font-weight:600}
+body .tc-admin-meta{font-weight:700}
+/* search box hamesha khula aur saaf dikhe, sirf icon nahi */
+.xsearch{width:min(340px,100%);background:#fff;border-color:var(--line2)}
+.xsearch:hover{background:#fff;border-color:var(--indigo)}
+.xsearch .xsearch-btn{color:var(--indigo)}
+.dash-tools .xsearch input[type=search]{opacity:1;pointer-events:auto}
+/* Duplicate test bhi button jaisa dikhe */
+.btn.ghost[data-act="duplicateTest"]{border-color:var(--line2);
+  background:#fff;color:var(--ink2);font-weight:700}
+.btn.ghost[data-act="duplicateTest"]:hover{background:var(--tint);
+  color:var(--indigo)}
+/* student cover stat box barabar, number ek line mein */
+.student-stats .stat{padding:13px 8px;gap:3px}
+.student-stats .stat b{font-size:21px;white-space:nowrap}
+.student-stats .stat span{font-size:12px;font-weight:600;color:var(--muted)}
+#stuTitle{font-size:clamp(24px,3.4vw,32px)!important;font-weight:700!important}
+/* test screen: sawal balanced, options chhote aur beech mein,
+   hover select se alag, timer aam rang mein */
+#takeTitle{font-size:clamp(20px,2.6vw,25px);font-weight:700}
+#view-take .take-q{font-size:clamp(17px,2vw,20px);font-weight:600;
+  line-height:1.55;margin-bottom:20px}
+#view-take .take-q .qbadge{display:none}
+#view-take .take-opt{padding:13px 16px;min-height:52px;align-items:center;
+  font-size:15.5px;font-weight:500;margin-bottom:10px}
+#view-take .take-opt:hover{border-color:var(--line2);background:#f7f8f6;
+  transform:none;box-shadow:none}
+#view-take .take-opt.sel{border-color:var(--indigo);background:var(--tint);
+  box-shadow:none}
+.timer{background:#f7f8f6;border-color:var(--line);color:var(--ink2)}
+.timer.warn{background:#fffbeb;border-color:#fde68a;color:#92400e;
+  animation:none}
+@media(max-width:640px){
+  .hero{padding:30px 20px 22px}
+  .scene-box{height:300px}
+  .xsearch{width:100%}
+}
+</style>
+"""
+
 CLARITY = """<script type="text/javascript">
 (function(c,l,a,r,i,t,y){
   c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
@@ -337,7 +415,7 @@ def main() -> int:
             print("  -", m, file=sys.stderr)
         return 1
     head_static = head_static.replace(
-        "</head>", STUDENT_FACE_HEAD + LOGO_REVEAL_CSS + CLARITY + "</head>", 1)
+        "</head>", STUDENT_FACE_HEAD + POLISH_CSS + LOGO_REVEAL_CSS + CLARITY + "</head>", 1)
 
     guard = (ROOT / "bridge/guard.js").read_text(encoding="utf-8")
     avatars = (ROOT / "bridge/avatars.js").read_text(encoding="utf-8")

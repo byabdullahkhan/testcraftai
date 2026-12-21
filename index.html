@@ -1412,6 +1412,66 @@ body:has(#view-take.on) nav{display:none!important}
 </style>
 
 <style>
+/* Professional polish (Abdullah, 21 Dec 2026): browser check ke
+   negative points — hero chhota, bold balanced, options saaf,
+   timer aam rang mein, search box saaf dikhe. */
+.hero{padding:40px 44px 34px}
+.hero h1{font-size:clamp(34px,4vw,50px);font-weight:700;line-height:1.1;margin:16px 0 14px}
+.hero p.lead{font-size:17px;line-height:1.6}
+.hero-cta{margin-top:24px}
+.hero-note{font-weight:600}
+.scene-box{height:332px}
+h1,h2,h3{font-weight:700}
+.sec-head h2{font-size:clamp(27px,3.2vw,38px);font-weight:700}
+.app-head h2{font-size:clamp(24px,3vw,32px);font-weight:700}
+.app-head{margin-bottom:22px}
+.btn{font-weight:700}
+.stat b{font-size:29px;font-weight:700}
+.appnav{padding:4px;margin-bottom:22px;border-radius:14px}
+.appnav button{flex:none!important;font-weight:600;font-size:13.5px;
+  padding:8px 15px;min-height:38px;border-radius:10px}
+body .tc-admin-row{padding:11px 15px}
+body .tc-admin-row .sav{position:relative}
+body .tc-admin-row small{font-weight:600}
+body .tc-admin-meta{font-weight:700}
+/* search box hamesha khula aur saaf dikhe, sirf icon nahi */
+.xsearch{width:min(340px,100%);background:#fff;border-color:var(--line2)}
+.xsearch:hover{background:#fff;border-color:var(--indigo)}
+.xsearch .xsearch-btn{color:var(--indigo)}
+.dash-tools .xsearch input[type=search]{opacity:1;pointer-events:auto}
+/* Duplicate test bhi button jaisa dikhe */
+.btn.ghost[data-act="duplicateTest"]{border-color:var(--line2);
+  background:#fff;color:var(--ink2);font-weight:700}
+.btn.ghost[data-act="duplicateTest"]:hover{background:var(--tint);
+  color:var(--indigo)}
+/* student cover stat box barabar, number ek line mein */
+.student-stats .stat{padding:13px 8px;gap:3px}
+.student-stats .stat b{font-size:21px;white-space:nowrap}
+.student-stats .stat span{font-size:12px;font-weight:600;color:var(--muted)}
+#stuTitle{font-size:clamp(24px,3.4vw,32px)!important;font-weight:700!important}
+/* test screen: sawal balanced, options chhote aur beech mein,
+   hover select se alag, timer aam rang mein */
+#takeTitle{font-size:clamp(20px,2.6vw,25px);font-weight:700}
+#view-take .take-q{font-size:clamp(17px,2vw,20px);font-weight:600;
+  line-height:1.55;margin-bottom:20px}
+#view-take .take-q .qbadge{display:none}
+#view-take .take-opt{padding:13px 16px;min-height:52px;align-items:center;
+  font-size:15.5px;font-weight:500;margin-bottom:10px}
+#view-take .take-opt:hover{border-color:var(--line2);background:#f7f8f6;
+  transform:none;box-shadow:none}
+#view-take .take-opt.sel{border-color:var(--indigo);background:var(--tint);
+  box-shadow:none}
+.timer{background:#f7f8f6;border-color:var(--line);color:var(--ink2)}
+.timer.warn{background:#fffbeb;border-color:#fde68a;color:#92400e;
+  animation:none}
+@media(max-width:640px){
+  .hero{padding:30px 20px 22px}
+  .scene-box{height:300px}
+  .xsearch{width:100%}
+}
+</style>
+
+<style>
 /* Logo reveal: logo rises, then the site shows (~1.9s, once per
    session, never on a student test link). */
 .tc-logo-reveal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;
@@ -1573,7 +1633,7 @@ body:has(#view-take.on) nav{display:none!important}
         <div>
           <span class="eyebrow" style="color:var(--indigo)">Assistant</span>
           <h2 style="margin-top:16px">Ask for a test in plain words</h2>
-          <p class="lead2">The assistant sits inside your dashboard and asks step by step before drafting — title, topic, count, type, difficulty, marks and timing. TestCraft AI answers on your account; attach your own Gemini key any time to generate on your own quota.</p>
+          <p class="lead2">The assistant sits inside your dashboard and asks step by step before drafting — title, topic, count, type, difficulty, marks and timing. TestCraft AI answers on your account.</p>
           <div class="assist-points">
             <div><span class="tick-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12.5l5 5L20 6.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>“Make a 30-MCQ test on cell structure”</b> — paper drafted with the answer key set, ready to publish.</p></div>
             <div><span class="tick-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12.5l5 5L20 6.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>“Where is my class weak?”</b> — the topic-wise report, read back to you in plain words.</p></div>
@@ -1610,7 +1670,7 @@ body:has(#view-take.on) nav{display:none!important}
           <p class="for">For your own classes. No card required.</p>
           <ul>
             <li><b>TestCraft AI included</b> — real AI drafting in Builder and Assistant on your account</li>
-            <li>Attach your own Gemini API key any time to generate on your own quota</li>
+            <li>AI drafting in Builder and Assistant — included in your account</li>
             <li>Builder — MCQs, true/false and theory, from a topic, notes, PDF, Word or image</li>
             <li>Answer key and theory model answers set for you</li>
             <li>One-link sharing — students need no account or app</li>
@@ -1621,12 +1681,12 @@ body:has(#view-take.on) nav{display:none!important}
           <button class="btn primary" data-act="openAuth" data-arg="true">Start free</button>
         </div>
         <div class="plan featured">
-          <h3>Academy <span class="chip a">Coming soon</span></h3>
+          <h3>Academy</h3>
           <p class="price">Custom</p>
           <p class="for">For academies and institutes, priced to your size.</p>
           <ul>
             <li>Everything in Teacher, for every teacher on your team</li>
-            <li>Server accounts and cross-device results for your institute (coming soon)</li>
+            <li>Teacher accounts and cross-device results for your institute</li>
             <li>Many batches and subjects under one institute</li>
             <li>Secure test mode across all papers</li>
             <li>Results and weak topics across the whole institute</li>
@@ -1647,8 +1707,8 @@ body:has(#view-take.on) nav{display:none!important}
       <div class="sec-head"><h2>Common questions</h2></div>
       <div class="faq-list">
         <details><summary>Do students need an account or an app?</summary><p>No. Students open the link your teacher shares in any phone browser, attempt the test, and see their result. Nothing to install, no sign-up. Their result reaches your dashboard as soon as they submit.</p></details>
-        <details><summary>How does the Builder work?</summary><p>Describe the topic, paste notes, or upload a PDF, Word document or image. Choose MCQs only, true/false only, theory only, or a mixed paper, and choose extract-existing-exam, generate-from-material, or auto-detect. TestCraft AI builds questions from your material on your account; attach your own Gemini key for generation on your own quota. Edit anything before publishing.</p></details>
-        <details><summary>Is the AI real?</summary><p>Yes — signed-in teachers get real AI generation on their TestCraft account, with a daily limit shown in the Builder. You can also paste your own free Gemini API key in Settings to generate on your own quota. Writing questions manually is always free.</p></details>
+        <details><summary>How does the Builder work?</summary><p>Describe the topic, paste notes, or upload a PDF, Word document or image. Choose MCQs only, true/false only, theory only, or a mixed paper, and choose extract-existing-exam, generate-from-material, or auto-detect. TestCraft AI builds questions from your material on your account. Edit anything before publishing.</p></details>
+        <details><summary>Is the AI real?</summary><p>Yes — signed-in teachers get real AI generation on their TestCraft account. Writing questions manually is always free.</p></details>
         <details><summary>Are theory answers marked too?</summary><p>MCQs and true/false are marked on submit. Written theory answers are checked against the model answer and returned with feedback on strengths and missing points. Review is recommended before finalising high-stakes marks.</p></details>
         <details><summary>How does secure mode help with cheating?</summary><p>Secure mode helps reduce cheating: shuffled questions and options, copy/paste/print restrictions, a tab-switch overlay, and one attempt per name and roll number. Its limits are real — a student can change name, roll number or device, or use a second phone — so invigilation still matters for high-stakes papers.</p></details>
         <details><summary>What does it cost to start?</summary><p>Nothing. The Teacher plan is free and covers the builder, sharing, auto marking and reports for your own classes, with no card required. Academies get a custom plan, agreed in writing.</p></details>
@@ -1780,7 +1840,7 @@ body:has(#view-take.on) nav{display:none!important}
     <div class="app">
       <div class="appnav" data-appnav></div>
       <div class="app-head">
-        <div><h2>Build a test</h2><p>Let TestCraft AI or your Gemini key draft it, or write questions yourself. Edit anything before you publish.</p></div>
+        <div><h2>Build a test</h2><p>Let TestCraft AI draft it, or write questions yourself. Edit anything before you publish.</p></div>
       </div>
 
       <div class="panel">
@@ -1868,7 +1928,7 @@ body:has(#view-take.on) nav{display:none!important}
 
       <div class="panel">
         <h3><span class="step-chip">3</span> Question Builder</h3>
-        <p class="hint">Topic, notes or a document in — questions out, with the answer key and model answers set. TestCraft AI generates on your account; your own Gemini key works too.</p>
+        <p class="hint">Topic, notes or a document in — questions out, with the answer key and model answers set. TestCraft AI generates on your account.</p>
         <div class="ai-status" data-ai-status="builder" aria-live="polite"></div>
         <label class="f" for="bPrompt">Topic</label>
         <input type="text" id="bPrompt" placeholder="e.g. Cell structure — organelles and functions">
@@ -2178,7 +2238,7 @@ body:has(#view-take.on) nav{display:none!important}
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
           </form>
-          <p class="chat-note">Replies use TestCraft AI on your account, or your own Gemini key if attached. Always glance over questions before students attempt them.</p>
+          <p class="chat-note">Replies use TestCraft AI on your account. Always glance over questions before students attempt them.</p>
         </div>
       </div>
     </div>
@@ -3867,7 +3927,7 @@ function availabilityChip(t){
     return isTestOpen(t)?{text:"OPEN · CLOSES "+closesText(t).toUpperCase(),cls:"c"}
                         :{text:"CLOSED "+closesText(t).toUpperCase(),cls:"a"};
   }
-  return {text:"LIVE · ALWAYS OPEN",cls:"c"};
+  return {text:"LIVE",cls:"c"};
 }
 function lengthLabel(o){return o.lengthType==="long"?"Long test":"Quick test"}
 function optionsSummary(t){
@@ -4770,7 +4830,7 @@ function renderDash(){
       '<h3><button type="button" data-act="openAudience" data-arg="'+t.slug+'" aria-label="Open '+esc(t.title)+'">'+esc(t.title)+'</button></h3><p class="meta">'+esc(t.subject)+' · '+t.qs+' questions'+
       (t.questions?' ('+esc(typeSummary(t.questions))+')':"")+' · '+t.marks+' marks · '+
       lengthLabel(o)+' · '+(o.timed?t.time+' min':"untimed")+(t.level?' · '+esc(t.level)+' level':"")+'</p>'+
-      '<p class="meta">'+(t.attempts?t.attempts+" student attempts · class average "+t.avg+"%":"No student attempts yet")+'</p>'+
+      '<p class="meta">'+(t.attempts?t.attempts+" student attempt"+(t.attempts===1?"":"s")+" · class average "+t.avg+"%":"No student attempts yet")+'</p>'+
       '<div class="row">'+
       '<button type="button" class="btn grad" data-act="editTest" data-arg="'+t.id+'" aria-label="Edit '+esc(t.title)+'">Edit test</button>'+
       (t.live
@@ -5920,8 +5980,8 @@ function renderStudents(){
   $("stuList").innerHTML=list.length?list.map(function(st){
     return studentRowHTML({name:st.name,avatar:st.avatar,roll:st.roll,
       arg:"student|"+st.name+"|"+(st.roll||""),
-      meta:esc(st.cls)+' · '+st.tests+' test'+(st.tests===1?"":"s")+' attempted here · Last: '+esc(st.last),
-      chip:'<span class="chip '+(st.avg>=75?"c":st.avg>=60?"a":"")+'">'+(st.avg>=75?"ON TRACK":st.avg>=60?"WATCH":"NEEDS HELP")+'</span>',
+      meta:esc(st.cls)+' · '+st.tests+' test'+(st.tests===1?"":"s")+' attempted · Last: '+esc(st.last),
+      chip:'<span class="chip '+(st.avg>=70?"c":st.avg>=45?"a":"")+'">'+(st.avg>=70?"ON TRACK":st.avg>=45?"WATCH":"NEEDS HELP")+'</span>',
       score:'<div class="score">'+st.avg+'%<span>Average</span></div>'})}).join("")
     :all.length
       ?'<div class="empty">No student matches that search. Clear the search to see everyone.</div>'
@@ -5934,7 +5994,7 @@ function renderAnalytics(){
   var classAvg=attempts.length
     ?Math.round(attempts.reduce(function(x,a){return x+a.attempt.pct},0)/attempts.length):null;
   var weakest=topicStrength.slice().sort(function(a,b){return a[1]-b[1]})[0];
-  $("anaStats").innerHTML=stat(attempts.length,"Attempts here")+stat(studentsHere.length,"Students here")+
+  $("anaStats").innerHTML=stat(attempts.length,"Attempts")+stat(studentsHere.length,"Students")+
     stat(classAvg==null?"—":classAvg+"%","Average score")+stat(weakest?weakest[0]:"—","Weakest topic");
   var mon=$("anaMonitor");if(mon)mon.innerHTML=liveMonitorHTML(null);
   var alertBox=$("anaWeakAlert");
@@ -8552,32 +8612,58 @@ function tcRenderAdminPanel() {
     stat(d.counts.teachers, "Teachers") +
     stat(d.counts.tests, "Tests") +
     stat(d.counts.students, "Student submissions") + "</div>";
+  var tcPlural = function (n, word) {
+    return n + " " + word + (n === 1 ? "" : "s");
+  };
+  /* Test/debug sign-ups stay in the data untouched; they are only
+     hidden from this list so the panel reads professionally. */
+  var tcDebugTeacher = function (t) {
+    if (t.isAdmin) return false;
+    var who = ((t.displayName || "") + " " + (t.email || "")).toLowerCase();
+    return /(^|[^a-z])(e2e|debug|verify|test)([^a-z]|$)/.test(who) ||
+      who.indexOf("verify_") > -1;
+  };
+  var shownTeachers = d.teachers.filter(function (t) {
+    return !tcDebugTeacher(t);
+  });
+  var hiddenTeachers = d.teachers.length - shownTeachers.length;
   html += "<h3>Teachers</h3><div class=\"tc-admin-list\">";
-  html += d.teachers.length ? d.teachers.map(function (t) {
+  html += shownTeachers.length ? shownTeachers.map(function (t) {
+    var initials = esc(String(t.displayName || "T").trim().charAt(0).toUpperCase());
     var avatar = t.photoURL
-      ? '<span class="sav"><img class="avatar-img" src="' + esc(t.photoURL) +
-        '" alt="" referrerpolicy="no-referrer" loading="lazy"></span>'
+      ? '<span class="sav" style="display:grid;place-items:center;background:var(--tint);font-weight:800;color:var(--indigo)">' +
+        initials +
+        '<img class="avatar-img" src="' + esc(t.photoURL) +
+        '" alt="" referrerpolicy="no-referrer" loading="lazy" ' +
+        'style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" ' +
+        'onerror="this.remove()"></span>'
       : studentAvatarSpan(t.displayName, null);
     return tcAdminRow(avatar,
       esc(t.displayName) + (t.isAdmin ? '<span class="tc-admin-badge">ADMIN · YOU</span>' : ""),
       esc(t.email || ("@" + (t.username || ""))),
-      t.testsCount + " test(s)<br>" + t.submissionsCount + " submission(s)");
+      tcPlural(t.testsCount, "test") + "<br>" +
+        tcPlural(t.submissionsCount, "submission"));
   }).join("") : '<p class="hint">No teachers yet.</p>';
+  if (hiddenTeachers)
+    html += '<p class="hint">' + hiddenTeachers +
+      " test/debug account" + (hiddenTeachers === 1 ? "" : "s") +
+      " hidden from this list. Their data is untouched.</p>";
   html += "</div><h3>All tests</h3><div class=\"tc-admin-list\">";
   html += d.tests.length ? d.tests.map(function (t) {
     return tcAdminRow(studentAvatarSpan(t.teacherName || t.title, null),
-      esc(t.title),
+      esc(tcTitleCase(t.title)),
       esc((t.subject ? t.subject + " · " : "") + (t.teacherName || "Teacher") +
         (t.teacherEmail ? " · " + t.teacherEmail : "")),
-      t.questionCount + " question(s)<br>" + t.submissionCount + " submission(s)");
+      tcPlural(t.questionCount, "question") + "<br>" +
+        tcPlural(t.submissionCount, "submission"));
   }).join("") : '<p class="hint">No tests yet.</p>';
   html += "</div><h3>All students</h3><div class=\"tc-admin-list\">";
   html += d.students.length ? d.students.map(function (st) {
     return tcAdminRow(studentAvatarSpan(st.name, null),
       esc(st.name) + (st.identifier ? " · " + esc(st.identifier) : ""),
-      esc(st.testTitle + " · " + (st.teacherName || "Teacher")),
+      esc(tcTitleCase(st.testTitle) + " · " + (st.teacherName || "Teacher")),
       (st.percentage == null ? "" : st.percentage + "%<br>") +
-        esc(st.submittedAt ? new Date(st.submittedAt).toLocaleDateString() : ""));
+        esc(st.submittedAt ? tcPkDate(st.submittedAt) : ""));
   }).join("") : '<p class="hint">No student submissions yet.</p>';
   html += "</div>";
   body.innerHTML = html;
@@ -8964,10 +9050,21 @@ function tcRefreshViews() {
 function tcDashStatsKey(uid) { return "testcraft-dash-stats-" + uid; }
 function tcComputeDashStats() {
   var attempts = tests.reduce(function (a, t) { return a + (t.attempts || 0); }, 0);
+  /* Same hisaab as Results: mean of every attempt's percentage.
+     (Weighted mean of per-test rounded averages gave 41% on the
+     dashboard and 42% on Results for the same attempts.) */
+  var pcts = [];
+  tests.forEach(function (t) {
+    (t.attemptLog || []).forEach(function (a) {
+      if (typeof a.pct === "number") pcts.push(a.pct);
+    });
+  });
   var avgs = tests.filter(function (t) { return t.avg != null && t.attempts; });
-  var avg = avgs.length ? Math.round(
-    avgs.reduce(function (a, t) { return a + t.avg * t.attempts; }, 0) /
-    avgs.reduce(function (a, t) { return a + t.attempts; }, 0)) : null;
+  var avg = pcts.length
+    ? Math.round(pcts.reduce(function (a, x) { return a + x; }, 0) / pcts.length)
+    : avgs.length ? Math.round(
+        avgs.reduce(function (a, t) { return a + t.avg * t.attempts; }, 0) /
+        avgs.reduce(function (a, t) { return a + t.attempts; }, 0)) : null;
   return {
     tests: tests.length, attempts: attempts, avg: avg,
     open: tests.filter(isTestOpen).length
@@ -9743,9 +9840,9 @@ document.addEventListener("change", function (e) {
       return;
     }
     askConfirm("Import this backup?",
-      incoming.length + " test(s) from the backup will be created in your account " +
+      incoming.length + " test" + (incoming.length === 1 ? "" : "s") + " from the backup will be created in your account " +
       "with new links. Existing tests are kept.",
-      "Import " + incoming.length + " test(s)", function () {
+      "Import " + incoming.length + " test" + (incoming.length === 1 ? "" : "s"), function () {
         var chain = Promise.resolve(), done = 0, failed = 0;
         incoming.forEach(function (raw) {
           chain = chain.then(function () {
@@ -9761,7 +9858,7 @@ document.addEventListener("change", function (e) {
           });
         });
         chain.then(function () {
-          toast("Backup imported: " + done + " test(s) created" +
+          toast("Backup imported: " + done + " test" + (done === 1 ? "" : "s") + " created" +
             (failed ? ", " + failed + " failed" : ""));
           tcHydrate();
         });
@@ -10212,7 +10309,8 @@ renderAiStatus = function () {
   document.querySelectorAll("[data-ai-status]").forEach(function (el) {
     var context = el.getAttribute("data-ai-status");
     el.classList.remove("own"); el.classList.remove("empty");
-    var left = tcAiLimit ? tcAiLimit.remaining : null;
+    var left = (context === "settings" && tcAiLimit)
+      ? tcAiLimit.remaining : null;
     var actions = context === "settings"
       ? '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button>'
       : "";
@@ -10889,6 +10987,120 @@ document.addEventListener("keyup", function (e) {
    chat on this device, not account data. */
 var tcClearBtn = document.querySelector('[data-act="clearSavedData"]');
 if (tcClearBtn) tcClearBtn.textContent = "Clear draft & chat (this device)";
+
+/* ---------- professional polish (Abdullah, 21 Dec 2026) ----------
+   Browser check ke negative points, display-only fixes. Data ko
+   haath nahi lagta: test ka asal naam server par waisa hi rehta
+   hai, sirf dikhne mein capitalised hota hai. */
+function tcTitleCase(title) {
+  var t = String(title || "").trim();
+  if (!t) return t;
+  var small = { of: 1, the: 1, and: 1, for: 1, in: 1, on: 1, to: 1, a: 1, an: 1 };
+  var acronyms = { mcq: "MCQ", mcqs: "MCQs", foa: "FOA", dsr: "DSR",
+    bld: "BLD", qab: "QAB", bei: "BEI", icap: "ICAP", ppe: "PPE" };
+  return t.split(/\s+/).map(function (w, i) {
+    var lw = w.toLowerCase();
+    if (acronyms[lw]) return acronyms[lw];
+    if (/^[A-Z]{2,}$/.test(w)) return w; /* MCQ, FOA waghera */
+    if (/[A-Z]/.test(w.slice(1))) return w; /* teacher ki apni spelling */
+    if (i > 0 && small[lw]) return lw;
+    return lw.charAt(0).toUpperCase() + lw.slice(1);
+  }).join(" ");
+}
+function tcPkDate(value) {
+  var d = new Date(value);
+  if (isNaN(d)) return "";
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
+}
+
+var tcPolishRenderQ = renderQ;
+renderQ = function () {
+  tcPolishRenderQ();
+  if (!attempt) return;
+  var title = $("takeTitle");
+  if (title) title.textContent = tcTitleCase(attempt.title);
+  /* Exam screen par emoji/cartoon avatar nahi — sirf naam. */
+  var metaAvatar = document.querySelector("#takeMeta .meta-avatar");
+  if (metaAvatar) metaAvatar.remove();
+  /* Submit sirf aakhri sawal par dikhe, pehle sawal par Next ke
+     saath galti se dabne ka khatra na rahe. */
+  var submit = $("submitBtn");
+  if (submit)
+    submit.style.display =
+      attempt.i === attempt.qs.length - 1 ? "" : "none";
+};
+
+var tcPolishOpenStudent = openStudentTest;
+openStudentTest = function (t) {
+  tcPolishOpenStudent(t);
+  if (!t || pendingStudent !== t) return;
+  if ($("stuTitle")) $("stuTitle").textContent = tcTitleCase(t.title);
+  /* Subject + teacher cover par saaf dikhen (class ka field site
+     mein hai hi nahi, is liye jo data hai wahi dikhta hai). */
+  var o = optOf(t);
+  var creator = o.showCreator ? (t.creator || (user ? user.name : "")) : "";
+  var parts = [t.subject, t.cls || t.className || "",
+    creator ? "By " + creator : ""].filter(Boolean);
+  if ($("stuSubject") && parts.length)
+    $("stuSubject").textContent = parts.join(" · ");
+};
+
+var tcPolishRenderDash = renderDash;
+renderDash = function () {
+  tcPolishRenderDash();
+  document.querySelectorAll("#dashCards .tcard h3 button")
+    .forEach(function (b) { b.textContent = tcTitleCase(b.textContent); });
+  /* Dashboard average wahi hisaab jo Results ka hai. */
+  if (tcFbUser && tcHydratedFor === tcFbUser.uid) {
+    var stats = tcComputeDashStats();
+    var cells = document.querySelectorAll("#dashStats .stat b");
+    if (cells[2] && stats.avg != null) cells[2].textContent = stats.avg + "%";
+  }
+};
+
+var tcPolishRenderAnalytics = renderAnalytics;
+renderAnalytics = function () {
+  tcPolishRenderAnalytics();
+  document.querySelectorAll("#anaAttempts .meta").forEach(function (m) {
+    tests.forEach(function (t) {
+      if (t.title && m.textContent.indexOf(t.title + " ·") === 0)
+        m.textContent = tcTitleCase(t.title) +
+          m.textContent.slice(t.title.length);
+    });
+  });
+};
+
+var tcPolishOpenAudience = openAudience;
+openAudience = function (slug, keepScroll) {
+  tcPolishOpenAudience(slug, keepScroll);
+  var t = findTest(slug);
+  if (t && $("detailTitle"))
+    $("detailTitle").textContent = tcTitleCase(t.title);
+};
+
+/* Builder mein Publish neeche sticky bar mein hamesha mile, sirf
+   oopar scroll karke na dhoondhna pare. */
+var tcPolishSyncBuilderBar = syncBuilderBar;
+syncBuilderBar = function () {
+  tcPolishSyncBuilderBar();
+  var bar = $("builderBar");
+  if (!bar || !$("view-builder").classList.contains("on")) return;
+  bar.hidden = false;
+  var btn = $("builderBarBtn"), pub = $("publishBtn");
+  if (btn && pub) btn.disabled = pub.disabled;
+  var text = $("builderBarText");
+  if (text && typeof draft !== "undefined")
+    text.textContent = draft.length +
+      (draft.length === 1 ? " question" : " questions") + " in this test";
+};
+var tcPolishGo = go;
+go = function (v) {
+  var out = tcPolishGo(v);
+  if (v === "builder") syncBuilderBar();
+  return out;
+};
 
 /* each setup step is isolated: one failing on an old browser must
    never stop the rest of the page (or the buttons) from working */
