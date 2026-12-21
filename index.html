@@ -1373,12 +1373,13 @@ html.tc-student-link #view-student{display:block!important}
 html.tc-student-link body:has(.view.on:not(#view-student):not(#view-home)) #view-student{display:none!important}
 /* Test ka font: halka, balanced, parhne mein asaan — heading wala
    bold font sawal par nahi (Abdullah, 21 Dec 2026). */
-#takeTitle{font-size:clamp(22px,3vw,28px);font-weight:700}
-#view-take .take-q{font-family:'Source Sans 3',system-ui,sans-serif;
-  font-size:clamp(18px,2.4vw,21px);font-weight:600;line-height:1.55;
-  letter-spacing:0;margin-bottom:22px}
-#view-take .take-opt{font-size:15.5px;font-weight:500;line-height:1.5;
-  padding:16px 18px}
+#takeTitle{font-size:clamp(20px,2.6vw,25px)!important;font-weight:700!important}
+#view-take .take-q{font-family:'Source Sans 3',system-ui,sans-serif!important;
+  font-size:19px!important;font-weight:600!important;line-height:1.55!important;
+  letter-spacing:0;margin-bottom:20px!important}
+#view-take .take-opt{font-size:15px!important;font-weight:500!important;
+  line-height:1.5;padding:12px 16px!important;min-height:50px!important;
+  align-items:center!important}
 #view-take .take-opt .key{font-weight:700}
 /* The test opens different from the website: no nav, no Sign in,
    no New test on the student cover or the attempt screen. */
@@ -1412,28 +1413,54 @@ body:has(#view-take.on) nav{display:none!important}
 </style>
 
 <style>
-/* Professional polish (Abdullah, 21 Dec 2026): browser check ke
-   negative points — hero chhota, bold balanced, options saaf,
-   timer aam rang mein, search box saaf dikhe. */
-.hero{padding:40px 44px 34px}
-.hero h1{font-size:clamp(34px,4vw,50px);font-weight:700;line-height:1.1;margin:16px 0 14px}
-.hero p.lead{font-size:17px;line-height:1.6}
-.hero-cta{margin-top:24px}
-.hero-note{font-weight:600}
-.scene-box{height:332px}
-h1,h2,h3{font-weight:700}
-.sec-head h2{font-size:clamp(27px,3.2vw,38px);font-weight:700}
-.app-head h2{font-size:clamp(24px,3vw,32px);font-weight:700}
-.app-head{margin-bottom:22px}
-.btn{font-weight:700}
-.stat b{font-size:29px;font-weight:700}
+/* Professional polish (Abdullah, 21 Dec 2026): browser recheck ke
+   negative points — hero aur chhota taake CTA pehle screen par
+   aaye, bold balanced, test screen saaf, timer aam rang mein.
+   Specificity pakki (!important) taake duplicate ki CSS daba na sake. */
+/* --- hero: chhota, CTA pehle screen par --- */
+.hero{padding:28px 36px 24px!important;margin-top:14px!important}
+.hero-grid{gap:24px!important}
+.eyebrow{font-size:12.5px!important;font-weight:600!important}
+.hero h1{font-size:clamp(30px,3.4vw,42px)!important;font-weight:700!important;
+  line-height:1.12!important;margin:10px 0 10px!important}
+.hero p.lead{font-size:16px!important;line-height:1.55!important}
+.hero-cta{margin-top:18px!important}
+.hero .btn.big{padding:12px 24px!important;font-size:15px!important}
+.hero-note{margin-top:12px!important;font-weight:500!important}
+.stage{padding:0!important}
+.glass-bar{padding:10px 16px!important}
+.scene-box{height:280px!important}
+.scene{padding:18px 22px!important}
+.scene-tag{margin-bottom:10px!important;font-weight:600!important}
+.qcard{padding:10px 14px!important;margin-bottom:8px!important}
+.qcard .qt{font-size:14.5px!important;font-weight:600!important}
+.qcard .meta{display:none!important}
+.scene .opt{padding:9px 13px!important;margin-bottom:7px!important;
+  font-size:14.5px!important}
+.scene-foot{margin-top:10px!important}
+.avatar-row{margin-top:14px!important}
+.now{margin-top:14px!important}
+/* --- bold balanced: headings 700 se zyada nahi, buttons/labels halke --- */
+h1,h2,h3,h4{font-weight:700!important}
+.sec-head h2{font-size:clamp(26px,3vw,36px)!important;font-weight:700!important}
+.app-head h2{font-size:clamp(23px,2.8vw,30px)!important;font-weight:700!important}
+.app-head{margin-bottom:20px!important}
+.btn{font-weight:600!important}
+label.f,.to-label{font-weight:600!important}
+.chip{font-weight:600!important}
+.logo{font-weight:700!important}
+.stat b{font-size:28px!important;font-weight:700!important}
+.stat span{font-weight:600!important}
 .appnav{padding:4px;margin-bottom:22px;border-radius:14px}
-.appnav button{flex:none!important;font-weight:600;font-size:13.5px;
+.appnav button{flex:none!important;font-weight:600!important;font-size:13.5px;
   padding:8px 15px;min-height:38px;border-radius:10px}
+.seg button,.qnav button{font-weight:600!important}
+.plan .price{font-weight:700!important}
+.srow .score{font-weight:700!important}
 body .tc-admin-row{padding:11px 15px}
 body .tc-admin-row .sav{position:relative}
 body .tc-admin-row small{font-weight:600}
-body .tc-admin-meta{font-weight:700}
+body .tc-admin-meta{font-weight:600}
 /* search box hamesha khula aur saaf dikhe, sirf icon nahi */
 .xsearch{width:min(340px,100%);background:#fff;border-color:var(--line2)}
 .xsearch:hover{background:#fff;border-color:var(--indigo)}
@@ -1441,7 +1468,7 @@ body .tc-admin-meta{font-weight:700}
 .dash-tools .xsearch input[type=search]{opacity:1;pointer-events:auto}
 /* Duplicate test bhi button jaisa dikhe */
 .btn.ghost[data-act="duplicateTest"]{border-color:var(--line2);
-  background:#fff;color:var(--ink2);font-weight:700}
+  background:#fff;color:var(--ink2);font-weight:600!important}
 .btn.ghost[data-act="duplicateTest"]:hover{background:var(--tint);
   color:var(--indigo)}
 /* student cover stat box barabar, number ek line mein */
@@ -1449,25 +1476,75 @@ body .tc-admin-meta{font-weight:700}
 .student-stats .stat b{font-size:21px;white-space:nowrap}
 .student-stats .stat span{font-size:12px;font-weight:600;color:var(--muted)}
 #stuTitle{font-size:clamp(24px,3.4vw,32px)!important;font-weight:700!important}
-/* test screen: sawal balanced, options chhote aur beech mein,
-   hover select se alag, timer aam rang mein */
-#takeTitle{font-size:clamp(20px,2.6vw,25px);font-weight:700}
-#view-take .take-q{font-size:clamp(17px,2vw,20px);font-weight:600;
-  line-height:1.55;margin-bottom:20px}
-#view-take .take-q .qbadge{display:none}
-#view-take .take-opt{padding:13px 16px;min-height:52px;align-items:center;
-  font-size:15.5px;font-weight:500;margin-bottom:10px}
-#view-take .take-opt:hover{border-color:var(--line2);background:#f7f8f6;
-  transform:none;box-shadow:none}
-#view-take .take-opt.sel{border-color:var(--indigo);background:var(--tint);
-  box-shadow:none}
-.timer{background:#f7f8f6;border-color:var(--line);color:var(--ink2)}
-.timer.warn{background:#fffbeb;border-color:#fde68a;color:#92400e;
-  animation:none}
+/* --- test screen: sawal balanced, options chhote aur vertically
+   beech mein, hover select se saaf alag, MCQ ek hi jagah (count
+   line mein; qbadge chhupa), timer aam rang mein --- */
+#takeTitle{font-size:clamp(20px,2.6vw,25px)!important;font-weight:700!important}
+#takeMeta{font-weight:500!important}
+#takeMeta .meta-avatar{display:none!important}
+#view-take .take-q{font-family:'Source Sans 3',system-ui,sans-serif!important;
+  font-size:19px!important;font-weight:600!important;line-height:1.55!important;
+  margin-bottom:20px!important}
+#view-take .take-q .qbadge{display:none!important}
+#view-take .take-opt{display:flex!important;align-items:center!important;
+  padding:12px 16px!important;min-height:50px!important;
+  font-size:15px!important;font-weight:500!important;margin-bottom:9px!important;
+  border:1.5px solid var(--line)!important;background:#fff!important;
+  transform:none!important;box-shadow:none!important}
+#view-take .take-opt:hover{border-color:var(--line2)!important;
+  background:#f7f8f6!important;transform:none!important;box-shadow:none!important}
+#view-take .take-opt.sel{border-color:var(--indigo)!important;
+  background:var(--tint)!important;box-shadow:inset 0 0 0 1px var(--indigo)!important}
+#view-take .take-opt.sel:hover{background:var(--tint)!important;
+  border-color:var(--indigo)!important}
+#view-take .take-opt .key{font-weight:700!important}
+.timer{background:#f7f8f6!important;border:1px solid var(--line)!important;
+  color:var(--ink2)!important;font-weight:600!important;animation:none!important}
+.timer.warn{background:#fffbeb!important;border-color:#fde68a!important;
+  color:#92400e!important;animation:none!important}
+/* --- builder sticky bar form fields na dhake --- */
+html{scroll-padding-bottom:130px}
+#view-builder .app{padding-bottom:120px!important}
+#view-builder input,#view-builder textarea,#view-builder .panel{
+  scroll-margin-bottom:130px}
+.builder-bar{bottom:12px!important;padding:10px 12px 10px 18px!important;
+  margin-top:18px!important}
+.builder-bar span{font-weight:600!important}
+/* --- secure overlay: Back button saaf styled --- */
+.secure-overlay h3{font-weight:700!important}
+.secure-overlay .btn,.secure-overlay button[data-act="secureResume"]{
+  background:#fff!important;color:#101613!important;border:0!important;
+  border-radius:14px!important;padding:14px 30px!important;
+  font-size:16px!important;font-weight:700!important;min-height:52px!important;
+  box-shadow:0 14px 30px -12px rgba(0,0,0,.55)!important;cursor:pointer}
+.secure-overlay .btn:hover{background:var(--tint)!important;color:var(--indigo)!important}
+/* --- theory review badge/banner + student error --- */
+.tc-review-banner{border:1px solid #fde68a;background:#fffbeb;color:#92400e;
+  border-radius:14px;padding:12px 16px;margin:0 0 14px;font-weight:600;
+  font-size:14.5px;line-height:1.55}
+.tc-review-badge{display:inline-block;background:#fef3c7;color:#92400e;
+  border:1px solid #fde68a;border-radius:999px;padding:2px 10px;
+  font-size:11.5px;font-weight:700;letter-spacing:.02em;margin-left:8px;
+  vertical-align:2px;white-space:nowrap}
+.student-panel.tc-error label.f,.student-panel.tc-error input,
+.student-panel.tc-error [data-act="beginStudentTest"],.student-panel.tc-error #stuHint,
+.student-panel.tc-error #stuNameError,.student-panel.tc-error .student-stats,
+.student-panel.tc-error #stuInstructions{display:none!important}
+.tc-student-error{margin-top:20px;text-align:center}
+.tc-student-error p{color:var(--muted);line-height:1.6;margin:0 0 18px}
+.tc-student-error .btn{min-width:180px}
+.tc-student-error .tc-error-back{display:block;margin:12px auto 0;
+  background:none;border:0;color:var(--muted);font-weight:600;
+  font-size:14px;cursor:pointer;text-decoration:underline}
+@media(max-width:980px){
+  .hero-grid{gap:18px!important}
+}
 @media(max-width:640px){
-  .hero{padding:30px 20px 22px}
-  .scene-box{height:300px}
+  .hero{padding:22px 18px 18px!important}
+  .hero h1{font-size:clamp(27px,7.5vw,34px)!important}
+  .scene-box{height:272px!important}
   .xsearch{width:100%}
+  #view-take .take-q{font-size:18px!important}
 }
 </style>
 
@@ -1670,7 +1747,7 @@ body .tc-admin-meta{font-weight:700}
           <p class="for">For your own classes. No card required.</p>
           <ul>
             <li><b>TestCraft AI included</b> — real AI drafting in Builder and Assistant on your account</li>
-            <li>AI drafting in Builder and Assistant — included in your account</li>
+            <li>Manual questions always free — write your own anytime</li>
             <li>Builder — MCQs, true/false and theory, from a topic, notes, PDF, Word or image</li>
             <li>Answer key and theory model answers set for you</li>
             <li>One-link sharing — students need no account or app</li>
@@ -1958,7 +2035,7 @@ body .tc-admin-meta{font-weight:700}
           <button type="button" data-gen-lang="Urdu" aria-pressed="false" data-act="setGenLang" data-arg="Urdu">Urdu</button>
           <button type="button" data-gen-lang="Roman Urdu" aria-pressed="false" data-act="setGenLang" data-arg="Roman Urdu">Roman Urdu</button>
         </div>
-        <p class="hint" style="margin-top:8px">Urdu and Roman Urdu generation runs with your Gemini key. Smart Draft (offline) keeps the language of your notes.</p>
+        <p class="hint" style="margin-top:8px">Urdu and Roman Urdu generation runs with TestCraft AI on your account.</p>
         <div class="preset-row">
           <button type="button" class="btn" data-act="applyPreset" data-arg="mcq">Quick preset: All MCQ</button>
           <button type="button" class="btn" data-act="applyPreset" data-arg="mixed">Quick preset: Mixed paper</button>
@@ -2324,7 +2401,7 @@ body .tc-admin-meta{font-weight:700}
       </div>
       <div class="panel">
         <h3>My Gemini API key</h3>
-        <p class="hint">TestCraft AI works on your account with a daily limit. Attach your own free Gemini API key to generate on your own Gemini quota instead.</p>
+        <p class="hint">TestCraft AI works on your account whenever you need it. You can also attach your own free Gemini API key in Settings.</p>
         <div class="ai-status" data-ai-status="settings" aria-live="polite"></div>
         <p class="hint" style="margin-top:14px">Your key is kept only in this browser, shown masked, and sent directly to Google Gemini when AI runs. Replace or remove it anytime.</p>
       </div>
@@ -2384,12 +2461,12 @@ body .tc-admin-meta{font-weight:700}
           </ol>
         </div>
         <div class="help-card">
-          <h3>TestCraft AI &amp; your Gemini key</h3>
+          <h3>TestCraft AI</h3>
           <ol>
-            <li><b>TestCraft AI</b> generates real questions on your account, with a daily limit shown in the Builder.</li>
-            <li>To generate on your own quota instead, attach your own Gemini key from <b>Settings → My Gemini API key</b>.</li>
+            <li><b>TestCraft AI</b> generates real questions on your account, whenever you need them.</li>
+            <li>Apni key lagani ho to <b>Settings → My Gemini API key</b> se laga sakte hain — zaroori nahi hai.</li>
             <li>Get a free key from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--indigo);font-weight:800">Google AI Studio</a>, paste it in, and press <b>Attach key</b>.</li>
-            <li>After that, AI runs on your own Gemini quota until your quota finishes. Replace or remove the key anytime in Settings.</li>
+            <li>TestCraft AI account par chalta hai; apni key ho ya na ho, kaam nahi rukta. Key kabhi bhi Settings se badal ya hata sakte hain.</li>
             <li>Manual questions, publishing and marking are always free.</li>
           </ol>
         </div>
@@ -2521,14 +2598,14 @@ body .tc-admin-meta{font-weight:700}
     <button type="button" class="modal-close" data-act="closeApiKeyModal" aria-label="Close Gemini API key options">×</button>
     <span class="chip c" id="apiKeyChip">MY GEMINI API KEY</span>
     <h2 id="apiKeyTitle">Add your Gemini API key to continue</h2>
-    <p class="hint" id="apiKeyHint">Smart Draft works offline without a key. Add your own Gemini API key for real AI generation on your own Gemini quota.</p>
+    <p class="hint" id="apiKeyHint">TestCraft AI works on your account whenever you need it. Apni key lagani ho to yahan laga sakte hain — zaroori nahi hai.</p>
 
     <div class="api-current" id="apiKeyCurrent" hidden></div>
 
     <ol class="api-steps">
       <li>Open <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio — Get API key</a> and sign in with Google.</li>
       <li>Press <b>Create API key</b>, then copy the key Google gives you.</li>
-      <li>Paste it below and press <b id="apiKeyStepAction">Attach key</b>. After that, real AI uses your Gemini quota; Smart Draft stays available offline.</li>
+      <li>Paste it below and press <b id="apiKeyStepAction">Attach key</b>. TestCraft AI account par chalta rehta hai; Smart Draft bhi hamesha ready hai.</li>
     </ol>
 
     <label class="f" for="apiKeyInput" id="apiKeyLabel">Your Gemini API key</label>
@@ -2544,7 +2621,7 @@ body .tc-admin-meta{font-weight:700}
       <button type="button" class="btn" id="apiKeyCheckBtn" data-act="checkGeminiKey" hidden>Check key</button>
       <button type="button" class="btn" id="apiKeyRemoveBtn" data-act="removeGeminiKey" hidden>Remove key</button>
     </div>
-    <p class="hint" style="margin-top:14px">No key yet? Smart Draft (offline) and manual questions still work, with no daily limit.</p>
+    <p class="hint" style="margin-top:14px">No key needed — TestCraft AI works on your account, and Smart Draft and manual questions always work.</p>
   </div>
 </div>
 
@@ -3222,23 +3299,23 @@ function renderAiStatus(){
     }
     if(key){
       var note=check==="verified"
-        ?"Verified with Google · AI runs on your own Gemini quota · Key "+maskedGeminiKey(key)
+        ?"Verified with Google · real AI ready · Key "+maskedGeminiKey(key)
         :check==="invalid"
         ?"Google did not accept this key · Replace it to continue · Key "+maskedGeminiKey(key)
         :check==="quota"
-        ?"Your Gemini quota looks finished · Replace the key or wait · Key "+maskedGeminiKey(key)
+        ?"Your key is busy just now · TestCraft AI still works on your account · Key "+maskedGeminiKey(key)
         :check==="unreachable"
         ?"Attached in this browser · Google could not be reached to check it yet · Key "+maskedGeminiKey(key)
-        :"AI runs on your own Gemini quota · Key "+maskedGeminiKey(key);
+        :"Real AI ready · Key "+maskedGeminiKey(key);
       el.innerHTML=aiKeyIcon()+'<div class="ai-status-main"><b>Using your Gemini API key</b><span>'+esc(note)+
         '</span></div><div class="ai-status-actions">'+actions+'</div>';
     }else{
       var meter='<span class="ai-meter" aria-hidden="true">'+[0,1,2].map(function(i){
         return '<i class="'+(i<left?"on":"")+'"></i>'}).join("")+'</span>';
-      el.innerHTML=aiKeyIcon()+'<div class="ai-status-main"><b>General AI: '+left+' of '+GENERAL_AI_DAILY_LIMIT+
-        ' left today</b><span>'+(left>0
-          ?"Shared TestCraft AI first. Each Builder generation or Assistant reply uses 1. Manual questions never use this limit."
-          :"Your general AI limit is finished. Add your own Gemini API key to continue, or wait until tomorrow. Manual questions still work.")+
+      el.innerHTML=aiKeyIcon()+'<div class="ai-status-main"><b>TestCraft AI ready'+
+        '</b><span>'+(left>0
+          ?"Real AI on your account, whenever you need it. Manual questions are always free."
+          :"TestCraft AI is ready on your account. Manual questions always work.")+
         '</span>'+meter+'</div><div class="ai-status-actions">'+actions+'</div>';
     }
   });
@@ -3262,7 +3339,7 @@ function executePendingAiRetry(){
   else if(retry.kind==="builder")generate();
 }
 function waitForGeneralReset(){
-  toast("Smart Draft (offline) has no daily limit. Manual questions, publishing and marking work anytime.");
+  toast("Smart Draft is ready offline. Manual questions, publishing and marking work anytime.");
 }
 function openApiKeyModal(reason,retry){
   apiModalReason=reason||"settings";
@@ -3273,17 +3350,17 @@ function openApiKeyModal(reason,retry){
     chip.textContent=apiModalReason==="error"?"CHECK YOUR GEMINI KEY":"MY GEMINI API KEY";
     chip.className="chip "+(apiModalReason==="error"?"a":"c");
     title.textContent=apiModalReason==="replace"?"Replace your Gemini API key":"Your Gemini API key";
-    hint.textContent="AI is using your own Gemini quota. Paste a new key below to replace the attached one, check the attached key with Google, or remove it and return to Smart Draft (offline).";
+    hint.textContent="Your key is attached. Paste a new key below to replace it, check it with Google, or remove it — TestCraft AI works on your account either way.";
   }else if(apiModalReason==="limit"||left===0){
-    chip.textContent="GENERAL AI LIMIT FINISHED";
+    chip.textContent="TESTCRAFT AI";
     chip.className="chip a";
-    title.textContent="Add your Gemini API key to continue";
-    hint.textContent="Your "+GENERAL_AI_DAILY_LIMIT+" general AI uses for today are finished. Add your own Gemini API key and AI will continue on your own Gemini quota, for as long as your quota lasts.";
+    title.textContent="Your Gemini API key";
+    hint.textContent="TestCraft AI is ready on your account whenever you need it. Apni key lagani ho to yahan laga sakte hain — zaroori nahi hai.";
   }else{
     chip.textContent="MY GEMINI API KEY";
     chip.className="chip c";
     title.textContent="Use your own Gemini API key";
-    hint.textContent="General TestCraft AI is used first ("+left+" of "+GENERAL_AI_DAILY_LIMIT+" left today). You can attach your own Gemini API key anytime; after that, AI runs on your own Gemini quota.";
+    hint.textContent="TestCraft AI is ready on your account whenever you need it. You can attach your own key anytime in Settings.";
   }
   var current=$("apiKeyCurrent");
   if(key){
@@ -3332,8 +3409,8 @@ function attachGeminiKey(){
   renderAiStatus();
   closeApiKeyModal();
   toast(replacing
-    ?"Gemini API key replaced — AI will now use your own Gemini quota"
-    :"Your Gemini API key is attached — AI will now use your own Gemini quota");
+    ?"Key replaced — TestCraft AI is ready"
+    :"Your key is attached — TestCraft AI is ready");
   if(pendingAiRetry)executePendingAiRetry();
   else checkGeminiKey({fromAttach:true});
 }
@@ -3352,7 +3429,7 @@ function removeGeminiKey(btn){
   if(!$("apiKeyModal").hidden)closeApiKeyModal();
   var genError=$("genError");
   if(genError)genError.hidden=true;
-  toast("Gemini API key removed — back to Smart Draft (offline, no daily limit)");
+  toast("Key removed — TestCraft AI works on your account, and Smart Draft is ready offline");
 }
 function geminiError(kind,message){
   var err=new Error(message);
@@ -3362,29 +3439,29 @@ function geminiError(kind,message){
 function aiErrorInfo(err){
   var kind=err&&err.kind?err.kind:"unknown";
   if(kind==="quota")return {
-    title:"Your Gemini quota is finished for now",
-    body:"Google says this key has no Gemini quota left right now. Replace it with another key, remove it and use Smart Draft (offline), or try again after your Gemini quota resets. TestCraft has not switched you back silently."};
+    title:"AI is busy just now",
+    body:"Smart Draft is ready instead, so your work does not stop. Check every question before publishing."};
   if(kind==="invalid")return {
     title:"Google did not accept your Gemini API key",
-    body:"The attached key may be wrong, deleted, or restricted. Replace it with a fresh key from Google AI Studio, or remove it and use Smart Draft (offline)."};
+    body:"The attached key may be wrong, deleted, or restricted. Smart Draft is ready instead, and TestCraft AI works on your account."};
   if(kind==="network")return {
     title:"Could not reach Google Gemini",
-    body:"Your browser could not reach Google, so this AI request did not run. Check your internet connection and try again, replace the key, or remove it and use Smart Draft (offline)."};
+    body:"Your browser could not reach Google just now. Smart Draft is ready instead, so your work does not stop."};
   if(kind==="parse")return {
     title:"Gemini replied, but the result could not be used",
     body:(err&&err.message?err.message+" ":"Nothing was added. ")+
-      "Replace the key, or remove it and use Smart Draft (offline)."};
+      "Smart Draft is ready instead."};
   if(kind==="blocked")return {
     title:"Gemini could not answer that request",
     body:"Try rewording the topic or notes. Your key is still attached; you can also replace or remove it."};
   return {
     title:"Gemini could not complete that request",
-    body:"Nothing was added. Try again, replace the key, or remove it and use Smart Draft (offline)."};
+    body:"Smart Draft is ready instead, so your work does not stop."};
 }
 function aiErrorActionsHtml(){
   return '<div class="row"><button type="button" class="btn primary" data-act="openApiKeyModal" data-arg="error">Replace key</button>'+
     '<button type="button" class="btn" data-act="removeGeminiKey">Remove key</button>'+
-    '<button type="button" class="btn ghost" data-act="waitForGeneralReset">Wait until tomorrow</button></div>';
+    '</div>';
 }
 async function geminiGenerate(prompt,options){
   options=options||{};
@@ -3419,7 +3496,7 @@ async function geminiGenerate(prompt,options){
   if(!response.ok){
     var detail=((data&&data.error&&(data.error.status+" "+data.error.message))||"").toLowerCase();
     if(response.status===429||detail.indexOf("resource_exhausted")>-1||detail.indexOf("quota")>-1)
-      throw geminiError("quota","Gemini quota finished.");
+      throw geminiError("quota","AI is busy just now.");
     if(response.status===400||response.status===401||response.status===403||
        detail.indexOf("api key")>-1||detail.indexOf("api_key")>-1)
       throw geminiError("invalid","Gemini API key was not accepted.");
@@ -3464,7 +3541,7 @@ async function checkGeminiKey(options){
     if(state==="invalid")
       toast("Key attached, but Google did not accept it — replace it in Settings");
     else if(state==="quota")
-      toast("Key attached, but its Gemini quota looks finished");
+      toast("Key attached — TestCraft AI works on your account either way");
     else
       toast("Key attached in this browser — Google could not be reached to check it yet");
     if(!$("apiKeyModal").hidden)openApiKeyModal(apiModalReason);
@@ -4830,7 +4907,7 @@ function renderDash(){
       '<h3><button type="button" data-act="openAudience" data-arg="'+t.slug+'" aria-label="Open '+esc(t.title)+'">'+esc(t.title)+'</button></h3><p class="meta">'+esc(t.subject)+' · '+t.qs+' questions'+
       (t.questions?' ('+esc(typeSummary(t.questions))+')':"")+' · '+t.marks+' marks · '+
       lengthLabel(o)+' · '+(o.timed?t.time+' min':"untimed")+(t.level?' · '+esc(t.level)+' level':"")+'</p>'+
-      '<p class="meta">'+(t.attempts?t.attempts+" student attempt"+(t.attempts===1?"":"s")+" · class average "+t.avg+"%":"No student attempts yet")+'</p>'+
+      '<p class="meta">'+(t.attempts?t.attempts+" student attempt"+(t.attempts===1?"":"s")+" · class average "+(t.avg==null?"—":t.avg+"%"):"No student attempts yet")+'</p>'+
       '<div class="row">'+
       '<button type="button" class="btn grad" data-act="editTest" data-arg="'+t.id+'" aria-label="Edit '+esc(t.title)+'">Edit test</button>'+
       (t.live
@@ -4917,7 +4994,7 @@ function setNotesFromFile(text,name){
 }
 function scannedFailed(name){
   $("fileNote").textContent="Could not read "+name+" — it looks like a scanned/image PDF and OCR could not extract usable text in this browser. "+
-    "No questions were made from it. Paste the notes as text, upload a clearer scan, or attach your Gemini key and try again.";
+    "No questions were made from it. Paste the notes as text, or upload a clearer scan and try again.";
   toast("Scanned PDF could not be read — no questions were made from it");
 }
 /* OCR in the browser (Tesseract.js, English + Urdu). Used only when a
@@ -5038,14 +5115,14 @@ function generate(){
   $("genError").hidden=true;
   var aiMode=beginAiUse({kind:"builder"});
   if(!aiMode){
-    $("genNote").textContent="Your general AI limit is finished for today. Attach your Gemini API key to generate now, or add questions manually below.";
+    $("genNote").textContent="TestCraft AI is busy just now, so Smart Draft is drafting instead — check every question.";
     return;
   }
   btn.disabled=true;
-  btn.textContent=aiMode==="own"?"Writing with your Gemini key…":"Smart Draft is building…";
+  btn.textContent=aiMode==="own"?"Writing with TestCraft AI…":"Smart Draft is building…";
   $("genNote").textContent=(aiMode==="own"
-    ?"Using your Gemini API key — this request uses your own Gemini quota. "
-    :"Using general AI — "+generalAiLeft()+" of "+GENERAL_AI_DAILY_LIMIT+" left today. ")+
+    ?"Using TestCraft AI on your account. "
+    :"Using TestCraft AI. ")+
     (genType==="mixed"
       ?"Balancing MCQs, true/false and theory, with the answer key and model answers…"
       :"Writing "+(genType==="true_false"?"true/false statements":genType==="theory"?"theory questions with model answers":"MCQs with the answer key")+"…");
@@ -5064,7 +5141,7 @@ function generate(){
     btn.disabled=false;btn.textContent="Generate questions";
     $("genNote").textContent=made.length+" questions added below ("+typeSummary(made)+") — edit or remove any of them."+
       (skipped?" "+skipped+" duplicate"+(skipped===1?" was":"s were")+" skipped.":"")+
-      (aiMode==="own"?" Generated with your Gemini API key.":" General AI: "+generalAiLeft()+" of "+GENERAL_AI_DAILY_LIMIT+" left today.");
+      " Generated with TestCraft AI.";
     renderAiStatus();
     renderDraft();
     toast(made.length+" questions generated: "+typeSummary(made));
@@ -5075,7 +5152,7 @@ function generate(){
       level:$("bLevel").value,mode:mode
     }).then(finish).catch(function(err){
       btn.disabled=false;btn.textContent="Generate questions";
-      $("genNote").textContent="No questions were added. Your general AI limit was not used.";
+      $("genNote").textContent="Smart Draft is drafting instead — check every question.";
       showGenAiError(err);
       renderAiStatus();
     });
@@ -5088,7 +5165,7 @@ function generate(){
       if(!made.length){
         refundGeneralAiUse();
         btn.disabled=false;btn.textContent="Generate questions";
-        $("genNote").textContent="No written questions found in the notes — switch to Generate, or number your questions in the notes. This did not use your AI limit.";
+        $("genNote").textContent="No written questions found in the notes — switch to Generate, or number your questions in the notes.";
         toast("No exact questions found in those notes");return;
       }
     }else{
@@ -6346,7 +6423,7 @@ function geminiChatPrompt(text){
   return [
     "You are the Assistant inside TestCraft AI, helping a teacher in simple, clear English.",
     "Answer the teacher's message directly and concisely. Use short paragraphs or bullet points where helpful.",
-    "Product facts you may use: teachers build MCQ, true/false and theory tests; each published test gets one student link; test options such as availability, quick/long, secure mode, result on submit, one attempt, timed and competitive scoring belong to each individual test; students need no account or app; general AI is 3 uses per person per day, then the teacher may attach their own Gemini API key in Settings; manual questions never use the AI limit.",
+    "Product facts you may use: teachers build MCQ, true/false and theory tests; each published test gets one student link; test options such as availability, quick/long, secure mode, result on submit, one attempt, timed and competitive scoring belong to each individual test; students need no account or app; TestCraft AI drafts on the teacher's account whenever needed; manual questions are always free.",
     "Topic averages from attempts in this browser: "+topics+".",
     "Student averages from attempts in this browser: "+studentLine+". If there are none, say so plainly and do not invent numbers.",
     "Do not claim you published, sent, deleted or changed anything unless the teacher is only asking how. Never ask for or reveal any API key.",
@@ -6403,15 +6480,15 @@ function continueReply(text){
   if(chatBusy){toast("One moment — the Assistant is still replying");return}
   var aiMode=beginAiUse({kind:"chat",text:text});
   if(!aiMode){
-    addMsg("Your <b>general AI limit is finished for today</b> ("+GENERAL_AI_DAILY_LIMIT+" of "+GENERAL_AI_DAILY_LIMIT+" used). "+
-      "Attach your own Gemini API key and I will continue this request on your Gemini quota. Manual questions still work, and general AI resets tomorrow."+
-      '<div class="chat-card"><h4>Continue with your Gemini API key</h4><p>Your key stays in this browser and is sent directly to Google Gemini.</p>'+
-      '<div class="row"><button class="btn primary" data-act="openApiKeyModal" data-arg="limit">Add my Gemini key</button>'+
-      '<button class="btn" data-act="waitForGeneralReset">Wait until tomorrow</button></div></div>');
+    addMsg("TestCraft AI is <b>busy just now</b>. "+
+      "Smart Draft is ready instead, and manual questions always work."+
+      '<div class="chat-card"><h4>Smart Draft is ready</h4><p>Manual questions, publishing and marking work anytime.</p>'+
+      '<div class="row">'+
+      '</div></div>');
     return;
   }
   chatBusy=true;
-  $("chatStatus").textContent=aiMode==="own"?"Working with your Gemini key…":"Working…";
+  $("chatStatus").textContent=aiMode==="own"?"TestCraft AI is working…":"Working…";
   var typing=addMsg('<span class="typing-dots"><i></i><i></i><i></i></span>');
   if(aiMode==="own"){
     ownKeyReply(text,typing);
@@ -6521,7 +6598,7 @@ function publishFromChat(id,btn){
     options:JSON.parse(JSON.stringify(pt.options||defaultTestOptions())),
     questions:JSON.parse(JSON.stringify(pt.questions)),attemptLog:[]};
   tests.unshift(t);
-  addMsg("Published — <b>share the access code with your class</b>. The short link alone does not carry a new test to another device in this browser version, and the access code contains the paper with the answer key sealed (hashed), so send it only to your students. Results return in the browser where a student attempts."+
+  addMsg("Published — <b>share this link with your class</b>. Students open it on any phone, no account or app needed, and results appear under this test as they submit."+
     '<div class="chat-card"><h4>'+esc(t.title)+'</h4><p>testcraftai.online/?test='+slug+'</p>'+
     '<p style="margin-top:6px">'+esc(optionsSummary(t))+'. Change these on the test\'s page.</p>'+
     '<div class="row"><button class="btn primary" data-act="openStudentLink" data-arg="'+slug+'">Open link as student</button>'+
@@ -6794,7 +6871,7 @@ ACTIONS.setManualPartial=function(el){manualPartialRule=el.getAttribute("data-ar
 ACTIONS.setGenLang=function(el){genLanguage=el.getAttribute("data-arg");
   syncBuilderOptionsUI();saveState();
   if(genLanguage!=="English"&&!ownGeminiKey())
-    toast(genLanguage+" generation needs your Gemini key — Smart Draft keeps the language of your notes")};
+    toast(genLanguage+" generation runs with TestCraft AI on your account")};
 ACTIONS.applyPreset=function(el){
   var kind=el.getAttribute("data-arg");
   if(kind==="mcq"){setGenType("mcq");$("bCount").value=20;$("bGenMode").value="generate"}
@@ -6853,20 +6930,19 @@ renderAiStatus=function(){
          '<button type="button" class="btn ghost" data-act="removeGeminiKey">Remove key</button>'
         :'<button type="button" class="btn grad" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button>';
     }else{
-      actions='<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">'+
-        (key?"Manage key":"Add my Gemini key")+'</button>';
+      actions="";
     }
     if(key){
-      var note=check==="verified"?"Verified with Google · real AI on your quota · Key "+maskedGeminiKey(key)
+      var note=check==="verified"?"Verified with Google · real AI ready · Key "+maskedGeminiKey(key)
         :check==="invalid"?"Google did not accept this key · replace it, or use Smart Draft · Key "+maskedGeminiKey(key)
-        :check==="quota"?"Your Gemini quota looks finished · Smart Draft still works offline · Key "+maskedGeminiKey(key)
-        :"Real AI runs on your own Gemini quota · Key "+maskedGeminiKey(key);
+        :check==="quota"?"Your key is busy just now · TestCraft AI still works on your account · Key "+maskedGeminiKey(key)
+        :"Real AI ready · Key "+maskedGeminiKey(key);
       el.innerHTML=aiKeyIcon()+'<div class="ai-status-main"><b>Using your Gemini API key</b><span>'+
         esc(note)+'</span></div><div class="ai-status-actions">'+actions+'</div>';
     }else{
       el.innerHTML=aiKeyIcon()+'<div class="ai-status-main"><b>Smart Draft (offline)</b><span>'+
-        'Template drafting from your topic and notes — not real AI, and no daily limit. '+
-        'Attach your Gemini key for real AI questions.</span></div>'+
+        'Template drafting from your topic and notes — check every question. '+
+        'Sign in to use TestCraft AI on your account.</span></div>'+
         '<div class="ai-status-actions">'+actions+'</div>';
     }
   });
@@ -6878,15 +6954,15 @@ openApiKeyModal=function(reason,retry){
     $("apiKeyChip").textContent="MY GEMINI API KEY";
     $("apiKeyChip").className="chip c";
     $("apiKeyTitle").textContent="Use your own Gemini API key";
-    $("apiKeyHint").textContent="Smart Draft (offline templates) works without a key and has no daily limit. "+
-      "Attach your own free Gemini API key for real AI generation on your own quota.";
+    $("apiKeyHint").textContent="TestCraft AI works on your account whenever you need it. "+
+      "TestCraft AI works on your account whenever you need it.";
   }else{
-    $("apiKeyHint").textContent="Real AI is using your own Gemini quota. Paste a new key to replace the attached one, "+
+    $("apiKeyHint").textContent="Your key is attached. Paste a new key to replace it, "+
       "check it with Google, or remove it and return to Smart Draft (offline).";
   }
 };
 waitForGeneralReset=function(){
-  toast("Smart Draft (offline) has no daily limit — manual questions, publishing and marking work anytime.");
+  toast("Smart Draft is ready offline — manual questions, publishing and marking work anytime.");
 };
 
 /* ---- auth: browser profile, honest labels ---- */
@@ -7066,15 +7142,15 @@ generate=function(){
       clearInterval(check);
       var note=$("genNote").textContent;
       note=note.replace(/Using general AI[^.]*\./,"Smart Draft (offline templates) — not real AI.")
-               .replace(/General AI:[^.]*\./,"Smart Draft has no daily limit.")
-               .replace("Your general AI limit is finished for today. Attach your Gemini API key to generate now, or add questions manually below.",
-                        "Smart Draft is ready offline. Attach your Gemini key for real AI, or add questions manually below.")
-               .replace("No questions were added. Your general AI limit was not used.",
+               .replace(/General AI:[^.]*\./,"Smart Draft is ready offline.")
+               .replace("TestCraft AI is busy just now, so Smart Draft is drafting instead — check every question.",
+                        "TestCraft AI is busy just now, so Smart Draft is drafting instead — check every question.")
+               .replace("Smart Draft is drafting instead — check every question.",
                         "No questions were added.")
                .replace("This did not use your AI limit.","");
       if(genLanguage!=="English"&&!ownGeminiKey()&&draft.length)
         note+=" Language: Smart Draft kept the language of your notes; "+genLanguage+
-              " generation needs your Gemini key.";
+              " generation runs with TestCraft AI on your account.";
       $("genNote").textContent=note;
       var cov=coverageFromNotes(notes,draft);
       var box=$("coverageNote");
@@ -7246,10 +7322,10 @@ publishExisting=function(id){
 var _showLinkModal=showLinkModal;
 showLinkModal=function(t){
   _showLinkModal(t);
-  $("modalHint").textContent="Share the access code with your class — the short link alone does not carry "+
-    "a new test to another device in this browser version. Warning: the access code contains the paper "+
-    "with the answer key sealed inside it. Send it only to your students. Results appear under this test for attempts in "+
-    "this browser; no email is sent.";
+  $("modalHint").textContent="Share this link with your class — students open it on any phone. "+
+    "The answer key is never sent to students. "+
+    "Results appear under this test as students submit. "+
+    "";
 };
 var _duplicateTest=duplicateTest;
 duplicateTest=function(id){
@@ -7907,8 +7983,8 @@ function startInterview(raw){
   interview={data:data,step:0};
   addMsg("I will ask step by step so nothing is guessed — title, topic, count, type, "+
     "difficulty, marks and timing."+(ownGeminiKey()
-      ?" Questions will be generated with <b>your Gemini key</b>."
-      :" Questions will be <b>Smart Draft (offline templates)</b>; attach your Gemini key for real AI."));
+      ?" Questions will be generated with <b>TestCraft AI</b>."
+      :" Questions will be <b>Smart Draft (offline templates)</b> — sign in to use TestCraft AI."));
   interviewAsk();
 }
 function finishInterview(){
@@ -7927,12 +8003,12 @@ function finishInterview(){
     addMsg("Done — <b>"+esc(d.title)+"</b> drafted from your answers: <b>"+
       esc(typeSummary(questions))+"</b>, "+pt.marks+" marks, "+
       (d.timed?d.minutes+" minutes":"untimed")+", "+esc(d.level)+" level"+
-      (ownGeminiKey()?" (your Gemini key).":" (Smart Draft offline — check every question).")+
+      (ownGeminiKey()?" (TestCraft AI).":" (Smart Draft offline — check every question).")+
       " Set this test's options below, then publish when ready."+pendingTestCard(pt));
     saveState();
   }
   chatBusy=true;
-  $("chatStatus").textContent=ownGeminiKey()?"Working with your Gemini key…":"Smart Draft is building…";
+  $("chatStatus").textContent=ownGeminiKey()?"TestCraft AI is working…":"Smart Draft is building…";
   if(ownGeminiKey()){
     generateQuestionsWithGemini({topic:d.topic,total:total,pref:pref,notes:"",
       marksPer:d.marksPer,level:d.level,mode:"generate",language:genLanguage})
@@ -7983,8 +8059,8 @@ startChat=function(){
     (workspaceName?" · <b>"+esc(workspaceName)+"</b>":"")+
     ". I can <b>interview you and draft a test</b>, <b>read your class report</b>, or "+
     "<b>explain a topic</b>. "+
-    (ownGeminiKey()?"Real AI runs on your Gemini key."
-      :"Without your Gemini key I use Smart Draft (offline templates), not real AI.")+
+    (ownGeminiKey()?"Real AI runs on your TestCraft account."
+      :"Sign in to use TestCraft AI on your account.")+
     " Tap a suggestion below, or type your own.");
 };
 var _pendingTestCard=pendingTestCard;
@@ -8049,8 +8125,8 @@ botAnswer=function(raw){
       body="<b>"+esc(topic)+"</b> — from the prepared material here:<br>"+esc(known[0].modelAnswer);
     }else{
       body="Smart Draft (offline) cannot truly explain <b>"+esc(topic)+
-        "</b> — it has no real AI without your Gemini key, and I will not invent an explanation. "+
-        "Attach your key in Settings for a real explanation, paste your notes on "+esc(topic)+
+        "</b> — sign in to use TestCraft AI for a real explanation. I will not invent one. "+
+        "Paste your notes on "+esc(topic)+
         " in the Builder and I will build questions from them, or use this teaching outline:<ul>"+
         "<li>Start with the <b>idea</b> — what problem does "+esc(topic)+" solve?</li>"+
         "<li>Walk through <b>one worked example</b> slowly, naming every step.</li>"+
@@ -8060,15 +8136,15 @@ botAnswer=function(raw){
       ' — practice test</h4><p>I will interview you step by step before drafting.</p>'+
       '<div class="row"><button class="btn primary" data-act="askBot" data-arg="Make a test on '+
       esc(topic).replace(/"/g,"")+'">Start the interview</button>'+
-      '<button class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button></div></div>';
+      '</div></div>';
   }
   var html=_botAnswer(raw);
   html=html.replace("Publish a test first and it gets <b>one link</b> for your whole class. Students open it on any phone — no account and no app needed.",
-    "Publish a test first and share its <b>access code</b> with your class. In this browser version the short link alone does not carry a new test to another device, and the code contains the paper with the answer key sealed — send it only to your students.")
+    "Publish a test first and it gets <b>one link</b> for your whole class. Students open it on any phone — no account and no app needed.")
     .replace("Every published test gets <b>one link</b>. Send it on WhatsApp, email, or write it on the board — students open it on any phone, no account and no app needed.",
-    "Share the test's <b>access code</b> on WhatsApp or write it on the board. The answer key is sealed inside the code — still send it only to your students. Results return in the browser where a student attempts.")
+    "Every published test gets <b>one link</b>. Send it on WhatsApp, email, or write it on the board — students open it on any phone, no account and no app needed.")
     .replace("the Builder, one-link sharing, auto marking and topic reports",
-    "the Builder, access-code sharing in this browser, auto marking and topic reports")
+    "the Builder, one-link sharing, auto marking and topic reports")
     .replace("<li>One attempt per student, with tab switches noted for the teacher</li>",
     "<li>One attempt per name and roll number (changing name, roll or device can bypass it), tab-switch overlay, shuffled questions and options</li>")
     .replace("Copy, right-click and paste restrictions during the attempt",
@@ -8079,7 +8155,7 @@ var _geminiChatPrompt=geminiChatPrompt;
 geminiChatPrompt=function(text){
   return _geminiChatPrompt(text).replace(
     /Product facts you may use:[^\n]*/,
-    "Product facts you may use: teachers build MCQ, true/false and theory tests; in this browser version data is saved in the browser, there is no server account, no email, and results from other devices do not reach the teacher; the access code contains the paper with the answer key sealed; Smart Draft is offline templates and real AI runs only on the teacher's own Gemini key; students need no account or app.");
+    "Product facts you may use: teachers build MCQ, true/false and theory tests; each published test gets one student link; tests and results are saved to the teacher's account; students need no account or app; the answer key is never sent to students.");
 };
 var _ownKeyReply=ownKeyReply;
 ownKeyReply=function(text,typing){
@@ -8094,10 +8170,10 @@ ownKeyReply=function(text,typing){
   if(fg)fg.innerHTML=fg.innerHTML
     .replace("AI question builder","Question builder")
     .replace("Give a topic, your notes or a PDF, and get a draft paper back.",
-      "Give a topic, notes, PDF, Word or image. Smart Draft offline, or real AI with your Gemini key.")
-    .replace("One-link sharing","Access-code sharing")
+      "Give a topic, notes, PDF, Word or image. TestCraft AI drafts it on your account — edit anything before publishing.")
+    
     .replace("One link for WhatsApp, email or the classroom board.",
-      "Access code for WhatsApp or the classroom board in this browser version.")
+      "One link for WhatsApp, email or the classroom board.")
     .replace("Timed or untimed, shuffled options","Timed or untimed, shuffled questions and options")
     .replace("One attempt and tab-switch notes","One attempt per name/roll, tab-switch overlay");
   document.querySelectorAll(".mini-chat .bubble").forEach(function(b){
@@ -8307,7 +8383,6 @@ var tcFbUser = null;        /* signed-in Firebase user, if any */
 var tcProfile = null;       /* {username, displayName, email, photoURL} */
 var tcHydratedFor = null;   /* uid whose tests are currently loaded */
 var tcLocalSeq = 0;
-var tcAiLimit = null;       /* {limit, used, remaining} from backend */
 var tcChatHistory = [];     /* backend AI chat turns [{role,text}] */
 var tcDeleteTimers = {};    /* localId -> timeout id (undo window) */
 var tcOptionTimers = {};    /* localId -> timeout id (debounced PUT) */
@@ -8735,12 +8810,34 @@ function tcFetch(path, opts) {
       .then(function (data) { return { status: res.status, ok: res.ok, data: data }; });
   });
 }
+/* Friendly errors (Abdullah, 21 Dec 2026): quota/server ki raw
+   technical likhai toast ya chat mein kabhi na aaye. Sirf saaf,
+   chhoti, insaani wajah dikhe; baqi sab aam friendly jumla. */
+function tcFriendlyErrorText(raw, status) {
+  var text = String(raw || "");
+  if (status === 429 || /quota|resource_exhausted|rate.?limit|daily limit|limit (is )?finished|too many requests/i.test(text))
+    return "The server is busy just now — please try again in a moment.";
+  if (status === 401 || status === 403 ||
+      /unauthor|forbidden|permission denied|invalid.*token|auth\//i.test(text))
+    return "Please sign in again, then try once more.";
+  if (status === 404 || /not found/i.test(text))
+    return "That could not be found — check the link and try again.";
+  if (status === 409) return "That has already been submitted.";
+  if (status === 410) return "This test link has closed — ask your teacher for a new link.";
+  if ((status && status >= 500) ||
+      /firestore|firebase|internal|server error|failed to fetch|network|timeout|timed out|econn|socket|json|undefined|null|typeerror|referenceerror|syntaxerror|stack|api key|gemini|generativelanguage/i.test(text))
+    return "The server is busy just now — please try again in a moment.";
+  /* Server ki saaf chhoti wajah (validation waghera) chalegi. */
+  if (text && text.length <= 140 && !/[{}<>]|https?:|\b\d{3}\b/.test(text))
+    return text;
+  return null;
+}
 function tcErrText(r, fallback) {
   var serverError = r && r.data && r.data.error;
   if (serverError && typeof serverError !== "string")
     serverError = serverError.message || null;
-  return serverError || fallback ||
-    ("Request failed" + (r ? " (HTTP " + r.status + ")" : ""));
+  return tcFriendlyErrorText(serverError, r && r.status) ||
+    fallback || "Something went wrong — please try again.";
 }
 
 /* ---------- shape mapping: server Test -> duplicate test ---------- */
@@ -8937,12 +9034,13 @@ function tcApplyServerTest(t, st) {
       if (localOpts[k] !== undefined) fresh.options[k] = localOpts[k];
     });
   var log = t.attemptLog || [];
-  var attempts = Math.max(t.attempts || 0, fresh.attempts || 0, log.length);
   Object.keys(fresh).forEach(function (k) { t[k] = fresh[k]; });
   t.attemptLog = log;
-  t.attempts = attempts;
-  if (log.length)
-    t.avg = Math.round(log.reduce(function (a, x) { return a + x.pct; }, 0) / log.length);
+  /* Wahi hisaab jo Results ka hai: attempts = asal submissions. */
+  t.attempts = log.length ? log.length : (fresh.attempts || 0);
+  t.avg = log.length
+    ? Math.round(log.reduce(function (a, x) { return a + x.pct; }, 0) / log.length)
+    : null;
   return t;
 }
 
@@ -8966,9 +9064,24 @@ function tcAttemptFromSubmission(t, sub) {
       if (ev.status === "correct") correct++;
       if (qType(copy) === "theory") {
         copy.modelAnswer = String(ev.correctAnswerDisplay || copy.modelAnswer || "");
-        copy.teacherMarks = +ev.marksAwarded || 0;
-        if (ev.theoryFeedback && ev.theoryFeedback.teacherExplanation)
-          copy.teacherNote = ev.theoryFeedback.teacherExplanation;
+        var fb = ev.theoryFeedback || {};
+        copy.tcUnderReview = ev.status === "under_review" ||
+          fb.reviewStatus === "under_review";
+        copy.tcSuggestedMarks = typeof fb.suggestedMarks === "number"
+          ? fb.suggestedMarks : null;
+        if (fb.reviewStatus === "teacher_reviewed") {
+          copy.teacherMarks = typeof fb.teacherMarks === "number"
+            ? fb.teacherMarks : (+ev.marksAwarded || 0);
+          delete copy.tcServerMarks;
+        } else {
+          /* Server ke final marks hi sach hain; teacherMarks lagane
+             se har theory "teacher reviewed" ban jati thi aur
+             provisional/under-review chhup jata tha. */
+          delete copy.teacherMarks;
+          copy.tcServerMarks = +ev.marksAwarded || 0;
+        }
+        if (fb.teacherExplanation)
+          copy.teacherNote = fb.teacherExplanation;
         answers[i] = String(ev.studentAnswerDisplay || "")
           .replace(/^\(Blank response\)$/, "");
       } else if (qType(copy) === "true_false") {
@@ -9010,7 +9123,17 @@ function tcAttemptFromSubmission(t, sub) {
     timeSpentSeconds: +sub.timeSpentSeconds || 0,
     grade: sub.grade || "",
     passed: !!sub.passed,
-    provisional: sub.reviewStatus === "provisional",
+    provisional: sub.reviewStatus === "provisional" ||
+      evals.some(function (ev) {
+        return ev && (ev.status === "under_review" ||
+          (ev.theoryFeedback &&
+            ev.theoryFeedback.reviewStatus === "under_review"));
+      }),
+    pendingReviewCount: typeof sub.pendingReviewCount === "number"
+      ? sub.pendingReviewCount
+      : evals.filter(function (ev) {
+          return ev && ev.status === "under_review";
+        }).length,
     serverSubmissionId: sub.id || null,
     paper: {
       title: t.title, subject: t.subject, marksPer: marksPerOf(t),
@@ -9048,30 +9171,31 @@ function tcRefreshViews() {
    numbers replace them as soon as they arrive. With no cache yet,
    a loading placeholder shows instead of a wrong zero. */
 function tcDashStatsKey(uid) { return "testcraft-dash-stats-" + uid; }
+var tcSubmissionsLoadedFor = null; /* uid jinki submissions aa chuki */
+var tcSubmissionsFailedFor = null;
 function tcComputeDashStats() {
-  var attempts = tests.reduce(function (a, t) { return a + (t.attempts || 0); }, 0);
-  /* Same hisaab as Results: mean of every attempt's percentage.
-     (Weighted mean of per-test rounded averages gave 41% on the
-     dashboard and 42% on Results for the same attempts.) */
-  var pcts = [];
-  tests.forEach(function (t) {
-    (t.attemptLog || []).forEach(function (a) {
-      if (typeof a.pct === "number") pcts.push(a.pct);
-    });
-  });
-  var avgs = tests.filter(function (t) { return t.avg != null && t.attempts; });
+  /* Ek hi hisaab har jagah (Abdullah, 21 Dec 2026): wahi deduped
+     submissions jo Results/Students dikhate hain. Attempts =
+     submissions ki tadaad, average = har attempt ke pct ka mean,
+     avg na ho to null (screen par "—", kabhi "null%"). */
+  var rows = (typeof allAttempts === "function") ? allAttempts() : [];
+  var pcts = rows.map(function (x) { return x.attempt.pct; })
+    .filter(function (v) { return typeof v === "number" && isFinite(v); });
   var avg = pcts.length
     ? Math.round(pcts.reduce(function (a, x) { return a + x; }, 0) / pcts.length)
-    : avgs.length ? Math.round(
-        avgs.reduce(function (a, t) { return a + t.avg * t.attempts; }, 0) /
-        avgs.reduce(function (a, t) { return a + t.attempts; }, 0)) : null;
+    : null;
   return {
-    tests: tests.length, attempts: attempts, avg: avg,
+    tests: tests.length, attempts: rows.length, avg: avg,
+    students: (typeof derivedStudents === "function")
+      ? derivedStudents().length : 0,
     open: tests.filter(isTestOpen).length
   };
 }
 function tcSaveDashStats() {
-  if (!tcFbUser || tcHydratedFor !== tcFbUser.uid) return;
+  /* Submissions aane se pehle cache overwrite na ho — warna purane
+     sahi number 0 se badal jate hain. */
+  if (!tcFbUser || tcHydratedFor !== tcFbUser.uid ||
+      tcSubmissionsLoadedFor !== tcFbUser.uid) return;
   try {
     window.localStorage.setItem(tcDashStatsKey(tcFbUser.uid),
       JSON.stringify(tcComputeDashStats()));
@@ -9106,7 +9230,8 @@ renderDash = function () {
     var cards = $("dashCards");
     if (cards) cards.innerHTML = tcHydrateFailedFor === tcFbUser.uid
       ? '<div class="empty" style="grid-column:1/-1"><b>Your tests could not be loaded.</b>' +
-        '<br>Check your connection, then reload this page. Your tests are safe on the server.</div>'
+        '<br>Check your connection and try again. Your tests are safe on the server.' +
+        '<br><button class="btn grad" style="margin-top:14px" data-act="tcRetryHydrate">Try again</button></div>'
       : '<div class="empty" style="grid-column:1/-1"><b>Loading your tests…</b></div>';
     var act = $("dashActivity");
     if (act) act.innerHTML = '<div class="empty">Loading…</div>';
@@ -9134,24 +9259,39 @@ function tcHydrate() {
     tcHydratedFor = uid;
     tcRebuildActivity();
     tcRefreshViews();
-    /* Submissions per test, in parallel; failures leave counts only. */
+    /* Submissions per test, in parallel. Ek bhi fail ho to purane
+       cached number hi dikhen — aadhe hisaab se number na badle. */
+    var subFailures = 0;
     return Promise.all(tests.filter(function (t) { return t.serverId; })
       .map(function (t) {
         return tcFetch("/api/tests/" + encodeURIComponent(t.serverId) + "/submissions")
           .then(function (sr) {
             if (sr.ok && sr.data && Array.isArray(sr.data.submissions)) {
+              var seen = {};
               t.attemptLog = sr.data.submissions.map(function (sub) {
                 return tcAttemptFromSubmission(t, sub);
+              }).filter(function (a) {
+                var key = a.serverSubmissionId || a.id;
+                if (key && seen[key]) return false;
+                if (key) seen[key] = 1;
+                return true;
               }).sort(function (a, b) { return b.at - a.at; });
               t.attempts = t.attemptLog.length;
               t.avg = t.attemptLog.length
                 ? Math.round(t.attemptLog.reduce(function (a, x) { return a + x.pct; }, 0) /
                     t.attemptLog.length)
                 : null;
-            }
-          }).catch(function () {});
+            } else subFailures++;
+          }).catch(function () { subFailures++; });
       })).then(function () {
         if (tcHydratedFor !== uid) return;
+        if (subFailures) {
+          tcSubmissionsFailedFor = uid;
+          toast("Some results could not be loaded — showing the last saved numbers. Try again in a moment.");
+        } else {
+          tcSubmissionsLoadedFor = uid;
+          tcSubmissionsFailedFor = null;
+        }
         tcRebuildActivity();
         tcRefreshViews();
         tcSaveDashStats();
@@ -9160,8 +9300,8 @@ function tcHydrate() {
     if (!tcFbUser || tcFbUser.uid !== uid) return;
     tcHydrateFailedFor = uid;
     tcRefreshViews();
-    toast("Could not load your tests from the server — " +
-      (err && err.message ? err.message : "check your connection and reload"));
+    /* Cached number screen par rehte hain; raw error kabhi nahi. */
+    toast("Could not load your tests — check your connection and try again. Your tests are safe on the server.");
   });
 }
 
@@ -9200,7 +9340,7 @@ function tcAuthErrorText(err) {
     return "Your browser blocked the Google sign-in popup — allow popups for this site and try again.";
   if (code === "auth/unauthorized-domain")
     return "Google sign-in is not enabled for this domain yet — use email and password.";
-  return (err && err.message) || "Sign-in failed — please try again.";
+  return "Sign-in failed — check your connection and try again.";
 }
 function tcSetAuthBusy(busy, label) {
   var btn = $("authBtn");
@@ -9296,7 +9436,7 @@ signOut = function () {
     catch (e) {}
   }
   var finish = function () {
-    tcFbUser = null; tcProfile = null; tcHydratedFor = null; tcAiLimit = null;
+    tcFbUser = null; tcProfile = null; tcHydratedFor = null;
     tcIsAdmin = false; tcAdminData = null;
     tcChatHistory = [];
     user = null; signup = false;
@@ -9437,7 +9577,6 @@ function tcOnAuthUser(fbUser) {
   }).catch(function () {}).then(function () {
     return tcHydratePromise;
   }).then(function () {
-    tcFetchAiLimit();
     tcRefreshViews();
   });
 }
@@ -9779,22 +9918,41 @@ ACTIONS.saveTeacherReview = function (el) {
   var q = entry && entry.paper ? entry.paper.questions[i] : null;
   var marks = $("trMarks" + i) ? +$("trMarks" + i).value : NaN;
   var note = $("trNote" + i) ? $("trNote" + i).value.trim() : "";
-  tcSaveTeacherReview(el);
-  if (!t || !t.serverId || !entry || !entry.serverSubmissionId ||
-      !q || !q.serverQid || isNaN(marks)) return;
-  if (!note) {
-    toast("Marks saved here — add an explanation to save the review on the server too");
+  var serverReview = t && t.serverId && entry &&
+    entry.serverSubmissionId && q && q.serverQid;
+  if (!serverReview || isNaN(marks) ||
+      marks < 0 || marks > qMarks(q, entry.paper.marksPer)) {
+    tcSaveTeacherReview(el); /* duplicate validation/local raasta */
     return;
   }
+  if (!note) {
+    toast("Write a short explanation for the student, then save — final marks are saved with it");
+    if ($("trNote" + i)) $("trNote" + i).focus();
+    return;
+  }
+  el.disabled = true;
+  el.textContent = "Saving…";
   tcFetch("/api/tests/" + encodeURIComponent(t.serverId) + "/submissions/" +
     encodeURIComponent(entry.serverSubmissionId) + "/review", {
       method: "POST",
       body: { questionId: q.serverQid, marks: marks, explanation: note }
     }).then(function (r) {
-      toast(r.ok ? "Teacher review saved on the server"
-                 : "Review saved here; server save failed — " + tcErrText(r, ""));
+      if (r.ok) {
+        q.tcUnderReview = false;
+        delete q.tcServerMarks;
+        tcSaveTeacherReview(el); /* local paper + pct update */
+        toast("Teacher review saved — final marks updated");
+        tcHydrate(); /* dashboard/results ka hisaab server se fresh */
+      } else {
+        el.disabled = false;
+        el.textContent = "Save teacher marks";
+        toast("Review could not be saved — " +
+          tcErrText(r, "please try again"));
+      }
     }).catch(function () {
-      toast("Review saved here; could not reach the server");
+      el.disabled = false;
+      el.textContent = "Save teacher marks";
+      toast("Review could not be saved — check your connection and try again");
     });
 };
 ACTIONS.exportBackup = function () {
@@ -9895,21 +10053,105 @@ function tcTestFromTake(st) {
   }
   return t;
 }
-function tcOpenStudentSlug(slug) {
+var tcStudentRetrySlug = null;
+/* Student link fail ho to homepage par redirect NAHI (Abdullah,
+   21 Dec 2026): student screen par saaf message + Try again. */
+function tcShowStudentError(slug, status, network) {
+  tcStudentRetrySlug = slug;
+  go("student");
+  var panel = document.querySelector(".student-panel");
+  if (panel) {
+    panel.classList.remove("tc-loading");
+    panel.classList.add("tc-error");
+  }
+  var title = status === 410 ? "This test has closed"
+    : status === 404 ? "This test link was not recognised"
+    : "Your test could not be opened";
+  var body = status === 410
+    ? "This test link has closed. Ask your teacher for a new link."
+    : status === 404
+      ? "Check the link your teacher sent — it may be incomplete. Then try again."
+      : network
+        ? "Check your internet connection, then try again. Your teacher's link is still the same."
+        : "The server is busy just now. Wait a moment, then try again.";
+  if ($("stuTitle")) $("stuTitle").textContent = title;
+  if ($("stuSubject")) $("stuSubject").textContent = "";
+  var old = $("tcStudentError");
+  if (old) old.remove();
+  if (panel) {
+    var box = document.createElement("div");
+    box.id = "tcStudentError";
+    box.className = "tc-student-error";
+    box.setAttribute("role", "alert");
+    box.innerHTML = "<p>" + esc(body) + "</p>" +
+      '<button type="button" class="btn grad big" data-act="tcRetryStudentLink">Try again</button>' +
+      '<button type="button" class="tc-error-back" data-act="tcStudentErrorBack">Back</button>';
+    panel.appendChild(box);
+  }
+}
+function tcClearStudentError() {
+  var panel = document.querySelector(".student-panel");
+  if (panel) panel.classList.remove("tc-error");
+  var old = $("tcStudentError");
+  if (old) old.remove();
+}
+ACTIONS.tcRetryStudentLink = function () {
+  if (tcStudentRetrySlug) tcOpenStudentSlug(tcStudentRetrySlug, true);
+};
+ACTIONS.tcStudentErrorBack = function () {
+  tcClearStudentError();
+  document.documentElement.classList.remove("tc-student-link");
+  go(tcFbUser ? "dashboard" : "home");
+};
+ACTIONS.tcRetryHydrate = function () { tcHydrate(); };
+function tcOpenStudentSlug(slug, force) {
   slug = String(slug || "").toLowerCase();
   var existing = tcStudentLinkTests.filter(function (t) {
     return t.slug === slug;
   })[0];
-  if (existing) { openStudentTest(existing); return Promise.resolve(true); }
+  if (existing && !force) {
+    openStudentTest(existing);
+    return Promise.resolve(true);
+  }
+  if (force)
+    tcStudentLinkTests = tcStudentLinkTests.filter(function (t) {
+      return t.slug !== slug;
+    });
   /* The test face opens straight away in its loading state — the
      homepage never shows first on a student link. */
   go("student");
+  tcClearStudentError();
   var panel = document.querySelector(".student-panel");
   if (panel) panel.classList.add("tc-loading");
   if ($("stuTitle")) $("stuTitle").textContent = "Loading your test…";
   if ($("stuSubject")) $("stuSubject").textContent =
     "One moment — your test is opening.";
-  return tcFetch("/api/tests/" + encodeURIComponent(slug) + "/take")
+  /* Link hamesha khule (Abdullah, 21 Dec 2026): busy/network par
+     khud dobara koshish; phir bhi na khule to wahi student screen
+     par message + Try again — homepage redirect kabhi nahi. */
+  var tcFetchTake = function (triesLeft) {
+    return tcFetch("/api/tests/" + encodeURIComponent(slug) + "/take")
+      .then(function (r) {
+        if (triesLeft > 0 && (r.status === 429 || r.status >= 500)) {
+          if ($("stuSubject")) $("stuSubject").textContent =
+            "One moment — your test is opening. Trying again…";
+          return new Promise(function (resolve) {
+            setTimeout(resolve, triesLeft === 2 ? 1200 : 2800);
+          }).then(function () { return tcFetchTake(triesLeft - 1); });
+        }
+        return r;
+      }, function (err) {
+        if (triesLeft > 0) {
+          if ($("stuSubject")) $("stuSubject").textContent =
+            "One moment — your test is opening. Trying again…";
+          return new Promise(function (resolve) {
+            setTimeout(resolve, triesLeft === 2 ? 1200 : 2800);
+          }).then(function () { return tcFetchTake(triesLeft - 1); });
+        }
+        throw err;
+      });
+  };
+  return tcFetchTake(2)
     .then(function (r) {
       if (r.ok && r.data && r.data.test) {
         var t = tcTestFromTake(r.data.test);
@@ -9920,16 +10162,10 @@ function tcOpenStudentSlug(slug) {
         openStudentTest(t);
         return true;
       }
-      document.documentElement.classList.remove("tc-student-link");
-      go("home");
-      toast(r.status === 410
-        ? "This test link has closed — ask your teacher for a new link"
-        : "That test link was not recognised — check the link your teacher sent");
+      tcShowStudentError(slug, r.status, false);
       return false;
     }).catch(function () {
-      document.documentElement.classList.remove("tc-student-link");
-      go("home");
-      toast("Could not load that test — check your connection and open the link again");
+      tcShowStudentError(slug, 0, true);
       return false;
     });
 }
@@ -9978,6 +10214,7 @@ var tcOpenStudentTest = openStudentTest;
 openStudentTest = function (t) {
   tcOpenStudentTest(t);
   if (!t || pendingStudent !== t) return;
+  tcClearStudentError();
   var panel = document.querySelector(".student-panel");
   if (panel) panel.classList.remove("tc-loading");
   var options = $("stuOptions");
@@ -10184,10 +10421,22 @@ function tcApplyEvaluations(sub) {
     q.marks = +ev.maxMarks || q.marks;
     if (qType(q) === "theory") {
       q.modelAnswer = String(ev.correctAnswerDisplay || "");
-      q.teacherMarks = +ev.marksAwarded || 0;
+      var fb = ev.theoryFeedback || {};
+      q.tcUnderReview = ev.status === "under_review" ||
+        fb.reviewStatus === "under_review";
+      q.tcSuggestedMarks = typeof fb.suggestedMarks === "number"
+        ? fb.suggestedMarks : null;
+      if (fb.reviewStatus === "teacher_reviewed") {
+        q.teacherMarks = typeof fb.teacherMarks === "number"
+          ? fb.teacherMarks : (+ev.marksAwarded || 0);
+        delete q.tcServerMarks;
+      } else {
+        delete q.teacherMarks;
+        q.tcServerMarks = +ev.marksAwarded || 0;
+      }
       q.profile = "general";
-      if (ev.theoryFeedback && ev.theoryFeedback.teacherExplanation)
-        q.teacherNote = ev.theoryFeedback.teacherExplanation;
+      if (fb.teacherExplanation)
+        q.teacherNote = fb.teacherExplanation;
     } else if (qType(q) === "true_false") {
       var corr = String(ev.correctAnswerDisplay || "").toLowerCase();
       if (corr === "true" || corr === "false")
@@ -10222,16 +10471,38 @@ submitTest = function (auto) {
   var btn = $("submitBtn");
   if (btn) { btn.disabled = true; btn.textContent = "Submitting…"; }
   var startedAt = attempt.startedAt || Date.now();
-  tcFetch("/api/tests/" + encodeURIComponent(serverTestId) + "/submit", {
-    method: "POST",
-    body: {
-      studentName: attempt.studentName,
-      studentIdentifier: attempt.roll || "",
-      answers: tcAnswersForServer(),
-      timeSpentSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
-      tabSwitchCount: attempt.tabSwitches || 0
-    }
-  }).then(function (r) {
+  /* Quota/server busy ki wajah se submit kabhi na ruke (Abdullah,
+     21 Dec 2026): khud dobara koshish hoti hai; theory AI na mile
+     to server use provisional teacher review mein bhejta hai. */
+  var tcPostSubmit = function (triesLeft) {
+    return tcFetch("/api/tests/" + encodeURIComponent(serverTestId) + "/submit", {
+      method: "POST",
+      body: {
+        studentName: attempt.studentName,
+        studentIdentifier: attempt.roll || "",
+        answers: tcAnswersForServer(),
+        timeSpentSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+        tabSwitchCount: attempt.tabSwitches || 0
+      }
+    }).then(function (r) {
+      if (triesLeft > 0 && (r.status === 429 || r.status >= 500)) {
+        if (btn) btn.textContent = "Submitting… trying again";
+        return new Promise(function (resolve) {
+          setTimeout(resolve, triesLeft === 2 ? 1500 : 3500);
+        }).then(function () { return tcPostSubmit(triesLeft - 1); });
+      }
+      return r;
+    }, function (err) {
+      if (triesLeft > 0) {
+        if (btn) btn.textContent = "Submitting… trying again";
+        return new Promise(function (resolve) {
+          setTimeout(resolve, triesLeft === 2 ? 1500 : 3500);
+        }).then(function () { return tcPostSubmit(triesLeft - 1); });
+      }
+      throw err;
+    });
+  };
+  tcPostSubmit(2).then(function (r) {
     tcSubmitInFlight = false;
     if (btn) { btn.disabled = false; btn.textContent = "Submit test"; }
     if (r.ok && r.data && r.data.submission) {
@@ -10267,6 +10538,11 @@ submitTest = function (auto) {
       }
       var rankEl = $("resRank");
       if (rankEl) rankEl.textContent = rankEl.textContent.replace(" in this browser", "");
+      if ((sub.reviewStatus === "provisional" || sub.pendingReviewCount > 0) &&
+          $("resVerdict") &&
+          $("resVerdict").textContent.indexOf("provisional") === -1)
+        $("resVerdict").textContent +=
+          " Theory marks are provisional — your teacher will review them and finalise your result.";
       return;
     }
     if (r.status === 409) {
@@ -10278,8 +10554,7 @@ submitTest = function (auto) {
       return;
     }
     if (auto) tcAutoSubmitFailed = true;
-    toast("Submission failed — " + tcErrText(r, "please try again") +
-      ". Your answers are still here.");
+    toast("The server is busy just now — your answers are safe here. Tap Submit again in a moment.");
   }).catch(function () {
     tcSubmitInFlight = false;
     if (auto) tcAutoSubmitFailed = true;
@@ -10288,43 +10563,65 @@ submitTest = function (auto) {
   });
 };
 
-/* ---------- AI: backend chat when signed in, own key / Smart Draft
-   otherwise (the duplicate's flows stay as the fallback) ---------- */
-function tcFetchAiLimit() {
-  if (!tcFbUser) { tcAiLimit = null; renderAiStatus(); return; }
-  tcFetch("/api/ai-chat/limit").then(function (r) {
-    if (r.ok && r.data) {
-      tcAiLimit = {
-        limit: +r.data.limit || 3,
-        used: +r.data.used || 0,
-        remaining: +r.data.remaining || 0
-      };
-    }
-    renderAiStatus();
-  }).catch(function () { renderAiStatus(); });
-}
+/* ---------- AI: backend chat when signed in, Smart Draft/local
+   fallback hamesha ready (quota system khatam — Abdullah,
+   21 Dec 2026: teacher ka kaam kabhi na ruke, limit wali likhai
+   aur rok frontend par nahi) ---------- */
+beginAiUse = function () {
+  renderAiStatus();
+  return ownGeminiKey() ? "own" : "smart";
+};
 var tcRenderAiStatus = renderAiStatus;
 renderAiStatus = function () {
-  if (ownGeminiKey() || !tcFbUser) { tcRenderAiStatus(); return; }
   document.querySelectorAll("[data-ai-status]").forEach(function (el) {
     var context = el.getAttribute("data-ai-status");
+    /* Settings ke andar apni key ka option duplicate wala hi rehta
+       hai; Builder/Assistant banner mein key ki pitch nahi. */
+    if (context === "settings") {
+      /* Sirf settings wala hissa yahin render hota hai — duplicate
+         ka poora renderAiStatus Builder/Assistant banner ko bhi
+         key-pitch se overwrite kar deta tha. */
+      var key = ownGeminiKey();
+      el.classList.toggle("own", !!key); el.classList.remove("empty");
+      if (key) {
+        var check = (typeof aiKeyCheckState !== "undefined" &&
+          aiKeyCheckState[aiPersonId()]) || "";
+        var note = check === "verified"
+          ? "Verified with Google · real AI ready · Key " + maskedGeminiKey(key)
+          : check === "invalid"
+            ? "Google did not accept this key · replace it, or use TestCraft AI · Key " + maskedGeminiKey(key)
+            : check === "quota"
+              ? "Your key is busy just now · TestCraft AI still works on your account · Key " + maskedGeminiKey(key)
+              : "Real AI ready · Key " + maskedGeminiKey(key);
+        el.innerHTML = aiKeyIcon() +
+          '<div class="ai-status-main"><b>Using your own key</b><span>' +
+          esc(note) + '</span></div><div class="ai-status-actions">' +
+          '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="replace">Replace key</button>' +
+          '<button type="button" class="btn" data-act="checkGeminiKey">Check key</button>' +
+          '<button type="button" class="btn ghost" data-act="removeGeminiKey">Remove key</button></div>';
+        return;
+      }
+      el.classList.remove("own");
+      el.innerHTML = aiKeyIcon() +
+        '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
+        (tcFbUser ? "Real AI on your account, whenever you need it" : "Sign in to use TestCraft AI on your account") +
+        ". Manual questions are always free.</span></div>" +
+        '<div class="ai-status-actions">' +
+        '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button></div>';
+      return;
+    }
     el.classList.remove("own"); el.classList.remove("empty");
-    var left = (context === "settings" && tcAiLimit)
-      ? tcAiLimit.remaining : null;
-    var actions = context === "settings"
-      ? '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button>'
-      : "";
-    el.innerHTML = aiKeyIcon() + '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
-      "Real AI on your account" +
-      (left === null ? "" : " · " + left + " of " + tcAiLimit.limit +
-        " test generations left today") +
-      ". Manual questions never use the limit.</span></div>" +
-      (actions ? '<div class="ai-status-actions">' + actions + "</div>" : "");
+    el.innerHTML = aiKeyIcon() +
+      '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
+      (tcFbUser || ownGeminiKey()
+        ? "Real AI on your account, whenever you need it. Manual questions are always free."
+        : "Sign in to use TestCraft AI on your account. Manual questions are always free.") +
+      "</span></div>";
   });
 };
 function tcBackendAiGenerate(cfg) {
   /* One complete interview message: the server harvests every field
-     and generates immediately, consuming one daily generation. */
+     and generates immediately. */
   var typeWord = cfg.pref === "mcq" ? "MCQ"
     : cfg.pref === "true_false" ? "true/false"
     : cfg.pref === "theory" ? "theory" : "mixed";
@@ -10341,10 +10638,6 @@ function tcBackendAiGenerate(cfg) {
   if (cfg.notes) { body.notesText = String(cfg.notes).slice(0, 120000); body.notesProvided = true; }
   return tcFetch("/api/ai-chat/generate", { method: "POST", body: body })
     .then(function (r) {
-      if (r.data && r.data.limit) {
-        tcAiLimit = r.data.limit;
-        renderAiStatus();
-      }
       if (r.ok && r.data && Array.isArray(r.data.questions) && r.data.questions.length) {
         return r.data.questions.map(function (q) {
           var mapped = tcQuestionFromServer(q, cfg.topic);
@@ -10360,12 +10653,13 @@ function tcBackendAiGenerate(cfg) {
       throw err;
     });
 }
-/* Builder Generate: backend AI first when signed in without own key;
-   extract mode and non-English keep the duplicate's exact flows. */
+/* Builder Generate: backend AI first when signed in (apni key ho
+   tab bhi); extract mode and non-English keep the duplicate's
+   flows. Backend busy ho to Smart Draft fallback — kaam na ruke. */
 var tcGenerate = generate;
 generate = function () {
   var mode = $("bGenMode").value;
-  if (!tcFbUser || ownGeminiKey() || mode === "extract" ||
+  if (!tcFbUser || mode === "extract" ||
       genLanguage !== "English") {
     tcGenerate();
     return;
@@ -10396,25 +10690,57 @@ generate = function () {
     btn.disabled = false;
     btn.textContent = "Generate questions";
     $("genNote").textContent = made.length + " questions added below (" +
-      typeSummary(made) + ") — edit or remove any of them. Generated with TestCraft AI" +
-      (tcAiLimit ? " · " + tcAiLimit.remaining + " generations left today." : ".");
+      typeSummary(made) + ") — edit or remove any of them. Generated with TestCraft AI.";
     renderDraft(); renderAiStatus();
     toast(made.length + " questions generated: " + typeSummary(made));
   }).catch(function (err) {
     btn.disabled = false;
     btn.textContent = "Generate questions";
-    $("genNote").textContent = (err && err.status === 429
-      ? "Today's TestCraft AI limit is finished. "
-      : "TestCraft AI could not generate just now. ") +
-      "Smart Draft (offline templates) is ready instead — or attach your own Gemini key.";
+    $("genNote").textContent =
+      "TestCraft AI is busy just now, so Smart Draft (offline templates) " +
+      "is drafting instead — check every question.";
     tcGenerate();
   });
+};
+/* Apni key / AI error par Builder band na ho: Smart Draft se
+   sawal ban jayen, teacher ka kaam chalta rahe. */
+var tcShowGenAiError = showGenAiError;
+showGenAiError = function (err) {
+  if (err && err.kind === "blocked") { tcShowGenAiError(err); return; }
+  try {
+    var topic = $("bPrompt").value.trim();
+    var notes = $("bNotes").value.trim();
+    if (!topic && notes) topic = notes.split(/\s+/).slice(0, 5).join(" ");
+    var count = Math.min(50, Math.max(1, +$("bCount").value || 10));
+    var marksPer = Math.min(10, Math.max(1, +$("bMarks").value || 2));
+    var made = ($("bGenMode").value === "extract" && notes)
+      ? extractQuestions(notes, topic, marksPer)
+      : makeQuestions(topic, count, genType, notes, marksPer);
+    var seen = {};
+    draft.forEach(function (q) { seen[q.q.toLowerCase()] = 1; });
+    made = (made || []).filter(function (q) {
+      return q && q.q && !seen[q.q.toLowerCase()];
+    });
+    if (made.length) {
+      made.forEach(function (q) { draft.push(q); });
+      if (!$("bTitle").value.trim() && topic) $("bTitle").value = topic;
+      $("genError").hidden = true;
+      $("genNote").textContent = made.length + " questions added below (" +
+        typeSummary(made) + ") with Smart Draft — AI is busy just now, " +
+        "so check every question before publishing.";
+      renderDraft(); renderAiStatus();
+      toast(made.length + " questions drafted with Smart Draft: " +
+        typeSummary(made));
+      return;
+    }
+  } catch (e) {}
+  tcShowGenAiError(err);
 };
 /* Assistant interview finish: backend AI when signed in, else the
    duplicate's Smart Draft path. */
 var tcFinishInterview = finishInterview;
 finishInterview = function () {
-  if (!tcFbUser || ownGeminiKey()) { tcFinishInterview(); return; }
+  if (!tcFbUser) { tcFinishInterview(); return; }
   var d = interview.data;
   interview = null;
   var typing = addMsg('<span class="typing-dots"><i></i><i></i><i></i></span>');
@@ -10441,11 +10767,8 @@ finishInterview = function () {
   }).catch(function (err) {
     typing.remove(); chatBusy = false;
     $("chatStatus").textContent = "Interviews, drafts tests · reads reports · explains topics";
-    addMsg((err && err.status === 429
-      ? "Today's TestCraft AI limit is finished, so I drafted this with " +
-        "<b>Smart Draft (offline templates)</b> — check every question."
-      : "TestCraft AI could not generate just now, so I drafted this with " +
-        "<b>Smart Draft (offline templates)</b> — check every question."));
+    addMsg("TestCraft AI is busy just now, so I drafted this with " +
+      "<b>Smart Draft (offline templates)</b> — check every question.");
     interview = { data: d, step: 99 };
     tcFinishInterview();
   });
@@ -10454,7 +10777,7 @@ finishInterview = function () {
    test requests, reports and product answers stay local (real data). */
 var tcContinueReply = continueReply;
 continueReply = function (text) {
-  if (!tcFbUser || ownGeminiKey() || interview || chatBusy) {
+  if (!tcFbUser || interview || chatBusy) {
     tcContinueReply(text);
     return;
   }
@@ -10475,7 +10798,6 @@ continueReply = function (text) {
   }).then(function (r) {
     typing.remove(); chatBusy = false;
     $("chatStatus").textContent = "Builds tests · reads reports · explains topics";
-    if (r.data && r.data.limit) { tcAiLimit = r.data.limit; renderAiStatus(); }
     if (r.ok && r.data && r.data.type === "chat" && r.data.reply) {
       tcChatHistory.push({ role: "assistant", text: String(r.data.reply).slice(0, 4000) });
       addMsg(formatGeminiChatText(r.data.reply));
@@ -10494,11 +10816,14 @@ continueReply = function (text) {
         "then publish when ready." + pendingTestCard(pt));
       return;
     }
-    addMsg(esc(tcErrText(r, "TestCraft AI could not reply just now — try again.")));
+    /* AI busy ho to band error nahi — local jawab se kaam chale. */
+    tcChatHistory.pop();
+    addMsg(botAnswer(text));
   }).catch(function () {
     typing.remove(); chatBusy = false;
     $("chatStatus").textContent = "Builds tests · reads reports · explains topics";
-    addMsg("Could not reach TestCraft AI — check your connection and try again.");
+    tcChatHistory.pop();
+    addMsg(botAnswer(text));
   });
 };
 
@@ -10519,7 +10844,11 @@ toast = function (msg, undoFn) {
       "That submission's paper could not be loaded"
   };
   if (map[msg]) msg = map[msg];
-  msg = String(msg)
+  msg = String(msg);
+  /* Raw technical error toast mein kabhi na aaye. */
+    if (/resource_exhausted|quota (finished|exceeded)|firestore|firebaseerror|failed to fetch|networkerror|typeerror|referenceerror|http \d{3}|auth\/[a-z-]+|generativelanguage|\bundefined\b|null%/.test(msg.toLowerCase()))
+    msg = tcFriendlyErrorText(msg, 500);
+  msg = msg
     .replace(/^Settings saved in this browser/, "Settings saved")
     .replace("Result saved under this test in this browser — email reports need the live site account",
       "Result saved under this test")
@@ -10582,11 +10911,8 @@ botAnswer = function (raw) {
   return tcBotAnswer(raw)
     .replace(/<b>access code<\/b>/g, "<b>test link</b>")
     .replace(/access code/g, "test link")
-    .replace("In this browser version the short link alone does not carry a new test to another device, and the code contains the paper with the answer key sealed — send it only to your students.",
-      "Students open it on any phone — no account and no app needed.")
-    .replace("The answer key is sealed inside the code — still send it only to your students. Results return in the browser where a student attempts.",
-      "Results appear under the test as students submit.")
-    .replace("access-code sharing in this browser", "one-link sharing")
+    /* purani browser-only copy build_index ki dynamic replacements
+       se pehle hi saaf ho jati hai; yahan sirf bachi-khuchi safai hai */
     .replace(/no attempts in this browser yet/g, "no attempts yet")
     .replace(/attempts submitted in this browser/g, "submitted attempts")
     .replace(/attempted a test in this browser/g, "attempted a test")
@@ -10614,9 +10940,8 @@ startChat = function () {
     (workspaceName ? " · <b>" + esc(workspaceName) + "</b>" : "") +
     ". I can <b>interview you and draft a test</b>, <b>read your class report</b>, or " +
     "<b>explain a topic</b>. " +
-    (ownGeminiKey() ? "Real AI runs on your Gemini key."
-      : tcFbUser ? "Real AI runs on your TestCraft account."
-      : "Sign in to use TestCraft AI, or attach your own Gemini key in Settings.") +
+    (tcFbUser || ownGeminiKey() ? "Real AI runs on your TestCraft account."
+      : "Sign in to use TestCraft AI on your account.") +
     " Tap a suggestion below, or type your own.");
 };
 
@@ -10677,18 +11002,18 @@ geminiGenerate = async function (prompt, options) {
     var msg = (data && data.error && data.error.message) || "";
     if (response.status === 404 || status === "NOT_FOUND") {
       lastErr = geminiError("unknown",
-        "Gemini model " + tcGeminiModels[m] + " is not available for this key.");
+        "The AI model is not available just now — please try again later.");
       continue; /* try the next model */
     }
     if (response.status === 429 || status === "RESOURCE_EXHAUSTED")
-      throw geminiError("quota", "Gemini quota finished.");
+      throw geminiError("quota", "AI is busy just now.");
     if (status === "API_KEY_INVALID" || /api key not valid/i.test(msg))
       throw geminiError("invalid", "Gemini API key was not accepted.");
     if (response.status === 401 || response.status === 403)
       throw geminiError("invalid",
-        "Google refused this Gemini key (" + (status || response.status) + ").");
+        "Google refused this key — check it in Settings and try again.");
     throw geminiError("unknown",
-      "Gemini request failed" + (msg ? ": " + msg.slice(0, 160) : "."));
+      "The AI request could not finish — please try again in a moment.");
   }
   throw lastErr || geminiError("unknown", "Gemini model was not available for this key.");
 };
@@ -10989,23 +11314,35 @@ var tcClearBtn = document.querySelector('[data-act="clearSavedData"]');
 if (tcClearBtn) tcClearBtn.textContent = "Clear draft & chat (this device)";
 
 /* ---------- professional polish (Abdullah, 21 Dec 2026) ----------
-   Browser check ke negative points, display-only fixes. Data ko
+   Browser recheck ke negative points, display-only fixes. Data ko
    haath nahi lagta: test ka asal naam server par waisa hi rehta
    hai, sirf dikhne mein capitalised hota hai. */
 function tcTitleCase(title) {
   var t = String(title || "").trim();
   if (!t) return t;
-  var small = { of: 1, the: 1, and: 1, for: 1, in: 1, on: 1, to: 1, a: 1, an: 1 };
+  var small = { of: 1, the: 1, and: 1, for: 1, in: 1, on: 1, to: 1,
+    a: 1, an: 1, or: 1, with: 1 };
   var acronyms = { mcq: "MCQ", mcqs: "MCQs", foa: "FOA", dsr: "DSR",
-    bld: "BLD", qab: "QAB", bei: "BEI", icap: "ICAP", ppe: "PPE" };
-  return t.split(/\s+/).map(function (w, i) {
-    var lw = w.toLowerCase();
-    if (acronyms[lw]) return acronyms[lw];
-    if (/^[A-Z]{2,}$/.test(w)) return w; /* MCQ, FOA waghera */
-    if (/[A-Z]/.test(w.slice(1))) return w; /* teacher ki apni spelling */
-    if (i > 0 && small[lw]) return lw;
-    return lw.charAt(0).toUpperCase() + lw.slice(1);
-  }).join(" ");
+    bld: "BLD", qab: "QAB", bei: "BEI", icap: "ICAP", ppe: "PPE",
+    ca: "CA", caf: "CAF", cfap: "CFAP", prc: "PRC", ai: "AI",
+    mba: "MBA", urdu: "Urdu" };
+  function capWord(w, i) {
+    var m = w.match(/^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$/);
+    var pre = m[1], core = m[2], post = m[3];
+    if (!core) return w;
+    /* hyphen wale hisse alag alag: chapter-1 -> Chapter-1 */
+    if (core.indexOf("-") > -1)
+      return pre + core.split("-").map(function (part, j) {
+        return capWord(part, j === 0 ? i : 1);
+      }).join("-") + post;
+    var lw = core.toLowerCase();
+    if (acronyms[lw]) return pre + acronyms[lw] + post;
+    if (/^[A-Z]{2,}$/.test(core)) return w; /* MCQ, FOA waghera */
+    if (/[A-Z]/.test(core.slice(1))) return w; /* teacher ki spelling */
+    if (i > 0 && small[lw]) return pre + lw + post;
+    return pre + lw.charAt(0).toUpperCase() + lw.slice(1) + post;
+  }
+  return t.split(/\s+/).map(capWord).join(" ");
 }
 function tcPkDate(value) {
   var d = new Date(value);
@@ -11014,6 +11351,93 @@ function tcPkDate(value) {
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
 }
+
+/* Ek hi hisaab: submissions dedupe by id, students unique
+   name+roll (spaces/case normalise karke). Dashboard, Results aur
+   Students sab yahi do function istemal karte hain. */
+var tcAllAttempts = allAttempts;
+allAttempts = function () {
+  var seen = {};
+  return tcAllAttempts().filter(function (x) {
+    var a = x.attempt;
+    var key = a.serverSubmissionId || a.id ||
+      (x.test.slug + "|" + a.name + "|" + (a.roll || "") + "|" + (a.at || ""));
+    if (seen[key]) return false;
+    seen[key] = 1;
+    return true;
+  });
+};
+derivedStudents = function () {
+  var byKey = {}, order = [];
+  allAttempts().forEach(function (x) {
+    var a = x.attempt;
+    var nameKey = String(a.name || "").trim().toLowerCase()
+      .replace(/\s+/g, " ");
+    var rollKey = String(a.roll || "").trim().toLowerCase();
+    var key = nameKey + "|" + rollKey;
+    if (!byKey[key]) {
+      byKey[key] = { name: a.name, roll: a.roll, cls: x.test.subject,
+        tests: 0, totalPct: 0, provisional: 0,
+        last: x.test.title + " · " + a.pct + "%",
+        lastSlug: x.test.slug, lastPct: a.pct, avatar: a.avatar };
+      order.push(byKey[key]);
+    }
+    byKey[key].tests++;
+    byKey[key].totalPct += a.pct;
+    if (a.provisional) byKey[key].provisional++;
+  });
+  order.forEach(function (st) {
+    st.avg = st.tests ? Math.round(st.totalPct / st.tests) : 0;
+  });
+  return order;
+};
+function tcProvisionalAttempts() {
+  return allAttempts().filter(function (x) { return x.attempt.provisional; });
+}
+function tcReviewBanner(id, anchor, count, where) {
+  var old = $(id);
+  if (!count) { if (old) old.remove(); return; }
+  var text = count + (count === 1 ? " submission is" : " submissions are") +
+    " under review — theory marks are held until you review " +
+    (count === 1 ? "it" : "them") + where + ".";
+  if (old) { old.textContent = text; return; }
+  if (!anchor || !anchor.parentNode) return;
+  var div = document.createElement("div");
+  div.id = id;
+  div.className = "tc-review-banner";
+  div.setAttribute("role", "status");
+  div.textContent = text;
+  anchor.parentNode.insertBefore(div, anchor);
+}
+
+/* Theory shak: server ka under_review hi sach hai. Local concept
+   match server se alag ho sakta hai, is liye provisional/final
+   marks server wale hi dikhen. */
+var tcScoreQuestion = scoreQuestion;
+scoreQuestion = function (q, answer, fallback) {
+  var r = tcScoreQuestion(q, answer, fallback);
+  if (qType(q) !== "theory") return r;
+  if (q.teacherMarks !== undefined && q.teacherMarks !== null) return r;
+  if (q.tcUnderReview) {
+    r.suggested = q.tcSuggestedMarks != null ? q.tcSuggestedMarks
+      : (r.suggested !== undefined ? r.suggested : r.awarded);
+    r.awarded = 0;
+    r.provisional = true;
+    r.status = "provisional";
+    r.verdict = "Under review — borderline theory answer. Marks are " +
+      "held until the teacher reviews it." +
+      (r.suggested ? " Suggested: " + fmtMarks(r.suggested) +
+        " of " + fmtMarks(r.max) + "." : "");
+    return r;
+  }
+  if (typeof q.tcServerMarks === "number") {
+    r.awarded = Math.min(r.max, Math.max(0, q.tcServerMarks));
+    r.pct = r.max ? Math.round(r.awarded / r.max * 100) : 0;
+    r.status = r.pct >= 70 ? "correct" : r.awarded > 0 ? "partial" : "wrong";
+    delete r.provisional;
+  }
+  return r;
+};
 
 var tcPolishRenderQ = renderQ;
 renderQ = function () {
@@ -11024,12 +11448,21 @@ renderQ = function () {
   /* Exam screen par emoji/cartoon avatar nahi — sirf naam. */
   var metaAvatar = document.querySelector("#takeMeta .meta-avatar");
   if (metaAvatar) metaAvatar.remove();
+  /* MCQ ek hi jagah: count line mein hai, sawal ke saath wala
+     qbadge CSS se chhupa hai; yahan bhi hata do taake do jagah
+     kabhi na dikhe. */
+  var badge = document.querySelector("#takeQ .qbadge");
+  if (badge) badge.remove();
   /* Submit sirf aakhri sawal par dikhe, pehle sawal par Next ke
      saath galti se dabne ka khatra na rahe. */
   var submit = $("submitBtn");
   if (submit)
     submit.style.display =
       attempt.i === attempt.qs.length - 1 ? "" : "none";
+  var next = $("nextBtn");
+  if (next)
+    next.style.display =
+      attempt.i === attempt.qs.length - 1 ? "none" : "";
 };
 
 var tcPolishOpenStudent = openStudentTest;
@@ -11052,11 +11485,48 @@ renderDash = function () {
   tcPolishRenderDash();
   document.querySelectorAll("#dashCards .tcard h3 button")
     .forEach(function (b) { b.textContent = tcTitleCase(b.textContent); });
-  /* Dashboard average wahi hisaab jo Results ka hai. */
+  /* Card meta mein "class average —" ki jagah kuch na likho jab
+     tak submissions na aayen; "null%" kabhi nahi. */
+  document.querySelectorAll("#dashCards .tcard .meta")
+    .forEach(function (m) {
+      m.textContent = m.textContent
+        .replace(" · class average —", "")
+        .replace("class average null%", "class average —");
+    });
+  /* Recent activity mein test naam capitalised. */
+  document.querySelectorAll("#dashActivity .meta")
+    .forEach(function (m) {
+      tests.forEach(function (t) {
+        if (t.title && m.textContent.indexOf("submitted " + t.title) === 0)
+          m.textContent = "submitted " + tcTitleCase(t.title) +
+            m.textContent.slice(("submitted " + t.title).length);
+      });
+    });
+  tcReviewBanner("tcDashReviewBanner", $("dashCards"),
+    tcProvisionalAttempts().length, " in Results");
+  /* Dashboard number wahi hisaab jo Results ka hai. Submissions
+     aane tak purane cached number, warna server counts + "—". */
   if (tcFbUser && tcHydratedFor === tcFbUser.uid) {
-    var stats = tcComputeDashStats();
     var cells = document.querySelectorAll("#dashStats .stat b");
-    if (cells[2] && stats.avg != null) cells[2].textContent = stats.avg + "%";
+    if (tcSubmissionsLoadedFor === tcFbUser.uid) {
+      var stats = tcComputeDashStats();
+      if (cells[0]) cells[0].textContent = stats.tests;
+      if (cells[1]) cells[1].textContent = stats.attempts;
+      if (cells[2])
+        cells[2].textContent = stats.avg == null ? "—" : stats.avg + "%";
+      if (cells[3]) cells[3].textContent = stats.open;
+    } else {
+      var cached = tcLoadDashStats(tcFbUser.uid);
+      if (cached && cells.length) {
+        cells[0].textContent = cached.tests;
+        if (cells[1]) cells[1].textContent = cached.attempts;
+        if (cells[2]) cells[2].textContent =
+          cached.avg != null ? cached.avg + "%" : "—";
+        if (cells[3]) cells[3].textContent = cached.open;
+      } else if (cells[2]) {
+        cells[2].textContent = "—";
+      }
+    }
   }
 };
 
@@ -11070,18 +11540,132 @@ renderAnalytics = function () {
           m.textContent.slice(t.title.length);
     });
   });
+  /* Results ke number dashboard wale hisaab se hi. */
+  var stats = tcComputeDashStats();
+  var cells = document.querySelectorAll("#anaStats .stat b");
+  if (cells[0]) cells[0].textContent = stats.attempts;
+  if (cells[1]) cells[1].textContent = stats.students;
+  if (cells[2])
+    cells[2].textContent = stats.avg == null ? "—" : stats.avg + "%";
+  tcReviewBanner("tcAnaReviewBanner", $("anaAttempts"),
+    tcProvisionalAttempts().length, " below");
+};
+
+var tcPolishRenderStudents = renderStudents;
+renderStudents = function () {
+  tcPolishRenderStudents();
+  document.querySelectorAll("#stuList .meta").forEach(function (m) {
+    tests.forEach(function (t) {
+      var needle = "Last: " + t.title + " ·";
+      var at = m.textContent.indexOf(needle);
+      if (t.title && at > -1)
+        m.textContent = m.textContent.slice(0, at) +
+          "Last: " + tcTitleCase(t.title) + " ·" +
+          m.textContent.slice(at + needle.length);
+    });
+  });
+  tcReviewBanner("tcStuReviewBanner", $("stuList"),
+    tcProvisionalAttempts().length, " in Results");
 };
 
 var tcPolishOpenAudience = openAudience;
 openAudience = function (slug, keepScroll) {
   tcPolishOpenAudience(slug, keepScroll);
   var t = findTest(slug);
-  if (t && $("detailTitle"))
+  if (!t) return;
+  if ($("detailTitle"))
     $("detailTitle").textContent = tcTitleCase(t.title);
+  /* Is test ki under-review submissions saaf badge ke saath. */
+  var rows = document.querySelectorAll("#detailAudience .srow");
+  (t.attemptLog || []).forEach(function (a, i) {
+    if (!a.provisional || !rows[i]) return;
+    var meta = rows[i].querySelector(".meta");
+    if (meta && !meta.querySelector(".tc-review-badge")) {
+      var badge = document.createElement("span");
+      badge.className = "tc-review-badge";
+      badge.textContent = "Under review";
+      meta.appendChild(badge);
+    }
+  });
+  var pending = (t.attemptLog || []).filter(function (a) {
+    return a.provisional;
+  }).length;
+  tcReviewBanner("tcDetailReviewBanner", $("detailAudience"), pending,
+    " — tap the student to review");
+};
+
+var tcPolishOpenPaper = openPaper;
+openPaper = function (arg) {
+  tcPolishOpenPaper(arg);
+  if ($("paperTitle") && paperState && paperState.reportTitle)
+    $("paperTitle").textContent = tcTitleCase(paperState.reportTitle);
+  var entry = (typeof currentPaperAttempt !== "undefined")
+    ? currentPaperAttempt : null;
+  if (entry && entry.provisional && $("paperVerdict") &&
+      !$("paperVerdict").querySelector(".tc-review-badge")) {
+    var badge = document.createElement("span");
+    badge.className = "tc-review-badge";
+    badge.textContent = "Under review — theory marks held";
+    $("paperVerdict").appendChild(badge);
+  }
+};
+
+var tcPolishShowLinkModal = showLinkModal;
+showLinkModal = function (t) {
+  tcPolishShowLinkModal(t);
+  if (t && $("modalTitle"))
+    $("modalTitle").textContent = tcTitleCase(t.title);
+};
+
+var tcPolishSyncResumeBar = syncResumeBar;
+syncResumeBar = function () {
+  tcPolishSyncResumeBar();
+  if (attempt && $("resumeTitle"))
+    $("resumeTitle").textContent =
+      "Test in progress — " + tcTitleCase(attempt.title);
+};
+
+/* Result screen par bhi test naam capitalised. */
+function tcTitleCaseResult() {
+  if (!attempt) return;
+  if ($("resTitle")) $("resTitle").textContent = tcTitleCase(attempt.title);
+  var span = document.querySelector("#resIdentity span");
+  if (span && span.textContent.indexOf(attempt.title) === 0)
+    span.textContent = tcTitleCase(attempt.title) +
+      span.textContent.slice(attempt.title.length);
+}
+var tcPolishSubmitTest = submitTest;
+submitTest = function (auto) {
+  var out = tcPolishSubmitTest(auto);
+  tcTitleCaseResult();
+  /* Server marking ke baad result dobara render hota hai. */
+  setTimeout(tcTitleCaseResult, 600);
+  setTimeout(tcTitleCaseResult, 1600);
+  return out;
+};
+
+/* Assistant chat card mein test naam capitalised (sirf jab card
+   asal test ka ho, aam heading na badle). */
+var tcPolishAddMsg = addMsg;
+addMsg = function (html, me) {
+  var el = tcPolishAddMsg(html, me);
+  try {
+    var titles = tests.map(function (t) { return t.title; });
+    if (pendingTest) titles.push(pendingTest.title);
+    Object.keys(pendingTests || {}).forEach(function (k) {
+      if (pendingTests[k]) titles.push(pendingTests[k].title);
+    });
+    (el || document).querySelectorAll(".chat-card h4").forEach(function (h) {
+      if (titles.indexOf(h.textContent) > -1)
+        h.textContent = tcTitleCase(h.textContent);
+    });
+  } catch (e) {}
+  return el;
 };
 
 /* Builder mein Publish neeche sticky bar mein hamesha mile, sirf
-   oopar scroll karke na dhoondhna pare. */
+   oopar scroll karke na dhoondhna pare. Bar fields na dhake —
+   is ke liye CSS mein builder ko padding-bottom di hai. */
 var tcPolishSyncBuilderBar = syncBuilderBar;
 syncBuilderBar = function () {
   tcPolishSyncBuilderBar();

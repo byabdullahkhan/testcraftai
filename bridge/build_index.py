@@ -52,8 +52,10 @@ STATIC_REPLACEMENTS = [
      "TestCraft AI answers on your account."),
     ("<li><b>Smart Draft (offline) included</b> — template drafting in Builder and Assistant, no daily limit</li>",
      "<li><b>TestCraft AI included</b> — real AI drafting in Builder and Assistant on your account</li>"),
+    # pricing mein AI wali line sirf ek (oopar wali); doosri ek jaisi
+    # line hata di (Abdullah, 21 Dec 2026 recheck)
     ("<li>For real AI questions, attach your own Gemini API key and generate on your own quota</li>",
-     "<li>AI drafting in Builder and Assistant — included in your account</li>"),
+     "<li>Manual questions always free — write your own anytime</li>"),
     ("<li>Access-code sharing in this browser version — students need no account or app</li>",
      "<li>One-link sharing — students need no account or app</li>"),
     ("Open the access code your teacher sends, attempt on any phone, and see your result and weak topics. No account needed.",
@@ -131,18 +133,28 @@ STATIC_REPLACEMENTS = [
      "Let TestCraft AI draft it, or write questions yourself."),
     ("Smart Draft is offline templates; real AI needs your Gemini key.",
      "TestCraft AI generates on your account."),
+    ("Urdu and Roman Urdu generation runs with your Gemini key. Smart Draft (offline) keeps the language of your notes.",
+     "Urdu and Roman Urdu generation runs with TestCraft AI on your account."),
     ("Ask in plain words — it interviews you step by step, then drafts. Smart Draft offline, or real Gemini with your key.",
      "Ask in plain words — it interviews you step by step, then drafts with TestCraft AI."),
     ("Without your Gemini key, replies are Smart Draft (offline templates), not real AI. Always glance over questions before students attempt them.",
      "Replies use TestCraft AI on your account. Always glance over questions before students attempt them."),
     ("Smart Draft (offline templates) works without a key and has no daily limit. Attach your own free Gemini API key for real AI generation on your own Gemini quota.",
-     "TestCraft AI works on your account with a daily limit. Attach your own free Gemini API key to generate on your own Gemini quota instead."),
+     "TestCraft AI works on your account whenever you need it. You can also attach your own free Gemini API key in Settings."),
+    ("<li>After that, AI runs on your own Gemini quota until your quota finishes. Replace or remove the key anytime in Settings.</li>",
+     "<li>TestCraft AI account par chalta hai; apni key ho ya na ho, kaam nahi rukta. Key kabhi bhi Settings se badal ya hata sakte hain.</li>"),
+    ('<p class="hint" id="apiKeyHint">Smart Draft works offline without a key. Add your own Gemini API key for real AI generation on your own Gemini quota.</p>',
+     '<p class="hint" id="apiKeyHint">TestCraft AI works on your account whenever you need it. Apni key lagani ho to yahan laga sakte hain — zaroori nahi hai.</p>'),
+    ("<li>Paste it below and press <b id=\"apiKeyStepAction\">Attach key</b>. After that, real AI uses your Gemini quota; Smart Draft stays available offline.</li>",
+     "<li>Paste it below and press <b id=\"apiKeyStepAction\">Attach key</b>. TestCraft AI account par chalta rehta hai; Smart Draft bhi hamesha ready hai.</li>"),
+    ('<p class="hint" style="margin-top:14px">No key yet? Smart Draft (offline) and manual questions still work, with no daily limit.</p>',
+     '<p class="hint" style="margin-top:14px">No key needed — TestCraft AI works on your account, and Smart Draft and manual questions always work.</p>'),
     # --- help ---
-    ("<h3>Smart Draft &amp; your Gemini key</h3>", "<h3>TestCraft AI &amp; your Gemini key</h3>"),
+    ("<h3>Smart Draft &amp; your Gemini key</h3>", "<h3>TestCraft AI</h3>"),
     ("<li><b>Smart Draft</b> is offline templates built from your topic and notes — it is not real AI, and it has no daily limit.</li>",
-     "<li><b>TestCraft AI</b> generates real questions on your account, with a daily limit shown in the Builder.</li>"),
+     "<li><b>TestCraft AI</b> generates real questions on your account, whenever you need them.</li>"),
     ("<li>For real AI questions and explanations, attach your own Gemini key from <b>Settings → My Gemini API key</b>.</li>",
-     "<li>To generate on your own quota instead, attach your own Gemini key from <b>Settings → My Gemini API key</b>.</li>"),
+     "<li>Apni key lagani ho to <b>Settings → My Gemini API key</b> se laga sakte hain — zaroori nahi hai.</li>"),
     ("<li>Publish the test to get its link and access code. In this browser version, share the <b>access code</b> — the short link alone does not carry a new test to another device.</li>",
      "<li>Publish the test to get its link.</li>"),
     ("<li>Send the access code on WhatsApp or write it on the board. <b>Warning:</b> the code contains the paper with the answer key sealed — send it only to your students.</li>",
@@ -185,7 +197,7 @@ DYNAMIC_REPLACEMENTS = [
     ('return {text:"LIVE · ALWAYS OPEN",cls:"c"};',
      'return {text:"LIVE",cls:"c"};'),
     ('(t.attempts?t.attempts+" student attempts · class average "+t.avg+"%":"No student attempts yet")',
-     '(t.attempts?t.attempts+" student attempt"+(t.attempts===1?"":"s")+" · class average "+t.avg+"%":"No student attempts yet")'),
+     '(t.attempts?t.attempts+" student attempt"+(t.attempts===1?"":"s")+" · class average "+(t.avg==null?"—":t.avg+"%"):"No student attempts yet")'),
     ("st.avg>=75?\"ON TRACK\":st.avg>=60?\"WATCH\"",
      "st.avg>=70?\"ON TRACK\":st.avg>=45?\"WATCH\""),
     ("(st.avg>=75?\"c\":st.avg>=60?\"a\"",
@@ -231,6 +243,172 @@ DYNAMIC_REPLACEMENTS = [
     ('toast("Settings saved in this browser"', 'toast("Settings saved"'),
     ("No attempts in this browser yet — nothing to export",
      "No attempts yet — nothing to export"),
+    # --- "your Gemini key" / "in this browser version" safai ---
+    # Settings ke andar apni key ka option rehta hai; banner, feature,
+    # builder note aur assistant copy mein ye likhai nahi (21 Dec recheck).
+    ("No questions were made from it. Paste the notes as text, upload a clearer scan, or attach your Gemini key and try again.",
+     "No questions were made from it. Paste the notes as text, or upload a clearer scan and try again."),
+    ("Your general AI limit is finished for today. Attach your Gemini API key to generate now, or add questions manually below.",
+     "TestCraft AI is busy just now, so Smart Draft is drafting instead — check every question."),
+    ('btn.textContent=aiMode==="own"?"Writing with your Gemini key…":"Smart Draft is building…";',
+     'btn.textContent=aiMode==="own"?"Writing with TestCraft AI…":"Smart Draft is building…";'),
+    ('"Using your Gemini API key — this request uses your own Gemini quota. "',
+     '"Using TestCraft AI on your account. "'),
+    ("Attach your own Gemini API key and I will continue this request on your Gemini quota. Manual questions still work, and general AI resets tomorrow.",
+     "Smart Draft is ready instead, and manual questions always work."),
+    ('<div class="chat-card"><h4>Continue with your Gemini API key</h4><p>Your key stays in this browser and is sent directly to Google Gemini.</p>',
+     '<div class="chat-card"><h4>Smart Draft is ready</h4><p>Manual questions, publishing and marking work anytime.</p>'),
+    ("'<div class=\"row\"><button class=\"btn primary\" data-act=\"openApiKeyModal\" data-arg=\"limit\">Add my Gemini key</button>'+",
+     "'<div class=\"row\">'+"),
+    ('$("chatStatus").textContent=aiMode==="own"?"Working with your Gemini key…":"Working…";',
+     '$("chatStatus").textContent=aiMode==="own"?"TestCraft AI is working…":"Working…";'),
+    ('addMsg("Published — <b>share the access code with your class</b>. The short link alone does not carry a new test to another device in this browser version, and the access code contains the paper with the answer key sealed (hashed), so send it only to your students. Results return in the browser where a student attempts."+',
+     'addMsg("Published — <b>share this link with your class</b>. Students open it on any phone, no account or app needed, and results appear under this test as they submit."+'),
+    ('toast(genLanguage+" generation needs your Gemini key — Smart Draft keeps the language of your notes")};',
+     'toast(genLanguage+" generation runs with TestCraft AI on your account")};'),
+    ("'Attach your Gemini key for real AI questions.</span></div>'+",
+     "'Sign in to use TestCraft AI on your account.</span></div>'+"),
+    ("""    }else{
+      actions='<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">'+
+        (key?"Manage key":"Add my Gemini key")+'</button>';
+    }""",
+     """    }else{
+      actions="";
+    }"""),
+    # (generate wrapper ka .replace oopar wali replacement se khud match ho jata hai)
+    ('"Smart Draft is ready offline. Attach your Gemini key for real AI, or add questions manually below.")',
+     '"TestCraft AI is busy just now, so Smart Draft is drafting instead — check every question.")'),
+    ('" generation needs your Gemini key.";',
+     '" generation runs with TestCraft AI on your account.";'),
+    ('$("modalHint").textContent="Share the access code with your class — the short link alone does not carry "+',
+     '$("modalHint").textContent="Share this link with your class — students open it on any phone. "+'),
+    ('"a new test to another device in this browser version. Warning: the access code contains the paper "+',
+     '"The answer key is never sent to students. "+'),
+    ('"with the answer key sealed inside it. Send it only to your students. Results appear under this test for attempts in "+',
+     '"Results appear under this test as students submit. "+'),
+    ('"this browser; no email is sent.";',
+     '"";'),
+    ('?" Questions will be generated with <b>your Gemini key</b>."',
+     '?" Questions will be generated with <b>TestCraft AI</b>."'),
+    (':" Questions will be <b>Smart Draft (offline templates)</b>; attach your Gemini key for real AI."));',
+     ':" Questions will be <b>Smart Draft (offline templates)</b> — sign in to use TestCraft AI."));'),
+    ('(ownGeminiKey()?" (your Gemini key).":" (Smart Draft offline — check every question).")+',
+     '(ownGeminiKey()?" (TestCraft AI).":" (Smart Draft offline — check every question).")+'),
+    ('$("chatStatus").textContent=ownGeminiKey()?"Working with your Gemini key…":"Smart Draft is building…";',
+     '$("chatStatus").textContent=ownGeminiKey()?"TestCraft AI is working…":"Smart Draft is building…";'),
+    ('(ownGeminiKey()?"Real AI runs on your Gemini key."',
+     '(ownGeminiKey()?"Real AI runs on your TestCraft account."'),
+    (':"Without your Gemini key I use Smart Draft (offline templates), not real AI.")+',
+     ':"Sign in to use TestCraft AI on your account.")+'),
+    ('"</b> — it has no real AI without your Gemini key, and I will not invent an explanation. "+',
+     '"</b> — sign in to use TestCraft AI for a real explanation. I will not invent one. "+'),
+    ('"Attach your key in Settings for a real explanation, paste your notes on "+esc(topic)+',
+     '"Paste your notes on "+esc(topic)+'),
+    ("'<button class=\"btn\" data-act=\"openApiKeyModal\" data-arg=\"settings\">Add my Gemini key</button></div></div>';",
+     "'</div></div>';"),
+    ('"Publish a test first and share its <b>access code</b> with your class. In this browser version the short link alone does not carry a new test to another device, and the code contains the paper with the answer key sealed — send it only to your students.")',
+     '"Publish a test first and it gets <b>one link</b> for your whole class. Students open it on any phone — no account and no app needed.")'),
+    ('"Share the test\'s <b>access code</b> on WhatsApp or write it on the board. The answer key is sealed inside the code — still send it only to your students. Results return in the browser where a student attempts.")',
+     '"Every published test gets <b>one link</b>. Send it on WhatsApp, email, or write it on the board — students open it on any phone, no account and no app needed.")'),
+    ('"the Builder, access-code sharing in this browser, auto marking and topic reports")',
+     '"the Builder, one-link sharing, auto marking and topic reports")'),
+    ('"Product facts you may use: teachers build MCQ, true/false and theory tests; in this browser version data is saved in the browser, there is no server account, no email, and results from other devices do not reach the teacher; the access code contains the paper with the answer key sealed; Smart Draft is offline templates and real AI runs only on the teacher\'s own Gemini key; students need no account or app.");',
+     '"Product facts you may use: teachers build MCQ, true/false and theory tests; each published test gets one student link; tests and results are saved to the teacher\'s account; students need no account or app; the answer key is never sent to students.");'),
+    # homepage feature labels (featGrid IIFE)
+    ('"Give a topic, notes, PDF, Word or image. Smart Draft offline, or real AI with your Gemini key.")',
+     '"Give a topic, notes, PDF, Word or image. TestCraft AI drafts it on your account — edit anything before publishing.")'),
+    ('.replace("One-link sharing","Access-code sharing")',
+     ''),
+    ('"Access code for WhatsApp or the classroom board in this browser version.")',
+     '"One link for WhatsApp, email or the classroom board.")'),
+    # --- quota system khatam (Abdullah, 21 Dec 2026): limit wali
+    # likhai aur rok kahin na dikhe; AI busy ho to Smart Draft ---
+    ('"><b>General AI: \'+left+\' of \'+GENERAL_AI_DAILY_LIMIT+',
+     '"><b>TestCraft AI ready\'+'),
+    ("' left today</b><span>'+(left>0",
+     "'</b><span>'+(left>0"),
+    ('"Shared TestCraft AI first. Each Builder generation or Assistant reply uses 1. Manual questions never use this limit."',
+     '"Real AI on your account, whenever you need it. Manual questions are always free."'),
+    ('"Your general AI limit is finished. Add your own Gemini API key to continue, or wait until tomorrow. Manual questions still work."',
+     '"TestCraft AI is ready on your account. Manual questions always work."'),
+    ('toast("Smart Draft (offline) has no daily limit. Manual questions, publishing and marking work anytime.");',
+     'toast("Smart Draft is ready offline. Manual questions, publishing and marking work anytime.");'),
+    ('chip.textContent="GENERAL AI LIMIT FINISHED";',
+     'chip.textContent="TESTCRAFT AI";'),
+    ('title.textContent="Add your Gemini API key to continue";',
+     'title.textContent="Your Gemini API key";'),
+    ('hint.textContent="Your "+GENERAL_AI_DAILY_LIMIT+" general AI uses for today are finished. Add your own Gemini API key and AI will continue on your own Gemini quota, for as long as your quota lasts.";',
+     'hint.textContent="TestCraft AI is ready on your account whenever you need it. Apni key lagani ho to yahan laga sakte hain — zaroori nahi hai.";'),
+    ('hint.textContent="General TestCraft AI is used first ("+left+" of "+GENERAL_AI_DAILY_LIMIT+" left today). You can attach your own Gemini API key anytime; after that, AI runs on your own Gemini quota.";',
+     'hint.textContent="TestCraft AI is ready on your account whenever you need it. You can attach your own key anytime in Settings.";'),
+    ('hint.textContent="AI is using your own Gemini quota. Paste a new key below to replace the attached one, check the attached key with Google, or remove it and return to Smart Draft (offline).";',
+     'hint.textContent="Your key is attached. Paste a new key below to replace it, check it with Google, or remove it — TestCraft AI works on your account either way.";'),
+    ('"Verified with Google · AI runs on your own Gemini quota · Key "+maskedGeminiKey(key)',
+     '"Verified with Google · real AI ready · Key "+maskedGeminiKey(key)'),
+    ('"Your Gemini quota looks finished · Replace the key or wait · Key "+maskedGeminiKey(key)',
+     '"Your key is busy just now · TestCraft AI still works on your account · Key "+maskedGeminiKey(key)'),
+    ('"AI runs on your own Gemini quota · Key "+maskedGeminiKey(key)',
+     '"Real AI ready · Key "+maskedGeminiKey(key)'),
+    ('title:"Your Gemini quota is finished for now"',
+     'title:"AI is busy just now"'),
+    ('body:"Google says this key has no Gemini quota left right now. Replace it with another key, remove it and use Smart Draft (offline), or try again after your Gemini quota resets. TestCraft has not switched you back silently."',
+     'body:"Smart Draft is ready instead, so your work does not stop. Check every question before publishing."'),
+    ('body:"The attached key may be wrong, deleted, or restricted. Replace it with a fresh key from Google AI Studio, or remove it and use Smart Draft (offline)."',
+     'body:"The attached key may be wrong, deleted, or restricted. Smart Draft is ready instead, and TestCraft AI works on your account."'),
+    ('body:"Your browser could not reach Google, so this AI request did not run. Check your internet connection and try again, replace the key, or remove it and use Smart Draft (offline)."',
+     'body:"Your browser could not reach Google just now. Smart Draft is ready instead, so your work does not stop."'),
+    ('"Replace the key, or remove it and use Smart Draft (offline)."',
+     '"Smart Draft is ready instead."'),
+    ('body:"Nothing was added. Try again, replace the key, or remove it and use Smart Draft (offline)."',
+     'body:"Smart Draft is ready instead, so your work does not stop."'),
+    ("'<button type=\"button\" class=\"btn ghost\" data-act=\"waitForGeneralReset\">Wait until tomorrow</button></div>';",
+     "'</div>';"),
+    ('"Using general AI — "+generalAiLeft()+" of "+GENERAL_AI_DAILY_LIMIT+" left today. "',
+     '"Using TestCraft AI. "'),
+    ('(aiMode==="own"?" Generated with your Gemini API key.":" General AI: "+generalAiLeft()+" of "+GENERAL_AI_DAILY_LIMIT+" left today.");',
+     '" Generated with TestCraft AI.";'),
+    ('$("genNote").textContent="No questions were added. Your general AI limit was not used.";',
+     '$("genNote").textContent="Smart Draft is drafting instead — check every question.";'),
+    ('"No written questions found in the notes — switch to Generate, or number your questions in the notes. This did not use your AI limit."',
+     '"No written questions found in the notes — switch to Generate, or number your questions in the notes."'),
+    ('addMsg("Your <b>general AI limit is finished for today</b> ("+GENERAL_AI_DAILY_LIMIT+" of "+GENERAL_AI_DAILY_LIMIT+" used). "+',
+     'addMsg("TestCraft AI is <b>busy just now</b>. "+'),
+    ("'<button class=\"btn\" data-act=\"waitForGeneralReset\">Wait until tomorrow</button></div></div>');",
+     "'</div></div>');"),
+    ('toast("Gemini API key removed — back to Smart Draft (offline, no daily limit)");',
+     'toast("Key removed — TestCraft AI works on your account, and Smart Draft is ready offline");'),
+    ("'Template drafting from your topic and notes — not real AI, and no daily limit. '+",
+     "'Template drafting from your topic and notes — check every question. '+"),
+    ('toast("Smart Draft (offline) has no daily limit — manual questions, publishing and marking work anytime.");',
+     'toast("Smart Draft is ready offline — manual questions, publishing and marking work anytime.");'),
+    ('.replace(/General AI:[^.]*\./,"Smart Draft has no daily limit.")',
+     '.replace(/General AI:[^.]*\./,"Smart Draft is ready offline.")'),
+    ('.replace("No questions were added. Your general AI limit was not used.",',
+     '.replace("Smart Draft is drafting instead — check every question.",'),
+    ('.replace("This did not use your AI limit.","");',
+     '.replace("This did not use your AI limit.","");'),
+    ("general AI is 3 uses per person per day, then the teacher may attach their own Gemini API key in Settings; manual questions never use the AI limit.",
+     "TestCraft AI drafts on the teacher's account whenever needed; manual questions are always free."),
+    ('?"Gemini API key replaced — AI will now use your own Gemini quota"',
+     '?"Key replaced — TestCraft AI is ready"'),
+    (':"Your Gemini API key is attached — AI will now use your own Gemini quota");',
+     ':"Your key is attached — TestCraft AI is ready");'),
+    ('toast("Key attached, but its Gemini quota looks finished");',
+     'toast("Key attached — TestCraft AI works on your account either way");'),
+    ('throw geminiError("quota","Gemini quota finished.");',
+     'throw geminiError("quota","AI is busy just now.");'),
+    ('var note=check==="verified"?"Verified with Google · real AI on your quota · Key "+maskedGeminiKey(key)',
+     'var note=check==="verified"?"Verified with Google · real AI ready · Key "+maskedGeminiKey(key)'),
+    (':check==="quota"?"Your Gemini quota looks finished · Smart Draft still works offline · Key "+maskedGeminiKey(key)',
+     ':check==="quota"?"Your key is busy just now · TestCraft AI still works on your account · Key "+maskedGeminiKey(key)'),
+    (':"Real AI runs on your own Gemini quota · Key "+maskedGeminiKey(key);',
+     ':"Real AI ready · Key "+maskedGeminiKey(key);'),
+    ('"Attach your own free Gemini API key for real AI generation on your own quota.";',
+     '"TestCraft AI works on your account whenever you need it.";'),
+    ('$("apiKeyHint").textContent="Real AI is using your own Gemini quota. Paste a new key to replace the attached one, "+',
+     '$("apiKeyHint").textContent="Your key is attached. Paste a new key to replace it, "+'),
+    ('$("apiKeyHint").textContent="Smart Draft (offline templates) works without a key and has no daily limit. "+',
+     '$("apiKeyHint").textContent="TestCraft AI works on your account whenever you need it. "+'),
     # result score animation must count to the server percentage
     ("$(\"resArc\").style.strokeDashoffset=402-(402*pct/100);\n    var start=null;(function step(t){if(!start)start=t;var p=Math.min(1,(t-start)/1100);\n      $(\"resPct\").textContent=Math.round(pct*(1-Math.pow(1-p,3)))+\"%\";if(p<1)requestAnimationFrame(step)})(performance.now());",
      "var tcPct=(window.__tcServerPct!=null?window.__tcServerPct:pct);\n    $(\"resArc\").style.strokeDashoffset=402-(402*tcPct/100);\n    var start=null;(function step(t){if(!start)start=t;var p=Math.min(1,(t-start)/1100);\n      $(\"resPct\").textContent=Math.round(tcPct*(1-Math.pow(1-p,3)))+\"%\";if(p<1)requestAnimationFrame(step)})(performance.now());"),
@@ -285,12 +463,13 @@ html.tc-student-link #view-student{display:block!important}
 html.tc-student-link body:has(.view.on:not(#view-student):not(#view-home)) #view-student{display:none!important}
 /* Test ka font: halka, balanced, parhne mein asaan — heading wala
    bold font sawal par nahi (Abdullah, 21 Dec 2026). */
-#takeTitle{font-size:clamp(22px,3vw,28px);font-weight:700}
-#view-take .take-q{font-family:'Source Sans 3',system-ui,sans-serif;
-  font-size:clamp(18px,2.4vw,21px);font-weight:600;line-height:1.55;
-  letter-spacing:0;margin-bottom:22px}
-#view-take .take-opt{font-size:15.5px;font-weight:500;line-height:1.5;
-  padding:16px 18px}
+#takeTitle{font-size:clamp(20px,2.6vw,25px)!important;font-weight:700!important}
+#view-take .take-q{font-family:'Source Sans 3',system-ui,sans-serif!important;
+  font-size:19px!important;font-weight:600!important;line-height:1.55!important;
+  letter-spacing:0;margin-bottom:20px!important}
+#view-take .take-opt{font-size:15px!important;font-weight:500!important;
+  line-height:1.5;padding:12px 16px!important;min-height:50px!important;
+  align-items:center!important}
 #view-take .take-opt .key{font-weight:700}
 /* The test opens different from the website: no nav, no Sign in,
    no New test on the student cover or the attempt screen. */
@@ -326,28 +505,54 @@ body:has(#view-take.on) nav{display:none!important}
 
 POLISH_CSS = """
 <style>
-/* Professional polish (Abdullah, 21 Dec 2026): browser check ke
-   negative points — hero chhota, bold balanced, options saaf,
-   timer aam rang mein, search box saaf dikhe. */
-.hero{padding:40px 44px 34px}
-.hero h1{font-size:clamp(34px,4vw,50px);font-weight:700;line-height:1.1;margin:16px 0 14px}
-.hero p.lead{font-size:17px;line-height:1.6}
-.hero-cta{margin-top:24px}
-.hero-note{font-weight:600}
-.scene-box{height:332px}
-h1,h2,h3{font-weight:700}
-.sec-head h2{font-size:clamp(27px,3.2vw,38px);font-weight:700}
-.app-head h2{font-size:clamp(24px,3vw,32px);font-weight:700}
-.app-head{margin-bottom:22px}
-.btn{font-weight:700}
-.stat b{font-size:29px;font-weight:700}
+/* Professional polish (Abdullah, 21 Dec 2026): browser recheck ke
+   negative points — hero aur chhota taake CTA pehle screen par
+   aaye, bold balanced, test screen saaf, timer aam rang mein.
+   Specificity pakki (!important) taake duplicate ki CSS daba na sake. */
+/* --- hero: chhota, CTA pehle screen par --- */
+.hero{padding:28px 36px 24px!important;margin-top:14px!important}
+.hero-grid{gap:24px!important}
+.eyebrow{font-size:12.5px!important;font-weight:600!important}
+.hero h1{font-size:clamp(30px,3.4vw,42px)!important;font-weight:700!important;
+  line-height:1.12!important;margin:10px 0 10px!important}
+.hero p.lead{font-size:16px!important;line-height:1.55!important}
+.hero-cta{margin-top:18px!important}
+.hero .btn.big{padding:12px 24px!important;font-size:15px!important}
+.hero-note{margin-top:12px!important;font-weight:500!important}
+.stage{padding:0!important}
+.glass-bar{padding:10px 16px!important}
+.scene-box{height:280px!important}
+.scene{padding:18px 22px!important}
+.scene-tag{margin-bottom:10px!important;font-weight:600!important}
+.qcard{padding:10px 14px!important;margin-bottom:8px!important}
+.qcard .qt{font-size:14.5px!important;font-weight:600!important}
+.qcard .meta{display:none!important}
+.scene .opt{padding:9px 13px!important;margin-bottom:7px!important;
+  font-size:14.5px!important}
+.scene-foot{margin-top:10px!important}
+.avatar-row{margin-top:14px!important}
+.now{margin-top:14px!important}
+/* --- bold balanced: headings 700 se zyada nahi, buttons/labels halke --- */
+h1,h2,h3,h4{font-weight:700!important}
+.sec-head h2{font-size:clamp(26px,3vw,36px)!important;font-weight:700!important}
+.app-head h2{font-size:clamp(23px,2.8vw,30px)!important;font-weight:700!important}
+.app-head{margin-bottom:20px!important}
+.btn{font-weight:600!important}
+label.f,.to-label{font-weight:600!important}
+.chip{font-weight:600!important}
+.logo{font-weight:700!important}
+.stat b{font-size:28px!important;font-weight:700!important}
+.stat span{font-weight:600!important}
 .appnav{padding:4px;margin-bottom:22px;border-radius:14px}
-.appnav button{flex:none!important;font-weight:600;font-size:13.5px;
+.appnav button{flex:none!important;font-weight:600!important;font-size:13.5px;
   padding:8px 15px;min-height:38px;border-radius:10px}
+.seg button,.qnav button{font-weight:600!important}
+.plan .price{font-weight:700!important}
+.srow .score{font-weight:700!important}
 body .tc-admin-row{padding:11px 15px}
 body .tc-admin-row .sav{position:relative}
 body .tc-admin-row small{font-weight:600}
-body .tc-admin-meta{font-weight:700}
+body .tc-admin-meta{font-weight:600}
 /* search box hamesha khula aur saaf dikhe, sirf icon nahi */
 .xsearch{width:min(340px,100%);background:#fff;border-color:var(--line2)}
 .xsearch:hover{background:#fff;border-color:var(--indigo)}
@@ -355,7 +560,7 @@ body .tc-admin-meta{font-weight:700}
 .dash-tools .xsearch input[type=search]{opacity:1;pointer-events:auto}
 /* Duplicate test bhi button jaisa dikhe */
 .btn.ghost[data-act="duplicateTest"]{border-color:var(--line2);
-  background:#fff;color:var(--ink2);font-weight:700}
+  background:#fff;color:var(--ink2);font-weight:600!important}
 .btn.ghost[data-act="duplicateTest"]:hover{background:var(--tint);
   color:var(--indigo)}
 /* student cover stat box barabar, number ek line mein */
@@ -363,25 +568,75 @@ body .tc-admin-meta{font-weight:700}
 .student-stats .stat b{font-size:21px;white-space:nowrap}
 .student-stats .stat span{font-size:12px;font-weight:600;color:var(--muted)}
 #stuTitle{font-size:clamp(24px,3.4vw,32px)!important;font-weight:700!important}
-/* test screen: sawal balanced, options chhote aur beech mein,
-   hover select se alag, timer aam rang mein */
-#takeTitle{font-size:clamp(20px,2.6vw,25px);font-weight:700}
-#view-take .take-q{font-size:clamp(17px,2vw,20px);font-weight:600;
-  line-height:1.55;margin-bottom:20px}
-#view-take .take-q .qbadge{display:none}
-#view-take .take-opt{padding:13px 16px;min-height:52px;align-items:center;
-  font-size:15.5px;font-weight:500;margin-bottom:10px}
-#view-take .take-opt:hover{border-color:var(--line2);background:#f7f8f6;
-  transform:none;box-shadow:none}
-#view-take .take-opt.sel{border-color:var(--indigo);background:var(--tint);
-  box-shadow:none}
-.timer{background:#f7f8f6;border-color:var(--line);color:var(--ink2)}
-.timer.warn{background:#fffbeb;border-color:#fde68a;color:#92400e;
-  animation:none}
+/* --- test screen: sawal balanced, options chhote aur vertically
+   beech mein, hover select se saaf alag, MCQ ek hi jagah (count
+   line mein; qbadge chhupa), timer aam rang mein --- */
+#takeTitle{font-size:clamp(20px,2.6vw,25px)!important;font-weight:700!important}
+#takeMeta{font-weight:500!important}
+#takeMeta .meta-avatar{display:none!important}
+#view-take .take-q{font-family:'Source Sans 3',system-ui,sans-serif!important;
+  font-size:19px!important;font-weight:600!important;line-height:1.55!important;
+  margin-bottom:20px!important}
+#view-take .take-q .qbadge{display:none!important}
+#view-take .take-opt{display:flex!important;align-items:center!important;
+  padding:12px 16px!important;min-height:50px!important;
+  font-size:15px!important;font-weight:500!important;margin-bottom:9px!important;
+  border:1.5px solid var(--line)!important;background:#fff!important;
+  transform:none!important;box-shadow:none!important}
+#view-take .take-opt:hover{border-color:var(--line2)!important;
+  background:#f7f8f6!important;transform:none!important;box-shadow:none!important}
+#view-take .take-opt.sel{border-color:var(--indigo)!important;
+  background:var(--tint)!important;box-shadow:inset 0 0 0 1px var(--indigo)!important}
+#view-take .take-opt.sel:hover{background:var(--tint)!important;
+  border-color:var(--indigo)!important}
+#view-take .take-opt .key{font-weight:700!important}
+.timer{background:#f7f8f6!important;border:1px solid var(--line)!important;
+  color:var(--ink2)!important;font-weight:600!important;animation:none!important}
+.timer.warn{background:#fffbeb!important;border-color:#fde68a!important;
+  color:#92400e!important;animation:none!important}
+/* --- builder sticky bar form fields na dhake --- */
+html{scroll-padding-bottom:130px}
+#view-builder .app{padding-bottom:120px!important}
+#view-builder input,#view-builder textarea,#view-builder .panel{
+  scroll-margin-bottom:130px}
+.builder-bar{bottom:12px!important;padding:10px 12px 10px 18px!important;
+  margin-top:18px!important}
+.builder-bar span{font-weight:600!important}
+/* --- secure overlay: Back button saaf styled --- */
+.secure-overlay h3{font-weight:700!important}
+.secure-overlay .btn,.secure-overlay button[data-act="secureResume"]{
+  background:#fff!important;color:#101613!important;border:0!important;
+  border-radius:14px!important;padding:14px 30px!important;
+  font-size:16px!important;font-weight:700!important;min-height:52px!important;
+  box-shadow:0 14px 30px -12px rgba(0,0,0,.55)!important;cursor:pointer}
+.secure-overlay .btn:hover{background:var(--tint)!important;color:var(--indigo)!important}
+/* --- theory review badge/banner + student error --- */
+.tc-review-banner{border:1px solid #fde68a;background:#fffbeb;color:#92400e;
+  border-radius:14px;padding:12px 16px;margin:0 0 14px;font-weight:600;
+  font-size:14.5px;line-height:1.55}
+.tc-review-badge{display:inline-block;background:#fef3c7;color:#92400e;
+  border:1px solid #fde68a;border-radius:999px;padding:2px 10px;
+  font-size:11.5px;font-weight:700;letter-spacing:.02em;margin-left:8px;
+  vertical-align:2px;white-space:nowrap}
+.student-panel.tc-error label.f,.student-panel.tc-error input,
+.student-panel.tc-error [data-act="beginStudentTest"],.student-panel.tc-error #stuHint,
+.student-panel.tc-error #stuNameError,.student-panel.tc-error .student-stats,
+.student-panel.tc-error #stuInstructions{display:none!important}
+.tc-student-error{margin-top:20px;text-align:center}
+.tc-student-error p{color:var(--muted);line-height:1.6;margin:0 0 18px}
+.tc-student-error .btn{min-width:180px}
+.tc-student-error .tc-error-back{display:block;margin:12px auto 0;
+  background:none;border:0;color:var(--muted);font-weight:600;
+  font-size:14px;cursor:pointer;text-decoration:underline}
+@media(max-width:980px){
+  .hero-grid{gap:18px!important}
+}
 @media(max-width:640px){
-  .hero{padding:30px 20px 22px}
-  .scene-box{height:300px}
+  .hero{padding:22px 18px 18px!important}
+  .hero h1{font-size:clamp(27px,7.5vw,34px)!important}
+  .scene-box{height:272px!important}
   .xsearch{width:100%}
+  #view-take .take-q{font-size:18px!important}
 }
 </style>
 """

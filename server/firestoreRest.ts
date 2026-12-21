@@ -300,6 +300,40 @@ export class FirestoreHttpError extends Error {
   }
 }
 
+// ----------------------------------------------------------------------------
+// Quota / temporarily-unavailable detection.
+//
+// Firestore free-quota exhaustion surfaces as HTTP 429 with status
+// RESOURCE_EXHAUSTED (REST) or gRPC code 8 (Admin SDK); transient backend
+// trouble surfaces as 503 / UNAVAILABLE (gRPC 14). Callers must never forward
+// the raw Firestore message for these to a client: the server maps them to
+// one friendly message with code "temporarily_unavailable" and HTTP 503.
+// ----------------------------------------------------------------------------
+export const TEMPORARILY_UNAVAILABLE_MESSAGE =
+  'Service is busy right now. Please try again in a few minutes.';
+export const TEMPORARILY_UNAVAILABLE_CODE = 'temporarily_unavailable';
+
+export function isTemporarilyUnavailableError(err: any): boolean {
+  if (!err) return false;
+  const status = typeof err.status === 'number' ? err.status : undefined;
+  if (status === 429 || status === 503) return true;
+  // Admin SDK / gRPC numeric codes: 8 = RESOURCE_EXHAUSTED, 14 = UNAVAILABLE.
+  if (err.code === 8 || err.code === 14) return true;
+  const code = String(err.code || '').toUpperCase();
+  if (
+    code === 'RESOURCE_EXHAUSTED' ||
+    code === 'UNAVAILABLE' ||
+    code === 'FIRESTORE/RESOURCE-EXHAUSTED' ||
+    code === 'FIRESTORE/UNAVAILABLE'
+  ) {
+    return true;
+  }
+  const message = String(err.message || err || '');
+  return /quota|resource[_ ]exhausted|too many requests|service unavailable|backend unavailable/i.test(
+    message
+  );
+}
+
 function encodeDocPath(docPath: string): string {
   return docPath
     .split('/')
@@ -715,28 +749,167 @@ export function sanitizeLiveSessionDocForRules(
   });
 }
 
+// ----------------------------------------------------------------------------
+// In-memory test-document cache.
+//
+// The student take link, teacher detail view, live join/progress/submit and
+// several other routes all load the same test document. Without a cache a
+// class opening one link costs one Firestore read per student per step, which
+// is what burned through the free read quota. One process-wide cache (15m;
+// every write through this server primes/invalidates it, and link expiry /
+// availability are still evaluated from the cached document at request
+// time, so a closed test stays closed)
+// collapses those reads; concurrent loads of the same test share one
+// in-flight request. Writes prime/invalidate the cache (see primeTestCache /
+// invalidateTestCache callers in server.ts) so edits are visible at once.
+//
+// Stale-on-quota: if the cache entry has expired but Firestore answers with a
+// quota/unavailable error, the stale copy is served (and its expiry pushed
+// back briefly) instead of failing the student link. A test that was never
+// cached still propagates the error so the route can answer a friendly 503
+// instead of a misleading 404.
+// ----------------------------------------------------------------------------
+const TEST_CACHE_TTL_MS = 15 * 60_000;
+const TEST_NEGATIVE_CACHE_TTL_MS = 10_000;
+const TEST_STALE_BACKOFF_MS = 30_000;
+
+interface TestCacheEntry {
+  test: Test | null;
+  expiresAt: number;
+}
+
+const testDocCache = new Map<string, TestCacheEntry>();
+const testDocInFlight = new Map<string, Promise<Test | null>>();
+
+function cloneTestDoc(test: Test): Test {
+  return JSON.parse(JSON.stringify(test)) as Test;
+}
+
+function testCacheKeysFor(test: Test, extraKeys: string[] = []): string[] {
+  return Array.from(
+    new Set(
+      [test.id, test.slug, ...extraKeys]
+        .map(k => String(k || '').trim())
+        .filter(Boolean)
+        .flatMap(k => [k, toValidFirestoreId(k, 'test')])
+    )
+  );
+}
+
+export function primeTestCache(test: Test | null | undefined): void {
+  if (!test || !Array.isArray(test.questions)) return;
+  const entry: TestCacheEntry = {
+    test: cloneTestDoc(test),
+    expiresAt: Date.now() + TEST_CACHE_TTL_MS,
+  };
+  for (const key of testCacheKeysFor(test)) {
+    testDocCache.set(key, entry);
+  }
+  if (testDocCache.size > 1000) {
+    const now = Date.now();
+    for (const [key, value] of testDocCache) {
+      if (value.expiresAt <= now) testDocCache.delete(key);
+    }
+  }
+}
+
+export function invalidateTestCache(...idsOrSlugs: Array<string | null | undefined>): void {
+  for (const raw of idsOrSlugs) {
+    const key = String(raw || '').trim();
+    if (!key) continue;
+    testDocCache.delete(key);
+    testDocCache.delete(toValidFirestoreId(key, 'test'));
+    testDocInFlight.delete(key);
+    testDocInFlight.delete(toValidFirestoreId(key, 'test'));
+  }
+}
+
 export async function findTestInFirestore(
   idOrSlug: string,
   idToken?: string | null
 ): Promise<Test | null> {
   if (!idOrSlug || !idOrSlug.trim()) return null;
-  const decoded = decodeURIComponent(idOrSlug).trim();
+  let decoded = idOrSlug.trim();
+  try {
+    decoded = decodeURIComponent(decoded).trim();
+  } catch {
+    // Keep the raw value; candidate cleaning below still applies.
+  }
   const candidates = Array.from(
     new Set([toValidFirestoreId(decoded, 'test'), decoded.replace(/[^a-zA-Z0-9_-]/g, '')].filter(Boolean))
   );
+  const lookupKeys = Array.from(new Set([decoded, ...candidates]));
 
-  for (const docId of candidates) {
-    try {
-      const found = await fsGetDoc<Test>(`tests/${docId}`, idToken);
-      if (found && Array.isArray(found.questions)) {
-        return found;
-      }
-    } catch {
-      // Ignore permission/invalid lookup and try next candidate
+  const now = Date.now();
+  let staleEntry: TestCacheEntry | undefined;
+  for (const key of lookupKeys) {
+    const entry = testDocCache.get(key);
+    if (!entry) continue;
+    if (entry.expiresAt > now) {
+      return entry.test ? cloneTestDoc(entry.test) : null;
     }
+    if (entry.test && !staleEntry) staleEntry = entry;
   }
-  return null;
+
+  const flightKey = candidates[0] || decoded;
+  const inFlight = testDocInFlight.get(flightKey);
+  if (inFlight) {
+    const shared = await inFlight;
+    return shared ? cloneTestDoc(shared) : null;
+  }
+
+  const load = (async (): Promise<Test | null> => {
+    let sawLookupError = false;
+    for (const docId of candidates) {
+      try {
+        const found = await fsGetDoc<Test>(`tests/${docId}`, idToken);
+        if (found && Array.isArray(found.questions)) {
+          const entry: TestCacheEntry = {
+            test: cloneTestDoc(found),
+            expiresAt: Date.now() + TEST_CACHE_TTL_MS,
+          };
+          for (const key of testCacheKeysFor(found, lookupKeys)) {
+            testDocCache.set(key, entry);
+          }
+          return found;
+        }
+      } catch (err) {
+        // Quota/unavailable must reach the caller (friendly 503, or the
+        // stale copy below) — it must never be disguised as "not found".
+        if (isTemporarilyUnavailableError(err)) {
+          if (staleEntry?.test) {
+            staleEntry.expiresAt = Date.now() + TEST_STALE_BACKOFF_MS;
+            return cloneTestDoc(staleEntry.test);
+          }
+          throw err;
+        }
+        // Permission/invalid lookup for one candidate: try the next one.
+        sawLookupError = true;
+      }
+    }
+    if (!sawLookupError) {
+      // Genuinely missing: brief negative cache so repeated hits on a dead
+      // link do not re-read Firestore every time. Creation primes the
+      // cache, so a newly created test is not hidden by this.
+      const negative: TestCacheEntry = {
+        test: null,
+        expiresAt: Date.now() + TEST_NEGATIVE_CACHE_TTL_MS,
+      };
+      for (const key of lookupKeys) testDocCache.set(key, negative);
+    }
+    return null;
+  })();
+
+  testDocInFlight.set(flightKey, load);
+  try {
+    const result = await load;
+    return result ? cloneTestDoc(result) : null;
+  } finally {
+    testDocInFlight.delete(flightKey);
+  }
 }
+
+const activityThrottleCache = new Map<string, number>();
 
 export async function logActivityToFirestore(
   activity: {
@@ -763,6 +936,34 @@ export async function logActivityToFirestore(
   },
   idToken?: string | null
 ): Promise<void> {
+  // Activity rows are a feed, not a ledger: identical small events (profile
+  // syncs logged as user_login, repeated test edits, duplicate submission
+  // syncs) are written at most once per window instead of on every call.
+  // Distinct events (different student/test/title) are never throttled.
+  const throttleWindowMs =
+    activity.type === 'user_login'
+      ? 10 * 60_000
+      : activity.type === 'test_updated' || activity.type === 'submission_received'
+        ? 60_000
+        : 0;
+  if (throttleWindowMs > 0) {
+    const throttleKey = [
+      activity.type,
+      activity.actorUid || activity.userEmail || '',
+      activity.testId || '',
+      activity.title || '',
+      typeof activity.score === 'number' ? String(activity.score) : '',
+    ].join('|');
+    const nowMs = Date.now();
+    const lastWrittenAt = activityThrottleCache.get(throttleKey) || 0;
+    if (nowMs - lastWrittenAt < throttleWindowMs) return;
+    activityThrottleCache.set(throttleKey, nowMs);
+    if (activityThrottleCache.size > 2000) {
+      for (const [key, writtenAt] of activityThrottleCache) {
+        if (nowMs - writtenAt >= 10 * 60_000) activityThrottleCache.delete(key);
+      }
+    }
+  }
   const actId = `act_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const docPayload = stripUndefined({
     id: actId,

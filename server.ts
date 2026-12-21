@@ -55,6 +55,11 @@ import {
   sanitizeSubmissionDocForRules,
   sanitizeLiveSessionDocForRules,
   findTestInFirestore,
+  primeTestCache,
+  invalidateTestCache,
+  isTemporarilyUnavailableError,
+  TEMPORARILY_UNAVAILABLE_MESSAGE,
+  TEMPORARILY_UNAVAILABLE_CODE,
   logActivityToFirestore,
   getConnectorFirestoreDb,
   hasFirebaseAdminCredentials,
@@ -219,39 +224,6 @@ async function requireAuthenticatedUser(req: express.Request, res: express.Respo
   return { idToken, decoded, isAdmin };
 }
 
-const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
-
-function rateLimit(
-  keyPrefix: string,
-  limit: number,
-  windowMs: number
-): express.RequestHandler {
-  return (req, res, next) => {
-    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
-    const key = `${keyPrefix}:${ip}`;
-    const now = Date.now();
-    if (rateLimitBuckets.size > 5000) {
-      for (const [k, b] of rateLimitBuckets) {
-        if (b.resetAt <= now) rateLimitBuckets.delete(k);
-      }
-    }
-    const bucket = rateLimitBuckets.get(key);
-    if (!bucket || bucket.resetAt <= now) {
-      rateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
-      return next();
-    }
-    bucket.count += 1;
-    if (bucket.count > limit) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
-      res.setHeader('Retry-After', String(retryAfterSeconds));
-      return res.status(429).json({
-        error: 'Too many requests. Please wait a little and try again.',
-      });
-    }
-    return next();
-  };
-}
-
 // Failed admin/connector credential attempts: lock the IP out after a
 // burst of failures so keys/passwords cannot be brute-forced.
 const authFailureBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -269,6 +241,339 @@ function recordAuthFailure(req: express.Request): void {
   } else {
     bucket.count += 1;
   }
+}
+
+// ----------------------------------------------------------------------------
+// Friendly errors + in-memory response caches (Firestore quota protection).
+//
+// Quota/unavailable failures (Firestore 429 RESOURCE_EXHAUSTED, 503, Admin
+// SDK gRPC 8/14, Gemini quota) must never reach a client as a raw backend
+// message: every route answers the same friendly 503 with code
+// "temporarily_unavailable". Other 5xx Firestore failures also hide the raw
+// message behind the route's own fallback text.
+//
+// The caches below absorb the read-heavy polling/hydration paths that burned
+// the free Firestore quota: teacher dashboard list (5m per teacher), admin
+// overview/users/activities (5m per admin), one test's submissions list
+// (2m), and the live monitor poll (12s per test). Concurrent identical
+// loads share one in-flight request. If a refresh fails with a
+// quota/unavailable error and a stale copy exists, the stale copy is served
+// (with a short backoff) instead of an error. Every write path invalidates
+// the caches it affects (see invalidateCachesAfterWrite callers).
+// ----------------------------------------------------------------------------
+function sendTemporarilyUnavailable(
+  res: express.Response,
+  extra: Record<string, any> = {}
+): express.Response {
+  res.setHeader('Retry-After', '120');
+  return res.status(503).json({
+    ...extra,
+    error: TEMPORARILY_UNAVAILABLE_MESSAGE,
+    code: TEMPORARILY_UNAVAILABLE_CODE,
+  });
+}
+
+function respondWithError(
+  res: express.Response,
+  err: any,
+  fallbackMessage: string,
+  extra: Record<string, any> = {}
+): express.Response {
+  if (isTemporarilyUnavailableError(err)) {
+    return sendTemporarilyUnavailable(res, extra);
+  }
+  const rawStatus = typeof err?.status === 'number' ? err.status : undefined;
+  const status = rawStatus && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 500;
+  // Raw backend text is only forwarded for deliberate 4xx errors (validation,
+  // already-submitted, permission). 5xx backend detail stays in server logs.
+  const message =
+    status < 500 && typeof err?.message === 'string' && err.message.trim()
+      ? err.message
+      : fallbackMessage;
+  return res.status(status).json({ ...extra, error: message });
+}
+
+// Loads a test for a route. Returns the test, null when it genuinely does
+// not exist, or undefined when a friendly 503 has already been sent (quota),
+// so a quota failure can never be misreported as "Test not found" (404).
+async function loadTestOrRespond(
+  res: express.Response,
+  idOrSlug: string,
+  idToken?: string | null
+): Promise<Test | null | undefined> {
+  try {
+    return await findTestInFirestore(idOrSlug, idToken);
+  } catch (err: any) {
+    console.warn('Test lookup failed:', err?.message || err);
+    respondWithError(res, err, 'Failed to load this test. Please try again.');
+    return undefined;
+  }
+}
+
+interface TtlCache<T> {
+  load: (key: string, ttlMs: number, loader: () => Promise<T>) => Promise<T>;
+  peek: (key: string) => T | undefined;
+  set: (key: string, value: T, ttlMs: number) => void;
+  delete: (key: string) => void;
+  deletePrefix: (prefix: string) => void;
+  clear: () => void;
+}
+
+function createTtlCache<T>(): TtlCache<T> {
+  const entries = new Map<string, { value: T; expiresAt: number }>();
+  const inFlight = new Map<string, Promise<T>>();
+  return {
+    peek(key) {
+      const hit = entries.get(key);
+      return hit && hit.expiresAt > Date.now() ? hit.value : undefined;
+    },
+    async load(key, ttlMs, loader) {
+      const hit = entries.get(key);
+      if (hit && hit.expiresAt > Date.now()) return hit.value;
+      const pending = inFlight.get(key);
+      if (pending) return pending;
+      const promise = (async (): Promise<T> => {
+        try {
+          const value = await loader();
+          entries.set(key, { value, expiresAt: Date.now() + ttlMs });
+          if (entries.size > 500) {
+            const now = Date.now();
+            for (const [k, entry] of entries) {
+              if (entry.expiresAt <= now) entries.delete(k);
+            }
+          }
+          return value;
+        } catch (err) {
+          const stale = entries.get(key);
+          if (stale && isTemporarilyUnavailableError(err)) {
+            // Serve the stale copy and back off briefly instead of
+            // hammering an exhausted quota on every poll.
+            stale.expiresAt = Date.now() + 15_000;
+            return stale.value;
+          }
+          throw err;
+        } finally {
+          inFlight.delete(key);
+        }
+      })();
+      inFlight.set(key, promise);
+      return promise;
+    },
+    set(key, value, ttlMs) {
+      entries.set(key, { value, expiresAt: Date.now() + ttlMs });
+    },
+    delete(key) {
+      entries.delete(key);
+    },
+    deletePrefix(prefix) {
+      for (const key of Array.from(entries.keys())) {
+        if (key.startsWith(prefix)) entries.delete(key);
+      }
+    },
+    clear() {
+      entries.clear();
+    },
+  };
+}
+
+const TEACHER_TESTS_CACHE_TTL_MS = 5 * 60_000;
+const ADMIN_CACHE_TTL_MS = 5 * 60_000;
+const SUBMISSIONS_CACHE_TTL_MS = 2 * 60_000;
+const LIVE_MONITOR_CACHE_TTL_MS = 12_000;
+const USER_SYNC_CACHE_TTL_MS = 5 * 60_000;
+
+const teacherTestsCache = createTtlCache<any>();
+const adminOverviewCache = createTtlCache<any>();
+const adminUsersCache = createTtlCache<any>();
+const adminActivitiesCache = createTtlCache<any>();
+const submissionsListCache = createTtlCache<any>();
+const liveMonitorCache = createTtlCache<any>();
+const userSyncCache = createTtlCache<any>();
+
+// One invalidation entry point for every write path. `test` primes the
+// test-doc cache with the fresh copy (create/update/options); pass
+// `testDeleted` instead when the document is gone. Live-monitor payloads are
+// deliberately NOT invalidated by student progress/submit traffic: that
+// cache exists to absorb the 5s teacher poll during an active test, and it
+// refreshes within its 12s TTL. Structural changes (review, submission
+// delete, test update/delete) do invalidate it.
+function invalidateCachesAfterWrite(options: {
+  testId?: string | null;
+  creatorUid?: string | null;
+  test?: Test | null;
+  testDeleted?: boolean;
+  liveMonitor?: boolean;
+}): void {
+  const testId = options.testId || options.test?.id || null;
+  if (options.test && !options.testDeleted) {
+    primeTestCache(options.test);
+  } else if (options.testDeleted && testId) {
+    invalidateTestCache(testId, options.test?.slug);
+  }
+  if (testId) {
+    submissionsListCache.deletePrefix(`${testId}:`);
+    if (options.liveMonitor || options.testDeleted) {
+      liveMonitorCache.delete(testId);
+    }
+  }
+  const creatorUid = options.creatorUid || options.test?.creatorUid || null;
+  if (creatorUid) teacherTestsCache.delete(creatorUid);
+  adminOverviewCache.clear();
+  adminUsersCache.clear();
+}
+
+
+// ----------------------------------------------------------------------------
+// Pending-write queue: a Firestore quota window must not stop a student
+// submit or a teacher publishing a test. When a write fails with a
+// quota/unavailable error, it is queued in memory and retried with backoff
+// until it lands (or 24h pass); the caller still succeeds and the test link
+// opens from the primed cache meanwhile. Honest limit: the queue lives in
+// this process, so a server restart before the quota returns can lose a
+// queued write — responses flag this with syncPending: true.
+// ----------------------------------------------------------------------------
+interface PendingWrite {
+  key: string;
+  label: string;
+  attempts: number;
+  nextRetryAt: number;
+  createdAt: number;
+  run: () => Promise<void>;
+  onDone?: () => void;
+  testId?: string;
+  submission?: TestSubmission;
+}
+
+const pendingWrites = new Map<string, PendingWrite>();
+
+function queuePendingWrite(entry: Omit<PendingWrite, 'attempts' | 'nextRetryAt' | 'createdAt'>): void {
+  pendingWrites.set(entry.key, {
+    ...entry,
+    attempts: 0,
+    nextRetryAt: Date.now() + 60_000,
+    createdAt: Date.now(),
+  });
+  console.warn(`Queued pending Firestore write (${entry.label}); will retry until it lands.`);
+}
+
+function hasPendingSubmission(testId: string, submissionId: string): boolean {
+  return pendingWrites.has(`submission:${testId}:${submissionId}`);
+}
+
+function pendingSubmissionsForTest(testId: string): TestSubmission[] {
+  const out: TestSubmission[] = [];
+  for (const entry of pendingWrites.values()) {
+    if (entry.testId === testId && entry.submission) out.push(entry.submission);
+  }
+  return out;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const entry of Array.from(pendingWrites.values())) {
+    if (entry.nextRetryAt > now) continue;
+    if (now - entry.createdAt > 24 * 60 * 60_000) {
+      console.warn(`Dropping pending Firestore write after 24h (${entry.label}).`);
+      pendingWrites.delete(entry.key);
+      continue;
+    }
+    entry.nextRetryAt = now + 15 * 60_000; // claim while running
+    entry
+      .run()
+      .then(() => {
+        pendingWrites.delete(entry.key);
+        console.log(`Pending Firestore write landed (${entry.label}).`);
+        entry.onDone?.();
+      })
+      .catch((err: any) => {
+        if (err?.status === 409 || err?.code === 6 || /already exists/i.test(String(err?.message || ''))) {
+          pendingWrites.delete(entry.key);
+          entry.onDone?.();
+          return;
+        }
+        entry.attempts += 1;
+        entry.nextRetryAt =
+          Date.now() + Math.min(15 * 60_000, 60_000 * 2 ** Math.min(entry.attempts, 4));
+        console.warn(
+          `Pending Firestore write retry ${entry.attempts} failed (${entry.label}):`,
+          err?.message || err
+        );
+      });
+  }
+}, 60_000).unref?.();
+
+// Submissions/tests can arrive twice (duplicate docs under id variants,
+// merged cache + Firestore copies). Every list/count on the server dedupes
+// by id first so counts and averages cannot double-count one attempt.
+function dedupeById<T>(items: T[], idOf: (item: T) => string | null | undefined): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items || []) {
+    const id = String(idOf(item) || '').trim();
+    if (id) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+function dedupeSubmissions(submissions: TestSubmission[]): TestSubmission[] {
+  const byId = new Map<string, TestSubmission>();
+  const withoutId: TestSubmission[] = [];
+  for (const sub of submissions || []) {
+    const id = String(sub?.id || '').trim();
+    if (!id) {
+      withoutId.push(sub);
+      continue;
+    }
+    const existing = byId.get(id);
+    if (
+      !existing ||
+      Date.parse(sub.submittedAt || '') >= Date.parse(existing.submittedAt || '')
+    ) {
+      byId.set(id, sub);
+    }
+  }
+  return [...byId.values(), ...withoutId];
+}
+
+// One score computation for submit, teacher review and regrade-sync, so
+// percentage/grade/passed can never drift between paths. Pass mark always
+// comes from the test options (default 40), never a hardcoded number.
+function computeScoreSummary(
+  totalScoreRaw: number,
+  maxScoreRaw: number,
+  passMark: number
+): { totalScore: number; maxScore: number; percentage: number; grade: string; passed: boolean } {
+  const maxScore = Math.max(0, Number(maxScoreRaw) || 0);
+  const totalScore = Math.round(Math.max(0, Number(totalScoreRaw) || 0) * 10) / 10;
+  const percentage =
+    maxScore > 0 ? Math.min(100, Math.max(0, Math.round((totalScore / maxScore) * 100))) : 0;
+  let grade = 'F';
+  if (percentage >= 90) grade = 'A+';
+  else if (percentage >= 80) grade = 'A';
+  else if (percentage >= 70) grade = 'B';
+  else if (percentage >= 60) grade = 'C';
+  else if (percentage >= 50) grade = 'D';
+  return { totalScore, maxScore, percentage, grade, passed: percentage >= passMark };
+}
+
+// Theory "shak" (doubt) accounting, shared by submit/review/regrade: an
+// evaluation counts as pending when its status OR its feedback says
+// under_review, so inconsistent rows cannot hide from the teacher queue.
+function pendingReviewStats(evaluations: QuestionEvaluation[]): {
+  pendingReviewCount: number;
+  pendingReviewMarks: number;
+} {
+  const pending = (evaluations || []).filter(
+    ev => ev.status === 'under_review' || ev.theoryFeedback?.reviewStatus === 'under_review'
+  );
+  return {
+    pendingReviewCount: pending.length,
+    pendingReviewMarks: pending.reduce((sum, ev) => sum + (Number(ev.maxMarks) || 0), 0),
+  };
 }
 
 // Allowed CORS origins (supports production domain, GitHub Pages, Cloud Run & localhost)
@@ -366,7 +671,11 @@ async function requireConnector(
     return await resolveConnectorOwner();
   } catch (err: any) {
     console.warn('Connector owner resolution failed:', err?.message || err);
-    res.status(503).json({ error: 'Connector owner could not be resolved.' });
+    if (isTemporarilyUnavailableError(err)) {
+      sendTemporarilyUnavailable(res);
+    } else {
+      res.status(503).json({ error: 'Connector owner could not be resolved.' });
+    }
     return null;
   }
 }
@@ -739,6 +1048,35 @@ async function uniqueConnectorTestId(baseSlug: string): Promise<string> {
   return toValidFirestoreId(`${baseSlug}-${Date.now()}`, 'test');
 }
 
+// Connector test create/update/duplicate: queue on Firestore quota instead
+// of failing, priming the cache so the student link opens immediately.
+async function writeConnectorTestDoc(
+  test: Test,
+  ownerUid: string,
+  merge = false
+): Promise<boolean> {
+  const cleanDoc = sanitizeTestDocForRules(test);
+  const run = async (): Promise<void> => {
+    const ref = getConnectorFirestoreDb().collection('tests').doc(test.id);
+    if (merge) await ref.set(cleanDoc, { merge: true });
+    else await ref.set(cleanDoc);
+  };
+  try {
+    await run();
+    return false;
+  } catch (err: any) {
+    if (!isTemporarilyUnavailableError(err)) throw err;
+    queuePendingWrite({
+      key: `test-write:${test.id}`,
+      label: `connector write test ${test.id}`,
+      testId: test.id,
+      run,
+      onDone: () => invalidateCachesAfterWrite({ test, creatorUid: ownerUid }),
+    });
+    return true;
+  }
+}
+
 function connectorTestResponse(test: Test, submissionCount?: number) {
   return {
     ...test,
@@ -889,10 +1227,17 @@ async function handleConnectorMcp(req: express.Request, res: express.Response) {
     if (name === 'list_tests') {
       const snap = await db.collection('tests').where('creatorUid', '==', owner.uid).get();
       const tests = await Promise.all(
-        snap.docs.map(async doc => {
+        dedupeById(snap.docs, doc => doc.id).map(async doc => {
           const test = { id: doc.id, ...(doc.data() as any) } as Test;
-          const subs = await doc.ref.collection('submissions').get().catch(() => null);
-          return connectorTestResponse(test, subs ? subs.size : 0);
+          primeTestCache(test);
+          const subs = await doc.ref.collection('submissions').get().catch((err: any) => {
+            if (isTemporarilyUnavailableError(err)) throw err;
+            return null;
+          });
+          return connectorTestResponse(
+            test,
+            subs ? dedupeSubmissions(subs.docs.map(d => ({ ...(d.data() as any), id: d.id }))).length : 0
+          );
         })
       );
       tests.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -909,14 +1254,16 @@ async function handleConnectorMcp(req: express.Request, res: express.Response) {
       }
       const testId = await uniqueConnectorTestId(toValidFirestoreId(args.slug || args.title, 'test'));
       const test = buildConnectorTest(args, owner, testId, new Date().toISOString());
-      await db.collection('tests').doc(testId).set(sanitizeTestDocForRules(test));
+      await writeConnectorTestDoc(test, owner.uid);
+      invalidateCachesAfterWrite({ test, creatorUid: owner.uid });
       return toolResult({ message: 'Test created successfully', test: connectorTestResponse(test) });
     }
     if (name === 'update_test') {
       const existing = await findConnectorTest(owner, String(args.id || ''));
       if (!existing) return toolError('Test not found');
       const updated = applyConnectorTestUpdate(existing, args);
-      await db.collection('tests').doc(existing.id).set(sanitizeTestDocForRules(updated), { merge: true });
+      await writeConnectorTestDoc(updated, owner.uid, true);
+      invalidateCachesAfterWrite({ test: updated, creatorUid: owner.uid, liveMonitor: true });
       return toolResult({ message: 'Test updated successfully', test: connectorTestResponse(updated) });
     }
     if (name === 'duplicate_test') {
@@ -938,14 +1285,17 @@ async function handleConnectorMcp(req: express.Request, res: express.Response) {
         creatorUid: owner.uid,
         creatorEmail: owner.email,
       };
-      await db.collection('tests').doc(testId).set(sanitizeTestDocForRules(copy));
+      await writeConnectorTestDoc(copy, owner.uid);
+      invalidateCachesAfterWrite({ test: copy, creatorUid: owner.uid });
       return toolResult({ message: 'Test duplicated successfully', test: connectorTestResponse(copy) });
     }
     if (name === 'list_submissions') {
       const test = await findConnectorTest(owner, String(args.id || ''));
       if (!test) return toolError('Test not found');
       const snap = await db.collection('tests').doc(test.id).collection('submissions').get();
-      const submissions = snap.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }));
+      const submissions = dedupeSubmissions(
+        snap.docs.map(doc => ({ ...(doc.data() as any), id: doc.id }))
+      );
       submissions.sort((a: any, b: any) =>
         String(b.submittedAt || '').localeCompare(String(a.submittedAt || ''))
       );
@@ -958,11 +1308,15 @@ async function handleConnectorMcp(req: express.Request, res: express.Response) {
       if (!submissionId) return toolError('Submission id is required.');
       const deleted = await deleteSubmissionWithTombstone(test.id, submissionId);
       if (!deleted) return toolError('Submission not found');
+      invalidateCachesAfterWrite({ testId: test.id, creatorUid: owner.uid, liveMonitor: true });
       return toolResult({ deleted: true, testId: test.id, submissionId });
     }
     return toolError(`Unknown tool: ${name}`);
   } catch (err: any) {
-    return toolError(err?.message || 'Connector tool failed.');
+    if (isTemporarilyUnavailableError(err)) {
+      return toolError(TEMPORARILY_UNAVAILABLE_MESSAGE);
+    }
+    return toolError('Connector tool failed. Please try again.');
   }
 }
 
@@ -995,16 +1349,23 @@ app.get('/api/connector/tests', async (req, res) => {
     const db = getConnectorFirestoreDb();
     const snap = await db.collection('tests').where('creatorUid', '==', owner.uid).get();
     const tests = await Promise.all(
-      snap.docs.map(async doc => {
+      dedupeById(snap.docs, doc => doc.id).map(async doc => {
         const test = { id: doc.id, ...(doc.data() as any) } as Test;
-        const subs = await doc.ref.collection('submissions').get().catch(() => null);
-        return connectorTestResponse(test, subs ? subs.size : 0);
+        primeTestCache(test);
+        const subs = await doc.ref.collection('submissions').get().catch((err: any) => {
+          if (isTemporarilyUnavailableError(err)) throw err;
+          return null;
+        });
+        return connectorTestResponse(
+          test,
+          subs ? dedupeSubmissions(subs.docs.map(d => ({ ...(d.data() as any), id: d.id }))).length : 0
+        );
       })
     );
     tests.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     res.json({ tests });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to load connector tests.' });
+    respondWithError(res, err, 'Failed to load connector tests.');
   }
 });
 
@@ -1016,7 +1377,7 @@ app.get('/api/connector/tests/:id', async (req, res) => {
     if (!test) return res.status(404).json({ error: 'Test not found' });
     res.json({ test: connectorTestResponse(test) });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to load connector test.' });
+    respondWithError(res, err, 'Failed to load connector test.');
   }
 });
 
@@ -1031,10 +1392,11 @@ app.post('/api/connector/tests', async (req, res) => {
     const baseSlug = toValidFirestoreId(body.slug || body.title, 'test');
     const testId = await uniqueConnectorTestId(baseSlug);
     const test = buildConnectorTest(body, owner, testId, new Date().toISOString());
-    await getConnectorFirestoreDb().collection('tests').doc(testId).set(sanitizeTestDocForRules(test));
+    await writeConnectorTestDoc(test, owner.uid);
+    invalidateCachesAfterWrite({ test, creatorUid: owner.uid });
     res.status(201).json({ message: 'Test created successfully', test: connectorTestResponse(test) });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to create connector test.' });
+    respondWithError(res, err, 'Failed to create connector test.');
   }
 });
 
@@ -1045,13 +1407,11 @@ app.put('/api/connector/tests/:id', async (req, res) => {
     const existing = await findConnectorTest(owner, req.params.id);
     if (!existing) return res.status(404).json({ error: 'Test not found' });
     const updated = applyConnectorTestUpdate(existing, req.body || {});
-    await getConnectorFirestoreDb()
-      .collection('tests')
-      .doc(existing.id)
-      .set(sanitizeTestDocForRules(updated), { merge: true });
+    await writeConnectorTestDoc(updated, owner.uid, true);
+    invalidateCachesAfterWrite({ test: updated, creatorUid: owner.uid, liveMonitor: true });
     res.json({ message: 'Test updated successfully', test: connectorTestResponse(updated) });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to update connector test.' });
+    respondWithError(res, err, 'Failed to update connector test.');
   }
 });
 
@@ -1077,10 +1437,11 @@ app.post('/api/connector/tests/:id/duplicate', async (req, res) => {
       creatorUid: owner.uid,
       creatorEmail: owner.email,
     };
-    await getConnectorFirestoreDb().collection('tests').doc(testId).set(sanitizeTestDocForRules(copy));
+    await writeConnectorTestDoc(copy, owner.uid);
+    invalidateCachesAfterWrite({ test: copy, creatorUid: owner.uid });
     res.status(201).json({ message: 'Test duplicated successfully', test: connectorTestResponse(copy) });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to duplicate connector test.' });
+    respondWithError(res, err, 'Failed to duplicate connector test.');
   }
 });
 
@@ -1099,12 +1460,14 @@ app.get('/api/connector/tests/:id/submissions', async (req, res) => {
       .doc(test.id)
       .collection('submissions')
       .get();
-    const submissions = snap.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }));
+    const submissions = dedupeSubmissions(
+      snap.docs.map(doc => ({ ...(doc.data() as any), id: doc.id }))
+    );
     submissions.sort((a: any, b: any) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
     const deletedSubmissions = await listSubmissionTombstones(test.id);
     res.json({ submissions, deletedSubmissions });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to load connector submissions.' });
+    respondWithError(res, err, 'Failed to load connector submissions.');
   }
 });
 
@@ -1118,9 +1481,10 @@ app.delete('/api/connector/tests/:id/submissions/:submissionId', async (req, res
     if (!submissionId) return res.status(400).json({ error: 'Submission id is required.' });
     const deleted = await deleteSubmissionWithTombstone(test.id, submissionId);
     if (!deleted) return res.status(404).json({ error: 'Submission not found' });
+    invalidateCachesAfterWrite({ testId: test.id, creatorUid: owner.uid, liveMonitor: true });
     res.json({ deleted: true, testId: test.id, submissionId });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Failed to delete connector submission.' });
+    respondWithError(res, err, 'Failed to delete connector submission.');
   }
 });
 
@@ -1239,7 +1603,7 @@ function mergeRankedLiveSnapshot(
     }
   });
 
-  submissions.forEach(sub => {
+  dedupeSubmissions(submissions).forEach(sub => {
     const sid = makeParticipantSessionId(test.id, sub.studentName, sub.studentIdentifier);
     const existing = mapBySession.get(sid);
     if (!existing) {
@@ -1399,6 +1763,74 @@ async function persistLiveSessionToFirestore(
   }
 }
 
+// Student progress arrives every few seconds; persisting every tick to
+// Firestore burned the free write quota. In-memory state (liveBroadcastCache,
+// SSE, deadline finalization) always updates immediately, but the Firestore
+// copy is written at most once per 30s per student, with a trailing flush so
+// the last answers still land. Join, tab-switch and submit force a write.
+const LIVE_PERSIST_THROTTLE_MS = 30_000;
+const livePersistState = new Map<
+  string,
+  {
+    lastPersistedAt: number;
+    pending?: { test: Test; participant: LiveParticipant };
+    timer?: ReturnType<typeof setTimeout>;
+  }
+>();
+
+function persistLiveSessionThrottled(
+  test: Test,
+  participant: LiveParticipant,
+  force = false
+): void {
+  const key = `${test.id}:${participant.sessionId}`;
+  let state = livePersistState.get(key);
+  if (!state) {
+    state = { lastPersistedAt: 0 };
+    livePersistState.set(key, state);
+  }
+  const writeNow = (target: LiveParticipant) => {
+    state!.lastPersistedAt = Date.now();
+    state!.pending = undefined;
+    if (state!.timer) {
+      clearTimeout(state!.timer);
+      state!.timer = undefined;
+    }
+    persistLiveSessionToFirestore(test, target).catch(err =>
+      console.warn('Live session Firestore persist warning:', err?.message || err)
+    );
+  };
+  if (force || Date.now() - state.lastPersistedAt >= LIVE_PERSIST_THROTTLE_MS) {
+    writeNow(participant);
+    return;
+  }
+  state.pending = { test, participant };
+  if (!state.timer) {
+    const waitMs = Math.max(
+      1000,
+      LIVE_PERSIST_THROTTLE_MS - (Date.now() - state.lastPersistedAt)
+    );
+    state.timer = setTimeout(() => {
+      const pending = state!.pending;
+      state!.timer = undefined;
+      if (pending) {
+        state!.lastPersistedAt = Date.now();
+        state!.pending = undefined;
+        persistLiveSessionToFirestore(pending.test, pending.participant).catch(err =>
+          console.warn('Live session Firestore persist warning:', err?.message || err)
+        );
+      }
+    }, waitMs);
+    state.timer.unref?.();
+  }
+  if (livePersistState.size > 5000) {
+    const cutoff = Date.now() - 60 * 60_000;
+    for (const [k, v] of livePersistState) {
+      if (!v.pending && v.lastPersistedAt < cutoff) livePersistState.delete(k);
+    }
+  }
+}
+
 // Deadline auto-submit: finalize an expired active session from its last
 // saved answers through the same grading core as a manual submit.
 const finalizingSessions = new Map<string, Promise<TestSubmission | null>>();
@@ -1446,7 +1878,7 @@ async function finalizeExpiredSession(
           lastUpdatedAt: new Date().toISOString(),
         };
         upsertEphemeralLiveSession(test, submittedSession);
-        persistLiveSessionToFirestore(test, submittedSession).catch(() => {});
+        persistLiveSessionThrottled(test, submittedSession, true);
         broadcastLiveUpdate(test);
         return existing;
       }
@@ -1485,6 +1917,7 @@ async function listAllLiveSessions(test: Test, idToken?: string | null): Promise
   );
   for (const docId of docIds) {
     let sessions: LiveParticipant[] = [];
+    let adminAnswered = false;
     if (hasFirebaseAdminCredentials()) {
       try {
         const snap = await getConnectorFirestoreDb()
@@ -1493,13 +1926,28 @@ async function listAllLiveSessions(test: Test, idToken?: string | null): Promise
           .collection('liveSessions')
           .get();
         sessions = snap.docs.map(d => ({ ...(d.data() as any), sessionId: d.id }));
-      } catch {}
+        adminAnswered = true;
+      } catch (err: any) {
+        // Quota/unavailable: serve the in-memory sessions if we have any;
+        // otherwise let the caller serve its stale cache or a friendly 503
+        // instead of pretending nobody is in the test.
+        if (isTemporarilyUnavailableError(err)) {
+          if (byId.size > 0) return Array.from(byId.values());
+          throw err;
+        }
+      }
     }
-    if (sessions.length === 0 && idToken) {
+    if (!adminAnswered && idToken) {
       sessions = await fsListCollection<LiveParticipant>(
         `tests/${docId}/liveSessions`,
         idToken
-      ).catch(() => []);
+      ).catch((err: any) => {
+        if (isTemporarilyUnavailableError(err)) {
+          if (byId.size > 0) return [] as LiveParticipant[];
+          throw err;
+        }
+        return [] as LiveParticipant[];
+      });
     }
     sessions.forEach(p => {
       if (!p?.sessionId) return;
@@ -1512,7 +1960,24 @@ async function listAllLiveSessions(test: Test, idToken?: string | null): Promise
   return Array.from(byId.values());
 }
 
-// Helper to evaluate theory question using Gemini AI
+// Helper to evaluate theory question using Gemini AI.
+//
+// Theory "shak" (doubt) system: every theory answer is graded by AI (or the
+// deterministic fallback when AI is unavailable) and then passed through
+// applyTheoryReviewPolicy (src/utils/theoryEvaluator.ts). An answer goes to
+// the teacher instead of being finalized when ANY of these hold:
+//   - the AI itself flags needsTeacherReview (borderline/ambiguous answer),
+//   - AI confidence < 70,
+//   - concept match 35-78% with accuracy <= 6/10,
+//   - the model answer is missing, or thin (<40 chars) with marks suggested,
+//   - fallback grading (no AI) gave partial marks.
+// Such evaluations are stored status/reviewStatus "under_review" with
+// marksAwarded 0 and the AI's suggestedMarks kept in theoryFeedback; the
+// submission is reviewStatus "provisional" with pendingReviewCount/Marks,
+// the teacher is emailed (notifyTeacherReviewNeeded), and
+// POST /api/tests/:id/submissions/:submissionId/review sets the final
+// teacher marks. MCQ/true-false marking below is purely deterministic and
+// never touches AI or any AI quota.
 async function evaluateTheoryWithAI(
   questionText: string,
   modelAnswer: string,
@@ -1734,7 +2199,10 @@ Respond strictly in valid JSON format matching the schema.`;
     }
   }
 
-  // Intelligent semantic & synonym conceptual analyzer fallback
+  // Intelligent semantic & synonym conceptual analyzer fallback. This runs
+  // when Gemini is missing or its quota is exhausted: the submit must still
+  // succeed, but without AI the marks are only a suggestion — the answer
+  // always goes to the teacher as provisional/under_review for final marks.
   const fallback = evaluateTheoryConceptuallyFallback(
     questionText,
     modelAnswer,
@@ -1742,15 +2210,26 @@ Respond strictly in valid JSON format matching the schema.`;
     maxMarks,
     { subject: options.subject, markingProfile }
   );
+  const suggestedMarks =
+    typeof fallback.feedback.suggestedMarks === 'number'
+      ? fallback.feedback.suggestedMarks
+      : fallback.marks;
   return {
-    marks: fallback.marks,
+    marks: 0,
     usedAi: false,
-    feedback: fallback.feedback,
+    feedback: {
+      ...fallback.feedback,
+      confidence: Math.min(fallback.feedback.confidence ?? 55, 60),
+      reviewStatus: 'under_review',
+      suggestedMarks,
+      borderlineReason:
+        'AI marking was unavailable for this answer, so the teacher should confirm the final marks. The suggested marks come from the local concept checker.',
+    },
   };
 }
 
 // Public endpoint for evaluating theory questions via Gemini AI
-app.post('/api/evaluate-theory', rateLimit('evaluate-theory', 60, 10 * 60 * 1000), async (req, res) => {
+app.post('/api/evaluate-theory', async (req, res) => {
   try {
     const { questionText, modelAnswer, studentAnswer, maxMarks, subject, markingProfile } = req.body || {};
     const result = await evaluateTheoryWithAI(
@@ -1771,12 +2250,12 @@ app.post('/api/evaluate-theory', rateLimit('evaluate-theory', 60, 10 * 60 * 1000
     );
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Evaluation failed' });
+    respondWithError(res, err, 'Evaluation failed');
   }
 });
 
 // Public endpoint: Analyze student name via Gemini AI to determine gender & avatar emoji
-app.post('/api/analyze-student-name', rateLimit('analyze-student-name', 120, 10 * 60 * 1000), async (req, res) => {
+app.post('/api/analyze-student-name', async (req, res) => {
   const rawName = String(req.body?.name || '').trim().slice(0, 120);
   if (!rawName) {
     return res.json({ gender: 'neutral', avatarEmoji: '🧑' });
@@ -2378,7 +2857,140 @@ async function extractPdfTextWithPdfJs(buffer: Buffer): Promise<string> {
 }
 
 // Endpoint: Deeply analyze ANY uploaded document or image word-by-word via Gemini AI
-app.post('/api/generate-test-from-document', rateLimit('generate-test-from-document', 30, 60 * 60 * 1000), async (req, res) => {
+
+// ----------------------------------------------------------------------------
+// Local Smart Draft fallback.
+//
+// When Gemini is missing or its quota is exhausted, test generation must not
+// stop: this builder drafts questions locally from the teacher's own notes
+// (fact sentences become MCQ correct options / true-false statements /
+// theory model answers) or, with no notes, from clearly-labelled editable
+// templates about the topic. It never invents subject facts: without source
+// text the options/model answers say "edit me" so the teacher fills them in
+// before publishing. Responses using it are labelled Smart Draft.
+// ----------------------------------------------------------------------------
+function extractSourceFacts(sourceText: string, maxFacts = 60): string[] {
+  const cleaned = stripFormattingTags(String(sourceText || ''))
+    .replace(/\[[A-Z]+:\s*/g, '')
+    .replace(/\]/g, '');
+  const pieces = cleaned
+    .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9])/)
+    .map(piece => piece.replace(/\s+/g, ' ').trim())
+    .filter(piece => piece.length >= 30 && piece.length <= 280)
+    .filter(piece => !/^(chapter|unit|section|page|question|q\.?\s*\d+)\b/i.test(piece));
+  const seen = new Set<string>();
+  const facts: string[] = [];
+  for (const piece of pieces) {
+    const key = piece.toLowerCase().slice(0, 80);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    facts.push(piece.endsWith('.') ? piece : `${piece}.`);
+    if (facts.length >= maxFacts) break;
+  }
+  return facts;
+}
+
+function buildLocalSmartDraftQuestions(options: {
+  topic: string;
+  questionCount: number;
+  questionTypes: string;
+  marksPerQuestion?: number;
+  sourceText?: string;
+}): Question[] {
+  const topic = String(options.topic || 'this topic').trim().slice(0, 120) || 'this topic';
+  const count = Math.min(100, Math.max(1, Math.round(options.questionCount) || 10));
+  const facts = extractSourceFacts(options.sourceText || '', Math.max(count, 20));
+  const typeCycle: Array<Question['type']> =
+    options.questionTypes === 'mcq'
+      ? ['mcq']
+      : options.questionTypes === 'true_false'
+        ? ['true_false']
+        : options.questionTypes === 'theory'
+          ? ['theory']
+          : ['mcq', 'true_false', 'theory'];
+  const theoryPrompts = [
+    `Define ${topic} and explain its main points in detail.`,
+    `Explain the importance of ${topic} with suitable examples.`,
+    `Write a detailed note on ${topic}, covering its key concepts and uses.`,
+    `Discuss ${topic}: what it is, how it works, and why it matters.`,
+  ];
+  const ts = Date.now();
+  const questions: Question[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const type = typeCycle[i % typeCycle.length];
+    const fact = facts.length > 0 ? facts[i % facts.length] : '';
+    const marks =
+      options.marksPerQuestion && options.marksPerQuestion > 0
+        ? options.marksPerQuestion
+        : type === 'theory'
+          ? 5
+          : 1;
+    const base: Question = {
+      id: `q_smart_${i + 1}_${ts}`,
+      type,
+      questionText: '',
+      marks,
+    };
+
+    if (type === 'mcq') {
+      const correctText = fact
+        ? fact
+        : `Correct statement about ${topic} (Smart Draft — teacher, edit this option)`;
+      const wrongTexts = fact
+        ? [
+            `The opposite of the statement given in the notes about ${topic} is correct.`,
+            `${topic} has no definitions, rules, or key points to learn.`,
+            `None of the statements in the notes about ${topic} is correct.`,
+          ]
+        : [
+            `Wrong statement about ${topic} (Smart Draft — teacher, edit this option)`,
+            `Another wrong statement about ${topic} (Smart Draft — teacher, edit this option)`,
+            `None of the above (Smart Draft — teacher, check this option)`,
+          ];
+      const correctIndex = i % 4;
+      const optionTexts = [...wrongTexts];
+      optionTexts.splice(correctIndex, 0, correctText);
+      base.questionText = fact
+        ? `Which of the following statements about ${topic} is correct?`
+        : `Which of the following statements about ${topic} is correct? (Smart Draft — teacher, please edit this question and its options before publishing.)`;
+      base.options = optionTexts.map((text, oIdx) => ({
+        id: `opt_smart_${i + 1}_${oIdx + 1}`,
+        text,
+      }));
+      base.correctOptionIds = [base.options[correctIndex].id];
+      base.partialMarkingRule = 'half';
+    } else if (type === 'true_false') {
+      if (fact && i % 2 === 1) {
+        base.questionText = `True or false: It is NOT true that ${fact.charAt(0).toLowerCase()}${fact.slice(1)}`;
+        base.correctBoolean = false;
+      } else if (fact) {
+        base.questionText = `True or false: ${fact}`;
+        base.correctBoolean = true;
+      } else {
+        base.questionText = `True or false: ${topic} is an important topic in this subject. (Smart Draft — teacher, please edit this statement before publishing.)`;
+        base.correctBoolean = true;
+      }
+    } else {
+      const subjectMatch = fact.match(/^(.{3,60}?)\s+(is|are|means|refers to)\b/i);
+      base.questionText = fact
+        ? subjectMatch
+          ? `What ${subjectMatch[2].toLowerCase() === 'are' ? 'are' : 'is'} ${subjectMatch[1].trim()}? Explain in detail with examples.`
+          : `Write a detailed note on the following point from ${topic} and explain it in your own words.`
+        : theoryPrompts[i % theoryPrompts.length];
+      base.modelAnswer = fact
+        ? fact
+        : `Smart Draft: teacher, please write the model answer for ${topic} here before publishing, listing the concept points needed for full marks.`;
+    }
+    questions.push(base);
+  }
+  return questions;
+}
+
+const SMART_DRAFT_SUMMARY =
+  'Smart Draft (local fallback): AI generation was unavailable, so this draft was built on the server from your notes/topic without AI. Please check and edit every question, option, and model answer before publishing.';
+
+app.post('/api/generate-test-from-document', async (req, res) => {
   const authResult = await requireAuthenticatedUser(req, res);
   if (!authResult) return;
   try {
@@ -2400,11 +3012,6 @@ app.post('/api/generate-test-from-document', rateLimit('generate-test-from-docum
     }
 
     const aiClient = getGeminiClient();
-    if (!aiClient) {
-      return res.status(503).json({
-        error: 'Gemini AI document analyzer is not configured yet (missing GEMINI_API_KEY on server).',
-      });
-    }
 
     const cleanBase64 = dataBase64Raw.includes(',')
       ? dataBase64Raw.slice(dataBase64Raw.indexOf(',') + 1).replace(/\s/g, '')
@@ -2501,6 +3108,36 @@ app.post('/api/generate-test-from-document', rateLimit('generate-test-from-docum
     const detectedAnswerKey = answerKeyExtraction.answerKey;
     if (detectedAnswerKey.size > 0) {
       extractedText = answerKeyExtraction.bodyText;
+    }
+
+    const smartDraftResponse = () => {
+      const draftQuestions = buildLocalSmartDraftQuestions({
+        topic: fileName.replace(/\.[^.]+$/, '') || 'the uploaded document',
+        questionCount:
+          requestedCount > 0
+            ? requestedCount
+            : Math.min(20, Math.max(5, countLikelyQuestions(extractedText) || 10)),
+        questionTypes,
+        sourceText: extractedText,
+      });
+      return res.json({
+        title: fileName.replace(/\.[^.]+$/, '') || 'Generated Assessment',
+        subject: 'General',
+        instructions:
+          'Read every question carefully and select or write the most accurate answer.',
+        detectedSourceType: 'study_material',
+        analysisSummary: SMART_DRAFT_SUMMARY,
+        usedAiBackend: false,
+        modelUsed: 'smart-draft-local',
+        questions: draftQuestions,
+      });
+    };
+
+    if (!aiClient) {
+      if (extractedText.trim().length >= 10) return smartDraftResponse();
+      // A photo/scanned image with no readable text cannot be drafted
+      // locally; this is the one case that still needs AI vision.
+      return sendTemporarilyUnavailable(res);
     }
 
     const modeDirective =
@@ -2713,7 +3350,17 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
       const callParts = extractedText
         ? [{ text: buildPromptText(chunkText, chunkLabel) }]
         : [...parts, { text: buildPromptText('', chunkLabel) }];
-      const { parsed, modelName } = await runGeminiAnalysis(callParts);
+      let parsed: any;
+      let modelName: string;
+      try {
+        ({ parsed, modelName } = await runGeminiAnalysis(callParts));
+      } catch (geminiErr: any) {
+        // Gemini quota/outage must not stop the teacher: draft locally
+        // from the extracted text. Image-only input has no local draft.
+        console.warn('Document Gemini analysis unavailable, Smart Draft fallback:', geminiErr?.message || geminiErr);
+        if (extractedText.trim().length >= 10) return smartDraftResponse();
+        throw geminiErr;
+      }
       if (!firstParsed) firstParsed = parsed;
       usedModel = modelName;
       if (parsed?.detectedSourceType) detectedTypes.add(String(parsed.detectedSourceType));
@@ -2738,6 +3385,7 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
     }
 
     if (normalizedQuestions.length === 0) {
+      if (extractedText.trim().length >= 10) return smartDraftResponse();
       return res.status(502).json({
         error: 'No questions could be extracted or generated from this file. Please try a clearer image or document with readable content.',
       });
@@ -2770,7 +3418,7 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
     });
   } catch (err: any) {
     console.error('Document analysis error:', err);
-    return res.status(500).json({ error: err?.message || 'Failed to analyze uploaded document.' });
+    return respondWithError(res, err, 'Failed to analyze uploaded document.');
   }
 });
 
@@ -2778,9 +3426,11 @@ ${documentText ? `\n--- FULL EXTRACTED DOCUMENT TEXT (${fileName}) ---\n${docume
 // API ROUTES: AI CHAT TEST BUILDER (homepage chat, teacher sign-in required)
 // ------------------------------------
 
-// Free daily allowance for AI chat TEST generations. Only a generated test
-// consumes it: casual chat replies are free and unlimited.
-const AI_CHAT_DAILY_GENERATION_LIMIT = 3;
+// There is NO daily AI generation limit. Test generation, casual chat,
+// manual MCQ/true-false/theory creation and marking are never blocked by a
+// quota counter on this server. If Gemini itself is unavailable, generation
+// falls back to a local Smart Draft instead of erroring (see
+// buildLocalSmartDraftQuestions).
 
 // ------------------------------------
 // AI CHAT INTENT ROUTING
@@ -3001,41 +3651,19 @@ The teacher may write in English or Roman Urdu — understand both, but ALWAYS r
   throw new Error(lastErr);
 }
 
-// How many AI chat test generations this signed-in teacher has left today.
-
-// In-memory per-day usage for the chat builder, keyed by signed-in teacher
-// uid. The chat is gated behind teacher sign-in (see requireAiChatTeacher
-// below), so there is no anonymous/IP bucket. This mirrors the in-memory
-// rate-limit buckets above (usage resets on server restart).
-const aiChatDailyUsage = new Map<string, { day: string; count: number }>();
-
-function getAiChatDayString(date = new Date()): string {
-  return date.toISOString().slice(0, 10);
-}
-
+// Unlimited usage shape kept for client compatibility: the panel/bridge
+// still read {limit, used, remaining}, and remaining must never reach 0.
 function aiChatUsageKeyForUid(uid: string): string {
   return `user:${uid}`;
 }
 
-function getAiChatUsage(key: string): { limit: number; used: number; remaining: number } {
-  const today = getAiChatDayString();
-  const entry = aiChatDailyUsage.get(key);
-  const used = entry && entry.day === today ? entry.count : 0;
-  return {
-    limit: AI_CHAT_DAILY_GENERATION_LIMIT,
-    used,
-    remaining: Math.max(0, AI_CHAT_DAILY_GENERATION_LIMIT - used),
-  };
-}
-
-function recordAiChatGeneration(key: string): void {
-  const today = getAiChatDayString();
-  const entry = aiChatDailyUsage.get(key);
-  if (entry && entry.day === today) {
-    entry.count += 1;
-  } else {
-    aiChatDailyUsage.set(key, { day: today, count: 1 });
-  }
+function getAiChatUsage(_key?: string): {
+  limit: number;
+  used: number;
+  remaining: number;
+  unlimited: true;
+} {
+  return { limit: 999999, used: 0, remaining: 999999, unlimited: true };
 }
 
 interface AiChatMessage {
@@ -3052,7 +3680,7 @@ interface AiChatMessage {
 // "tukka") can ever be invented for a title, count, difficulty, marks,
 // or time limit. Interview questions are fixed server-side strings, so the
 // interview works even when Gemini is not configured, costs nothing, and
-// never consumes the daily test limit. Interview state is derived from the
+// has no quota. Interview state is derived from the
 // message history on every request (no server-side session): the last
 // assistant interview question sets the pending field, and the teacher's
 // next message answers it.
@@ -3499,8 +4127,7 @@ function collectAiChatInterview(
 // map, coverage generation, coverage repair) through the run's pinned
 // model session: big Flash first, Flash-Lite fallback, and the same model
 // for every step unless a call fails. Returns null when every model fails
-// so callers can fall back honestly instead of consuming the teacher's
-// daily limit.
+// so callers can fall back to the local Smart Draft.
 async function callAiChatGeminiJson(
   aiClient: GoogleGenAI,
   session: GeminiModelSession,
@@ -3579,10 +4206,8 @@ const AI_CHAT_CONCEPT_MAP_SCHEMA = {
 // requireAuthenticatedUser — the same Firebase teacher-auth verification the
 // document-generation endpoint (/api/generate-test-from-document) uses. No
 // token or an invalid token gets HTTP 401 before any routing, Gemini call,
-// or daily-limit accounting, so an anonymous visitor receives no AI reply
-// of any kind (no conversation, no interview questions, no test, no notes
-// analysis). Runs before the rate limiter so anonymous hits cannot burn a
-// signed-in teacher's IP bucket either.
+// accounting, so an anonymous visitor receives no AI reply of any kind
+// (no conversation, no interview questions, no test, no notes analysis).
 async function requireAiChatTeacher(
   req: express.Request,
   res: express.Response,
@@ -3594,9 +4219,8 @@ async function requireAiChatTeacher(
   return next();
 }
 
-// How many AI chat test generations this signed-in teacher has left today.
-// Anonymous requests get 401 (sign-in required) rather than a usable
-// "3 tests left", so the panel shows its sign-in prompt instead.
+// AI generation is unlimited. Anonymous requests still get 401 (sign-in
+// required) so the panel shows its sign-in prompt instead.
 app.get('/api/ai-chat/limit', requireAiChatTeacher, async (req, res) => {
   const key = aiChatUsageKeyForUid((req as any).aiChatTeacherUid);
   return res.json(getAiChatUsage(key));
@@ -3605,9 +4229,9 @@ app.get('/api/ai-chat/limit', requireAiChatTeacher, async (req, res) => {
 // Chat with the AI on the homepage. Teacher sign-in is required first (see
 // requireAiChatTeacher). The request is then routed by intent: casual
 // conversation and ambiguous messages get a plain-text chat reply
-// (type: 'chat', free, no daily limit), and only an explicit test request
-// builds a test (type: 'test', consumes one of the 3 daily generations).
-app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-generate', 30, 60 * 60 * 1000), async (req, res) => {
+// (type: 'chat'), and only an explicit test request builds a test
+// (type: 'test'). Neither path has a daily limit.
+app.post('/api/ai-chat/generate', requireAiChatTeacher, async (req, res) => {
   try {
     const body = req.body || {};
     const rawMessages = Array.isArray(body.messages) ? body.messages : [];
@@ -3745,17 +4369,21 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-gener
 
     // Casual conversation: greetings, small talk, general questions, and
     // ambiguous messages (bare topic / notes / file with no instruction)
-    // are answered as chat. They never build a test and never consume
-    // the daily test-generation limit.
+    // are answered as chat. They never build a test.
     if (intent === 'chat' || intent === 'clarify') {
       const chatClient = getGeminiClient();
-      if (!chatClient) {
-        return res.status(503).json({
-          type: 'chat',
-          error: 'Gemini AI chat is not configured yet (missing GEMINI_API_KEY on server).',
-        });
+      let reply = '';
+      if (chatClient) {
+        reply = await generateAiChatReply(chatClient, messages, intent, fileName).catch(
+          () => ''
+        );
       }
-      const reply = await generateAiChatReply(chatClient, messages, intent, fileName);
+      if (!reply) {
+        reply =
+          intent === 'clarify'
+            ? 'I am here. Tell me the topic and I will build a test for your class, or paste your notes and I will make questions from them.'
+            : 'Hello! I can build a test for your class from a topic or your notes. Just tell me the topic whenever you are ready.';
+      }
       return res.json({ type: 'chat', reply, limit: getAiChatUsage(usageKey) });
     }
 
@@ -3772,22 +4400,9 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-gener
       });
     }
 
-    const usage = getAiChatUsage(usageKey);
-    if (usage.remaining <= 0) {
-      return res.status(429).json({
-        type: 'test',
-        error: "Today's limit is finished, try again tomorrow.",
-        limit: usage,
-      });
-    }
-
+    // No daily limit and no hard stop when Gemini is missing/exhausted:
+    // generation below falls back to a local Smart Draft.
     const aiClient = getGeminiClient();
-    if (!aiClient) {
-      return res.status(503).json({
-        type: 'test',
-        error: 'Gemini AI chat builder is not configured yet (missing GEMINI_API_KEY on server).',
-      });
-    }
 
     // The interview is complete here: every detail was collected from the
     // teacher. These values are authoritative — no defaults anywhere.
@@ -3878,7 +4493,7 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, rateLimit('ai-chat-gener
     // -> generation -> repair): big Flash first, Lite fallback on failure.
     const generationSession = newGenerationModelSession();
     let conceptMap: AiChatConceptMap | null = null;
-    if (hasDocument) {
+    if (hasDocument && aiClient) {
       const chunks = extractedText ? chunkSourceText(extractedText) : [''];
       const rawMaps: any[] = [];
       for (let i = 0; i < chunks.length; i += 1) {
@@ -3990,19 +4605,25 @@ ACCURACY RULES:
       required: ['title', 'subject', 'questions'],
     };
 
-    const generation = await callAiChatGeminiJson(
-      aiClient,
-      generationSession,
-      parts.length > 0 ? [...parts, { text: chatPrompt }] : [{ text: chatPrompt }],
-      chatResponseSchema,
-      'You are a meticulous academic assessment architect. Build source-grounded tests from a teacher chat, with verified answers. Return ONLY one valid JSON object matching the schema.'
-    );
-    if (!generation) {
-      throw new Error('AI chat generation failed on every model. Please try again.');
+    const generation = aiClient
+      ? await callAiChatGeminiJson(
+          aiClient,
+          generationSession,
+          parts.length > 0 ? [...parts, { text: chatPrompt }] : [{ text: chatPrompt }],
+          chatResponseSchema,
+          'You are a meticulous academic assessment architect. Build source-grounded tests from a teacher chat, with verified answers. Return ONLY one valid JSON object matching the schema.'
+        )
+      : null;
+    // Gemini missing/exhausted/failed on every model: never stop the
+    // teacher — fall through to the local Smart Draft below.
+    const parsed: any = generation?.parsed || {};
+    let usedModel = generation?.model || 'smart-draft-local';
+    let usedSmartDraft = !generation;
+    if (generation) {
+      console.log(`AI chat test generated with model: ${usedModel}`);
+    } else {
+      console.warn('AI chat generation unavailable, Smart Draft fallback.');
     }
-    const parsed: any = generation.parsed;
-    const usedModel = generation.model;
-    console.log(`AI chat test generated with model: ${usedModel}`);
 
     // Step 3 (document attached): verify concept coverage from the tags
     // and, if allocated concepts were left uncovered while duplicate or
@@ -4012,7 +4633,7 @@ ACCURACY RULES:
     let rawQuestions: any[] = Array.isArray(parsed?.questions) ? parsed.questions : [];
     let coverageNote = '';
     let coveredTopics: string[] = [];
-    if (conceptMap && allocation) {
+    if (conceptMap && allocation && aiClient) {
       const repairPlan = planCoverageRepair(conceptMap, allocation, rawQuestions, prefs.questionCount);
       if (repairPlan.needed) {
         const repairPrompt = buildCoverageRepairPrompt({
@@ -4065,18 +4686,27 @@ ACCURACY RULES:
 
     // Enforce the teacher's chosen marks per question server-side: every
     // question carries exactly the marks collected in the interview.
-    const normalizedQuestions = applyAnswerKeyToQuestions(
+    let normalizedQuestions = applyAnswerKeyToQuestions(
       dedupeNormalizedQuestions(normalizeAnalyzedQuestions(rawQuestions, prefs.questionTypes)),
       new Map<number, string>()
     ).map(q => ({ ...q, marks: interviewCollected.marksPerQuestion as number }));
 
     if (normalizedQuestions.length === 0) {
-      return res.status(502).json({
-        error: 'No questions could be built from this chat. Please try clearer notes or a clearer photo or document.',
+      // Local Smart Draft: the teacher always gets an editable draft.
+      usedSmartDraft = true;
+      usedModel = 'smart-draft-local';
+      normalizedQuestions = buildLocalSmartDraftQuestions({
+        topic:
+          interviewCollected.topic === AI_CHAT_NOTES_TOPIC
+            ? String(interviewCollected.title || 'the uploaded notes')
+            : String(interviewCollected.topic || interviewCollected.title || 'this topic'),
+        questionCount: prefs.questionCount,
+        questionTypes: prefs.questionTypes,
+        marksPerQuestion: interviewCollected.marksPerQuestion as number,
+        sourceText: extractedText,
       });
     }
 
-    recordAiChatGeneration(usageKey);
     const updatedUsage = getAiChatUsage(usageKey);
 
     return res.json({
@@ -4093,24 +4723,27 @@ ACCURACY RULES:
         String(parsed?.instructions || '').trim() ||
         'Read every question carefully and select or write the most accurate answer.',
       detectedSourceType: 'mixed',
-      analysisSummary:
-        [
-          String(parsed?.analysisSummary || '').trim() ||
-            `Gemini AI (${usedModel}) built ${normalizedQuestions.length} verified questions from this chat.`,
-          coverageNote,
-        ]
-          .filter(Boolean)
-          .join(' '),
+      analysisSummary: usedSmartDraft
+        ? SMART_DRAFT_SUMMARY
+        : [
+            String(parsed?.analysisSummary || '').trim() ||
+              `Gemini AI (${usedModel}) built ${normalizedQuestions.length} verified questions from this chat.`,
+            coverageNote,
+          ]
+            .filter(Boolean)
+            .join(' '),
       coveredTopics,
       coverageNote,
-      usedAiBackend: true,
+      usedAiBackend: !usedSmartDraft,
       modelUsed: usedModel,
       questions: normalizedQuestions,
       limit: updatedUsage,
     });
   } catch (err: any) {
     console.error('AI chat generation error:', err);
-    return res.status(500).json({ error: err?.message || 'Failed to build a test from this chat.' });
+    return respondWithError(res, err, 'Failed to build a test from this chat.', {
+      type: 'test',
+    });
   }
 });
 
@@ -4126,6 +4759,13 @@ app.post('/api/users/sync', async (req, res) => {
   const { idToken, decoded, isAdmin } = authResult;
   const uid = decoded.uid.replace(/[^a-zA-Z0-9_-]/g, '');
   const now = new Date().toISOString();
+
+  // Hydration syncs the profile on every dashboard load. Serve repeats from
+  // a 5-minute in-memory cache instead of a Firestore read + write.
+  const cachedSync = userSyncCache.peek(uid);
+  if (cachedSync) {
+    return res.json(cachedSync);
+  }
 
   const rawUsername =
     req.body?.username ||
@@ -4151,11 +4791,32 @@ app.post('/api/users/sync', async (req, res) => {
         createdAt: existing.createdAt || now,
         lastLoginAt: now,
       };
-      const updateMask = ['username', 'displayName', 'lastLoginAt', 'role'];
-      if (updatedUser.email) updateMask.push('email');
-      if (updatedUser.photoURL) updateMask.push('photoURL');
-      await fsPatchDoc(`users/${uid}`, updatedUser, idToken, updateMask);
-      return res.json({ success: true, user: updatedUser });
+      const lastLoginMs = Date.parse(existing.lastLoginAt || '');
+      const profileUnchanged =
+        updatedUser.username === existing.username &&
+        updatedUser.displayName === existing.displayName &&
+        updatedUser.role === existing.role &&
+        (updatedUser.email || '') === (existing.email || '') &&
+        (updatedUser.photoURL || '') === (existing.photoURL || '');
+      // Refresh lastLoginAt at most every 6 hours when nothing else changed,
+      // instead of one Firestore write per dashboard load.
+      if (
+        !profileUnchanged ||
+        Number.isNaN(lastLoginMs) ||
+        Date.now() - lastLoginMs > 6 * 60 * 60_000
+      ) {
+        const updateMask = ['username', 'displayName', 'lastLoginAt', 'role'];
+        if (updatedUser.email) updateMask.push('email');
+        if (updatedUser.photoURL) updateMask.push('photoURL');
+        await fsPatchDoc(`users/${uid}`, updatedUser, idToken, updateMask);
+        adminOverviewCache.clear();
+        adminUsersCache.clear();
+      } else {
+        updatedUser.lastLoginAt = existing.lastLoginAt;
+      }
+      const payload = { success: true, user: updatedUser };
+      userSyncCache.set(uid, payload, USER_SYNC_CACHE_TTL_MS);
+      return res.json(payload);
     }
 
     const newUser: UserProfile = {
@@ -4170,6 +4831,8 @@ app.post('/api/users/sync', async (req, res) => {
     };
     await fsCreateDoc('users', uid, newUser, idToken);
 
+    adminOverviewCache.clear();
+    adminUsersCache.clear();
     await logActivityToFirestore(
       {
         type: 'user_register',
@@ -4183,12 +4846,12 @@ app.post('/api/users/sync', async (req, res) => {
       idToken
     );
 
-    return res.json({ success: true, user: newUser });
+    const payload = { success: true, user: newUser };
+    userSyncCache.set(uid, payload, USER_SYNC_CACHE_TTL_MS);
+    return res.json(payload);
   } catch (err: any) {
     console.warn('User profile sync error:', err?.message || err);
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to sync user profile.',
-    });
+    return respondWithError(res, err, 'Failed to sync user profile.');
   }
 });
 
@@ -4227,6 +4890,9 @@ app.put('/api/auth/profile', async (req, res) => {
         lastLoginAt: now,
       };
       await fsCreateDoc('users', uid, created, idToken);
+      userSyncCache.delete(uid);
+      adminOverviewCache.clear();
+      adminUsersCache.clear();
       return res.json({ success: true, user: created });
     }
 
@@ -4250,14 +4916,15 @@ app.put('/api/auth/profile', async (req, res) => {
       idToken
     );
 
+    userSyncCache.delete(uid);
+    adminOverviewCache.clear();
+    adminUsersCache.clear();
     return res.json({
       success: true,
       user: { ...existing, ...updatedFields },
     });
   } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to update profile.',
-    });
+    return respondWithError(res, err, 'Failed to update profile.');
   }
 });
 
@@ -4376,7 +5043,8 @@ async function getEmailSuppressionSet(): Promise<Set<string>> {
     return new Set(
       snap.docs.map(doc => normalizeEmailAddress(doc.data()?.email)).filter(Boolean)
     );
-  } catch {
+  } catch (err: any) {
+    if (isTemporarilyUnavailableError(err)) throw err;
     return new Set();
   }
 }
@@ -4781,7 +5449,16 @@ async function handleEmailUnsubscribe(req: express.Request, res: express.Respons
       .status(400)
       .send('<!doctype html><html><body style="font-family:Arial,sans-serif;padding:24px"><h1>Unsubscribe link invalid</h1><p>Please use the unsubscribe link from a recent TestCraft AI email.</p></body></html>');
   }
-  await recordEmailOptOut(email);
+  try {
+    await recordEmailOptOut(email);
+  } catch (err: any) {
+    if (isTemporarilyUnavailableError(err)) {
+      return res
+        .status(503)
+        .send('<!doctype html><html><body style="font-family:Arial,sans-serif;padding:24px"><h1>Service is busy right now</h1><p>Please try again in a few minutes.</p></body></html>');
+    }
+    throw err;
+  }
   return res
     .status(200)
     .send('<!doctype html><html><body style="font-family:Arial,sans-serif;padding:24px"><h1>You are unsubscribed</h1><p>You will no longer receive TestCraft AI member update emails. Important account or test review emails may still be sent when needed.</p></body></html>');
@@ -4820,9 +5497,7 @@ app.post('/api/admin/send-member-email', async (req, res) => {
     const result = await sendMemberUpdateEmails(recipients, subject, bodyText);
     return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed, ...(result.error ? { error: result.error } : {}) });
   } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to send member email.',
-    });
+    return respondWithError(res, err, 'Failed to send member email.');
   }
 });
 
@@ -4832,7 +5507,7 @@ app.get('/api/connector/member-email-subscription', async (req, res) => {
   try {
     return res.json({ ok: true, ...(await getMemberEmailSubscriptionStatus(owner.email)) });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Failed to check member email subscription.' });
+    return respondWithError(res, err, 'Failed to check member email subscription.');
   }
 });
 
@@ -4842,7 +5517,7 @@ app.post('/api/connector/member-email-resubscribe', async (req, res) => {
   try {
     return res.json({ ok: true, ...(await resubscribeMemberEmail(owner.email)) });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Failed to resubscribe member email.' });
+    return respondWithError(res, err, 'Failed to resubscribe member email.');
   }
 });
 
@@ -4874,7 +5549,7 @@ app.post('/api/connector/send-member-email', async (req, res) => {
     const result = await sendMemberUpdateEmails(recipients, subject, bodyText);
     return res.json({ ok: true, total: recipients.length, sent: result.sent, failed: result.failed, ...(result.error ? { error: result.error } : {}) });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Failed to send member email.' });
+    return respondWithError(res, err, 'Failed to send member email.');
   }
 });
 
@@ -4915,7 +5590,7 @@ app.post('/api/connector/send-marketing-email', async (req, res) => {
     const result = await sendMarketingEmails(recipients, subject, bodyText);
     return res.json({ ok: true, total: recipients.length, skipped, ...result });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Failed to send marketing email.' });
+    return respondWithError(res, err, 'Failed to send marketing email.');
   }
 });
 
@@ -4928,50 +5603,64 @@ app.get('/api/admin/users', async (req, res) => {
       error: 'A verified Firebase super-admin session token is required to list user records from Firestore.',
     });
   }
+  const idToken = authz.idToken;
 
   try {
-    const [users, tests] = await Promise.all([
-      fsListCollection<UserProfile>('users', authz.idToken),
-      fsListCollection<Test>('tests', authz.idToken),
-    ]);
+    const payload = await adminUsersCache.load(authz.email, ADMIN_CACHE_TTL_MS, async () => {
+      const [usersRaw, testsRaw] = await Promise.all([
+        fsListCollection<UserProfile>('users', idToken),
+        fsListCollection<Test>('tests', idToken),
+      ]);
+      const users = dedupeById(usersRaw, u => u.uid);
+      const tests = dedupeById(testsRaw, t => t.id);
+      tests.forEach(test => primeTestCache(test));
 
-    const subsCountByTest = new Map<string, number>();
-    await Promise.all(
-      tests.slice(0, 100).map(async t => {
-        try {
-          const subs = await fsListCollection<TestSubmission>(`tests/${t.id}/submissions`, authz.idToken);
-          subsCountByTest.set(t.id, subs.length);
-        } catch {
-          subsCountByTest.set(t.id, 0);
-        }
-      })
-    );
-
-    const usersList = users.map(u => {
-      const userTests = tests.filter(
-        t =>
-          (t.creatorUid && t.creatorUid === u.uid) ||
-          (t.creatorUsername &&
-            t.creatorUsername.toLowerCase().trim().replace(/^@/, '') === u.username.toLowerCase())
+      const subsCountByTest = new Map<string, number>();
+      await Promise.all(
+        tests.slice(0, 100).map(async t => {
+          try {
+            const subs = await fsListCollection<TestSubmission>(
+              `tests/${t.id}/submissions`,
+              idToken
+            );
+            subsCountByTest.set(t.id, dedupeSubmissions(subs).length);
+          } catch (err: any) {
+            if (isTemporarilyUnavailableError(err)) throw err;
+            subsCountByTest.set(t.id, 0);
+          }
+        })
       );
-      const totalSubs = userTests.reduce((acc, t) => acc + (subsCountByTest.get(t.id) || 0), 0);
-      return {
-        ...u,
-        testsCount: userTests.length,
-        submissionsCount: totalSubs,
-      };
-    });
 
-    usersList.sort(
-      (a, b) =>
-        new Date(b.lastLoginAt || b.createdAt).getTime() -
-        new Date(a.lastLoginAt || a.createdAt).getTime()
-    );
-    return res.json({ users: usersList });
-  } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to load admin users.',
+      const usersList = users.map(u => {
+        const userTests = tests.filter(
+          t =>
+            (t.creatorUid && t.creatorUid === u.uid) ||
+            (t.creatorUsername &&
+              u.username &&
+              t.creatorUsername.toLowerCase().trim().replace(/^@/, '') ===
+                u.username.toLowerCase())
+        );
+        const totalSubs = userTests.reduce(
+          (acc, t) => acc + (subsCountByTest.get(t.id) || 0),
+          0
+        );
+        return {
+          ...u,
+          testsCount: userTests.length,
+          submissionsCount: totalSubs,
+        };
+      });
+
+      usersList.sort(
+        (a, b) =>
+          new Date(b.lastLoginAt || b.createdAt).getTime() -
+          new Date(a.lastLoginAt || a.createdAt).getTime()
+      );
+      return { users: usersList };
     });
+    return res.json(payload);
+  } catch (err: any) {
+    return respondWithError(res, err, 'Failed to load admin users.');
   }
 });
 
@@ -4987,123 +5676,137 @@ app.get('/api/admin/overview', async (req, res) => {
       error: 'A verified Firebase super-admin session token is required for the admin panel.',
     });
   }
+  const idToken = authz.idToken;
 
   try {
-    const [users, tests] = await Promise.all([
-      fsListCollection<UserProfile>('users', authz.idToken),
-      fsListCollection<Test>('tests', authz.idToken),
-    ]);
+    // Heaviest read in the app (every user, test and submission). Cache the
+    // built payload per admin for 5 minutes; writes clear it immediately.
+    const payload = await adminOverviewCache.load(authz.email, ADMIN_CACHE_TTL_MS, async () => {
+      const [usersRaw, testsRaw] = await Promise.all([
+        fsListCollection<UserProfile>('users', idToken),
+        fsListCollection<Test>('tests', idToken),
+      ]);
+      const users = dedupeById(usersRaw, u => u.uid);
+      const tests = dedupeById(testsRaw, t => t.id);
+      tests.forEach(test => primeTestCache(test));
 
-    const submissionsByTest = new Map<string, TestSubmission[]>();
-    await Promise.all(
-      tests.map(async t => {
-        try {
-          submissionsByTest.set(
-            t.id,
-            await fsListCollection<TestSubmission>(`tests/${t.id}/submissions`, authz.idToken)
-          );
-        } catch {
-          submissionsByTest.set(t.id, []);
-        }
-      })
-    );
+      const submissionsByTest = new Map<string, TestSubmission[]>();
+      await Promise.all(
+        tests.map(async t => {
+          try {
+            submissionsByTest.set(
+              t.id,
+              dedupeSubmissions(
+                await fsListCollection<TestSubmission>(`tests/${t.id}/submissions`, idToken)
+              )
+            );
+          } catch (err: any) {
+            if (isTemporarilyUnavailableError(err)) throw err;
+            submissionsByTest.set(t.id, []);
+          }
+        })
+      );
 
-    const teacherByUid = new Map<string, any>();
-    users.forEach(u => {
-      teacherByUid.set(u.uid, {
-        uid: u.uid,
-        displayName: u.displayName || u.username || 'Teacher',
-        username: u.username || '',
-        email: u.email || '',
-        photoURL: u.photoURL || '',
-        isAdmin: Boolean(
-          u.email && u.email.trim().toLowerCase() === authz.email.trim().toLowerCase()
-        ),
-        createdAt: u.createdAt || '',
-        lastLoginAt: u.lastLoginAt || '',
-        testsCount: 0,
-        submissionsCount: 0,
-      });
-    });
-    // Teachers who own tests but have no user record still show up.
-    tests.forEach(t => {
-      if (t.creatorUid && !teacherByUid.has(t.creatorUid)) {
-        teacherByUid.set(t.creatorUid, {
-          uid: t.creatorUid,
-          displayName: t.creatorName || t.creatorUsername || 'Teacher',
-          username: t.creatorUsername || '',
-          email: t.creatorEmail || '',
-          photoURL: '',
+      const teacherByUid = new Map<string, any>();
+      users.forEach(u => {
+        teacherByUid.set(u.uid, {
+          uid: u.uid,
+          displayName: u.displayName || u.username || 'Teacher',
+          username: u.username || '',
+          email: u.email || '',
+          photoURL: u.photoURL || '',
           isAdmin: Boolean(
-            t.creatorEmail &&
-              t.creatorEmail.trim().toLowerCase() === authz.email.trim().toLowerCase()
+            u.email && u.email.trim().toLowerCase() === authz.email.trim().toLowerCase()
           ),
-          createdAt: '',
-          lastLoginAt: '',
+          createdAt: u.createdAt || '',
+          lastLoginAt: u.lastLoginAt || '',
           testsCount: 0,
           submissionsCount: 0,
         });
-      }
-    });
+      });
+      // Teachers who own tests but have no user record still show up.
+      tests.forEach(t => {
+        if (t.creatorUid && !teacherByUid.has(t.creatorUid)) {
+          teacherByUid.set(t.creatorUid, {
+            uid: t.creatorUid,
+            displayName: t.creatorName || t.creatorUsername || 'Teacher',
+            username: t.creatorUsername || '',
+            email: t.creatorEmail || '',
+            photoURL: '',
+            isAdmin: Boolean(
+              t.creatorEmail &&
+                t.creatorEmail.trim().toLowerCase() === authz.email.trim().toLowerCase()
+            ),
+            createdAt: '',
+            lastLoginAt: '',
+            testsCount: 0,
+            submissionsCount: 0,
+          });
+        }
+      });
 
-    const students: any[] = [];
-    const testRows = tests.map(t => {
-      const subs = submissionsByTest.get(t.id) || [];
-      const teacher = t.creatorUid ? teacherByUid.get(t.creatorUid) : null;
-      if (teacher) {
-        teacher.testsCount += 1;
-        teacher.submissionsCount += subs.length;
-      }
-      subs.forEach(sub => {
-        students.push({
-          id: sub.id,
-          name: sub.studentName || 'Student',
-          identifier: sub.studentIdentifier || '',
-          testId: t.id,
-          testTitle: t.title,
-          testSlug: t.slug || slugifyTitle(t.title),
+      const students: any[] = [];
+      const testRows = tests.map(t => {
+        const subs = submissionsByTest.get(t.id) || [];
+        const teacher = t.creatorUid ? teacherByUid.get(t.creatorUid) : null;
+        if (teacher) {
+          teacher.testsCount += 1;
+          teacher.submissionsCount += subs.length;
+        }
+        subs.forEach(sub => {
+          students.push({
+            id: sub.id,
+            name: sub.studentName || 'Student',
+            identifier: sub.studentIdentifier || '',
+            testId: t.id,
+            testTitle: t.title,
+            testSlug: t.slug || slugifyTitle(t.title),
+            teacherUid: t.creatorUid || '',
+            teacherName: teacher?.displayName || t.creatorName || '',
+            teacherEmail: teacher?.email || t.creatorEmail || '',
+            percentage:
+              typeof sub.percentage === 'number'
+                ? Math.min(100, Math.max(0, Math.round(sub.percentage)))
+                : null,
+            submittedAt: sub.submittedAt || '',
+          });
+        });
+        return {
+          id: t.id,
+          slug: t.slug || slugifyTitle(t.title),
+          title: t.title,
+          subject: t.subject || '',
+          createdAt: t.createdAt || '',
+          questionCount: Array.isArray(t.questions) ? t.questions.length : 0,
+          submissionCount: subs.length,
           teacherUid: t.creatorUid || '',
           teacherName: teacher?.displayName || t.creatorName || '',
           teacherEmail: teacher?.email || t.creatorEmail || '',
-          percentage: typeof sub.percentage === 'number' ? Math.round(sub.percentage) : null,
-          submittedAt: sub.submittedAt || '',
-        });
+        };
       });
+
+      const teachers = Array.from(teacherByUid.values()).sort((a, b) =>
+        String(b.lastLoginAt || b.createdAt).localeCompare(String(a.lastLoginAt || a.createdAt))
+      );
+      testRows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      const dedupedStudents = dedupeById(students, st => `${st.testId}:${st.id}`);
+      dedupedStudents.sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)));
+
       return {
-        id: t.id,
-        slug: t.slug || slugifyTitle(t.title),
-        title: t.title,
-        subject: t.subject || '',
-        createdAt: t.createdAt || '',
-        questionCount: Array.isArray(t.questions) ? t.questions.length : 0,
-        submissionCount: subs.length,
-        teacherUid: t.creatorUid || '',
-        teacherName: teacher?.displayName || t.creatorName || '',
-        teacherEmail: teacher?.email || t.creatorEmail || '',
+        admin: { email: authz.email },
+        counts: {
+          teachers: teachers.length,
+          tests: testRows.length,
+          students: dedupedStudents.length,
+        },
+        teachers,
+        tests: testRows,
+        students: dedupedStudents,
       };
     });
-
-    const teachers = Array.from(teacherByUid.values()).sort((a, b) =>
-      String(b.lastLoginAt || b.createdAt).localeCompare(String(a.lastLoginAt || a.createdAt))
-    );
-    testRows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-    students.sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)));
-
-    return res.json({
-      admin: { email: authz.email },
-      counts: {
-        teachers: teachers.length,
-        tests: testRows.length,
-        students: students.length,
-      },
-      teachers,
-      tests: testRows,
-      students,
-    });
+    return res.json(payload);
   } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to load the admin panel.',
-    });
+    return respondWithError(res, err, 'Failed to load the admin panel.');
   }
 });
 
@@ -5125,6 +5828,10 @@ app.delete('/api/admin/users/:targetUid', async (req, res) => {
       return res.status(400).json({ error: 'Cannot delete the super-admin account.' });
     }
     const deleted = await fsDeleteDoc(`users/${targetUid}`, authz.idToken);
+    userSyncCache.delete(targetUid);
+    teacherTestsCache.delete(targetUid);
+    adminOverviewCache.clear();
+    adminUsersCache.clear();
     await logActivityToFirestore(
       {
         type: 'user_login',
@@ -5136,9 +5843,7 @@ app.delete('/api/admin/users/:targetUid', async (req, res) => {
     );
     return res.json({ success: deleted });
   } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to delete user.',
-    });
+    return respondWithError(res, err, 'Failed to delete user.');
   }
 });
 
@@ -5148,17 +5853,22 @@ app.get('/api/admin/activities', async (req, res) => {
   if (!authz.idToken) {
     return res.status(401).json({ error: 'Verified Firebase super-admin ID token required.' });
   }
+  const idToken = authz.idToken;
 
   try {
-    const activities = await fsListCollection<any>('activities', authz.idToken, 200);
-    activities.sort(
-      (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
-    );
-    return res.json({ activities });
-  } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to load activities.',
+    const payload = await adminActivitiesCache.load(authz.email, ADMIN_CACHE_TTL_MS, async () => {
+      const activities = dedupeById(
+        await fsListCollection<any>('activities', idToken, 200),
+        a => a.id
+      );
+      activities.sort(
+        (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+      );
+      return { activities };
     });
+    return res.json(payload);
+  } catch (err: any) {
+    return respondWithError(res, err, 'Failed to load activities.');
   }
 });
 
@@ -5189,6 +5899,7 @@ app.post('/api/activities/log', async (req, res) => {
     },
     authResult.idToken
   );
+  adminActivitiesCache.clear();
 
   res.status(201).json({ success: true });
 });
@@ -5236,75 +5947,93 @@ app.get('/api/tests', async (req, res) => {
   const { idToken, decoded } = authResult;
 
   try {
-    const tests = await fsRunQuery<Test>(
-      {
-        from: [{ collectionId: 'tests' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'creatorUid' },
-            op: 'EQUAL',
-            value: { stringValue: decoded.uid },
-          },
-        },
-      },
-      idToken
+    // Dashboard hydration hits this on every load and it reads every test
+    // plus every submission/live-session just for counts. Cache the whole
+    // payload per teacher for 5 minutes; writes invalidate it immediately.
+    const payload = await teacherTestsCache.load(
+      decoded.uid,
+      TEACHER_TESTS_CACHE_TTL_MS,
+      async () => {
+        const tests = dedupeById(
+          await fsRunQuery<Test>(
+            {
+              from: [{ collectionId: 'tests' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'creatorUid' },
+                  op: 'EQUAL',
+                  value: { stringValue: decoded.uid },
+                },
+              },
+            },
+            idToken
+          ),
+          t => t.id
+        );
+        tests.forEach(test => primeTestCache(test));
+
+        const enriched = await Promise.all(
+          tests.map(async test => {
+            let subCount = 0;
+            let activeCount = 0;
+            try {
+              const [subs, lives] = await Promise.all([
+                fsListCollection<TestSubmission>(`tests/${test.id}/submissions`, idToken),
+                fsListCollection<LiveParticipant>(`tests/${test.id}/liveSessions`, idToken),
+              ]);
+              subCount = dedupeSubmissions(subs).length;
+              activeCount = dedupeById(lives, p => p.sessionId).filter(
+                p => p.status === 'active'
+              ).length;
+            } catch (err: any) {
+              // Quota must surface as a friendly 503 (or stale cache),
+              // never as silently-zero counts.
+              if (isTemporarilyUnavailableError(err)) throw err;
+              // Other count lookup failures stay non-fatal.
+            }
+
+            return {
+              id: test.id,
+              slug: test.slug || slugifyTitle(test.title),
+              title: test.title,
+              subject: test.subject,
+              instructions: test.instructions,
+              totalMarks: test.totalMarks,
+              timeLimitMinutes: test.timeLimitMinutes,
+              linkDurationMinutes: test.linkDurationMinutes ?? null,
+              expiresAt: test.expiresAt ?? null,
+              enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+              showCreatorName: test.showCreatorName !== false,
+              options: testOptionsOf(test),
+              questionCount: Array.isArray(test.questions) ? test.questions.length : 0,
+              questions: test.questions || [],
+              createdAt: test.createdAt,
+              creatorName: test.creatorName,
+              creatorUsername: test.creatorUsername,
+              creatorUid: test.creatorUid,
+              creatorEmail: test.creatorEmail,
+              submissionCount: subCount,
+              activeLiveCount: activeCount,
+            };
+          })
+        );
+
+        const deletedTestIds = await listTestTombstoneIds(decoded.uid);
+        return { tests: enriched, deletedTestIds };
+      }
     );
-
-    const enriched = await Promise.all(
-      tests.map(async test => {
-        let subCount = 0;
-        let activeCount = 0;
-        try {
-          const [subs, lives] = await Promise.all([
-            fsListCollection<TestSubmission>(`tests/${test.id}/submissions`, idToken),
-            fsListCollection<LiveParticipant>(`tests/${test.id}/liveSessions`, idToken),
-          ]);
-          subCount = subs.length;
-          activeCount = lives.filter(p => p.status === 'active').length;
-        } catch {
-          // Non-fatal count lookup
-        }
-
-        return {
-          id: test.id,
-          slug: test.slug || slugifyTitle(test.title),
-          title: test.title,
-          subject: test.subject,
-          instructions: test.instructions,
-          totalMarks: test.totalMarks,
-          timeLimitMinutes: test.timeLimitMinutes,
-          linkDurationMinutes: test.linkDurationMinutes ?? null,
-          expiresAt: test.expiresAt ?? null,
-          enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
-          showCreatorName: test.showCreatorName !== false,
-          options: testOptionsOf(test),
-          questionCount: Array.isArray(test.questions) ? test.questions.length : 0,
-          questions: test.questions || [],
-          createdAt: test.createdAt,
-          creatorName: test.creatorName,
-          creatorUsername: test.creatorUsername,
-          creatorUid: test.creatorUid,
-          creatorEmail: test.creatorEmail,
-          submissionCount: subCount,
-          activeLiveCount: activeCount,
-        };
-      })
-    );
-
-    const deletedTestIds = await listTestTombstoneIds(decoded.uid);
-    res.json({ tests: enriched, deletedTestIds });
+    res.json(payload);
   } catch (err: any) {
     console.warn('GET /api/tests Firestore error:', err?.message || err);
-    res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to load tests.',
-    });
+    respondWithError(res, err, 'Failed to load tests.');
   }
 });
 
 // 2. Public: Get test by ID or slug for student taking the test (Hides correct answers & model answers)
 app.get('/api/tests/:id/take', async (req, res) => {
   const { id } = req.params;
-  const test = await findTestInFirestore(id);
+  const test = await loadTestOrRespond(res, id);
+  if (test === undefined) return;
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
@@ -5369,7 +6098,8 @@ app.get('/api/tests/:id', async (req, res) => {
   if (!authResult) return;
 
   const { id } = req.params;
-  const test = await findTestInFirestore(id, authResult.idToken);
+  const test = await loadTestOrRespond(res, id, authResult.idToken);
+  if (test === undefined) return;
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
@@ -5398,12 +6128,20 @@ app.post('/api/tests', async (req, res) => {
   const baseSlug = toValidFirestoreId(body.slug || testTitle, 'test');
   let finalSlug = baseSlug;
   let counter = 1;
-  while (counter < 30) {
-    const existing = await fsGetDoc(`tests/${finalSlug}`, idToken).catch(() => null);
-    const tombstoned = existing ? null : await getTestTombstone(finalSlug);
-    if (!existing && !tombstoned) break;
-    counter++;
-    finalSlug = toValidFirestoreId(`${baseSlug}-${counter}`, 'test');
+  try {
+    while (counter < 30) {
+      const existing = await fsGetDoc(`tests/${finalSlug}`, idToken).catch((err: any) => {
+        // A quota failure here must not be read as "slug is free".
+        if (isTemporarilyUnavailableError(err)) throw err;
+        return null;
+      });
+      const tombstoned = existing ? null : await getTestTombstone(finalSlug);
+      if (!existing && !tombstoned) break;
+      counter++;
+      finalSlug = toValidFirestoreId(`${baseSlug}-${counter}`, 'test');
+    }
+  } catch (err: any) {
+    return respondWithError(res, err, 'Failed to save test to Firestore.');
   }
 
   const testId = finalSlug;
@@ -5472,7 +6210,27 @@ app.post('/api/tests', async (req, res) => {
 
   try {
     const cleanDoc = sanitizeTestDocForRules(newTest);
-    await fsCreateDoc('tests', testId, cleanDoc, idToken);
+    let syncPending = false;
+    try {
+      await fsCreateDoc('tests', testId, cleanDoc, idToken);
+    } catch (createErr: any) {
+      if (!isTemporarilyUnavailableError(createErr)) throw createErr;
+      // Publish still succeeds: link opens from the primed cache while the
+      // Firestore write retries in the background.
+      syncPending = true;
+      queuePendingWrite({
+        key: `test-create:${testId}`,
+        label: `create test ${testId}`,
+        testId,
+        run: () => fsCreateDoc('tests', testId, cleanDoc, idToken).then(() => {}),
+        onDone: () =>
+          invalidateCachesAfterWrite({
+            test: cleanDoc as unknown as Test,
+            creatorUid: decoded.uid,
+          }),
+      });
+    }
+    invalidateCachesAfterWrite({ test: cleanDoc as unknown as Test, creatorUid: decoded.uid });
 
     await logActivityToFirestore(
       {
@@ -5492,12 +6250,11 @@ app.post('/api/tests', async (req, res) => {
     return res.status(201).json({
       message: 'Test created successfully',
       test: newTest,
+      ...(syncPending ? { syncPending: true } : {}),
     });
   } catch (err: any) {
     console.warn('POST /api/tests Firestore error:', err?.message || err);
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to save test to Firestore.',
-    });
+    return respondWithError(res, err, 'Failed to save test to Firestore.');
   }
 });
 
@@ -5508,7 +6265,8 @@ app.put('/api/tests/:id', async (req, res) => {
 
   const { idToken, decoded } = authResult;
   const { id } = req.params;
-  const existingTest = await findTestInFirestore(id, idToken);
+  const existingTest = await loadTestOrRespond(res, id, idToken);
+  if (existingTest === undefined) return;
   if (!existingTest) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -5600,7 +6358,27 @@ app.put('/api/tests/:id', async (req, res) => {
     updateMask.forEach(k => {
       patchBody[k] = cleanDoc[k];
     });
-    await fsPatchDoc(`tests/${existingTest.id}`, patchBody, idToken, updateMask);
+    let syncPending = false;
+    try {
+      await fsPatchDoc(`tests/${existingTest.id}`, patchBody, idToken, updateMask);
+    } catch (patchErr: any) {
+      if (!isTemporarilyUnavailableError(patchErr)) throw patchErr;
+      syncPending = true;
+      queuePendingWrite({
+        key: `test-update:${existingTest.id}`,
+        label: `update test ${existingTest.id}`,
+        testId: existingTest.id,
+        run: () =>
+          fsPatchDoc(`tests/${existingTest.id}`, patchBody, idToken, updateMask).then(
+            () => {}
+          ),
+      });
+    }
+    invalidateCachesAfterWrite({
+      test: cleanDoc as unknown as Test,
+      creatorUid: decoded.uid,
+      liveMonitor: true,
+    });
     broadcastLiveUpdate(updated);
 
     await logActivityToFirestore(
@@ -5616,11 +6394,13 @@ app.put('/api/tests/:id', async (req, res) => {
       idToken
     );
 
-    return res.json({ message: 'Test updated successfully', test: updated });
-  } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to update test.',
+    return res.json({
+      message: 'Test updated successfully',
+      test: updated,
+      ...(syncPending ? { syncPending: true } : {}),
     });
+  } catch (err: any) {
+    return respondWithError(res, err, 'Failed to update test.');
   }
 });
 
@@ -5631,7 +6411,8 @@ app.delete('/api/tests/:id', async (req, res) => {
 
   const { idToken, decoded } = authResult;
   const { id } = req.params;
-  const test = await findTestInFirestore(id, idToken);
+  const test = await loadTestOrRespond(res, id, idToken);
+  if (test === undefined) return;
   if (!test) {
     const tombstone = await getTestTombstone(toValidFirestoreId(id, 'test'));
     if (tombstone && tombstone.creatorUid === decoded.uid) {
@@ -5651,8 +6432,18 @@ app.delete('/api/tests/:id', async (req, res) => {
   try {
     // Clean up child submissions & live sessions before deleting parent test document
     const [subs, lives] = await Promise.all([
-      fsListCollection<TestSubmission>(`tests/${test.id}/submissions`, idToken).catch(() => []),
-      fsListCollection<LiveParticipant>(`tests/${test.id}/liveSessions`, idToken).catch(() => []),
+      fsListCollection<TestSubmission>(`tests/${test.id}/submissions`, idToken).catch(
+        (err: any) => {
+          if (isTemporarilyUnavailableError(err)) throw err;
+          return [] as TestSubmission[];
+        }
+      ),
+      fsListCollection<LiveParticipant>(`tests/${test.id}/liveSessions`, idToken).catch(
+        (err: any) => {
+          if (isTemporarilyUnavailableError(err)) throw err;
+          return [] as LiveParticipant[];
+        }
+      ),
     ]);
 
     await Promise.allSettled([
@@ -5662,6 +6453,14 @@ app.delete('/api/tests/:id', async (req, res) => {
 
     await fsDeleteDoc(`tests/${test.id}`, idToken);
     liveBroadcastCache.delete(test.id);
+    liveTestCache.delete(test.id);
+    invalidateCachesAfterWrite({
+      testId: test.id,
+      test,
+      creatorUid: decoded.uid,
+      testDeleted: true,
+      liveMonitor: true,
+    });
 
     await logActivityToFirestore(
       {
@@ -5678,9 +6477,7 @@ app.delete('/api/tests/:id', async (req, res) => {
 
     res.json({ message: 'Test and associated submissions deleted successfully', deletedId: test.id });
   } catch (err: any) {
-    res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to delete test.',
-    });
+    respondWithError(res, err, 'Failed to delete test.');
   }
 });
 
@@ -5695,11 +6492,17 @@ app.post('/api/tests/import', async (req, res) => {
   }
 
   const testDocId = toValidFirestoreId(test.slug || test.id || test.title, 'test');
-  const existing = await fsGetDoc<Test>(`tests/${testDocId}`, authResult.idToken).catch(() => null);
+  let existing: Test | null = null;
+  try {
+    existing = await fsGetDoc<Test>(`tests/${testDocId}`, authResult.idToken);
+  } catch (err: any) {
+    return respondWithError(res, err, 'Failed to import test.');
+  }
   if (existing) {
     if (existing.creatorUid !== authResult.decoded.uid) {
       return res.status(409).json({ error: 'A test with this link already exists.' });
     }
+    primeTestCache(existing);
     return res.json({ message: 'Test already exists in Firestore', test: existing });
   }
 
@@ -5716,19 +6519,40 @@ app.post('/api/tests/import', async (req, res) => {
     creatorEmail: authResult.decoded.email || test.creatorEmail,
   };
   try {
-    await fsCreateDoc('tests', testDocId, sanitizeTestDocForRules(prepared), authResult.idToken);
-    return res.json({ message: 'Test imported successfully', test: prepared });
-  } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to import test.',
+    const cleanDoc = sanitizeTestDocForRules(prepared);
+    let syncPending = false;
+    try {
+      await fsCreateDoc('tests', testDocId, cleanDoc, authResult.idToken);
+    } catch (createErr: any) {
+      if (!isTemporarilyUnavailableError(createErr)) throw createErr;
+      syncPending = true;
+      queuePendingWrite({
+        key: `test-create:${testDocId}`,
+        label: `import test ${testDocId}`,
+        testId: testDocId,
+        run: () =>
+          fsCreateDoc('tests', testDocId, cleanDoc, authResult.idToken).then(() => {}),
+      });
+    }
+    invalidateCachesAfterWrite({
+      test: cleanDoc as unknown as Test,
+      creatorUid: authResult.decoded.uid,
     });
+    return res.json({
+      message: 'Test imported successfully',
+      test: prepared,
+      ...(syncPending ? { syncPending: true } : {}),
+    });
+  } catch (err: any) {
+    return respondWithError(res, err, 'Failed to import test.');
   }
 });
 
 // 5. Public: Check if student already attempted this test (deterministic Firestore ID check + expiry check)
 app.get('/api/tests/:id/check-student', async (req, res) => {
   const { id } = req.params;
-  const test = await findTestInFirestore(id);
+  const test = await loadTestOrRespond(res, id);
+  if (test === undefined) return;
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -5758,6 +6582,14 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
   );
 
   const findByCandidateId = async (): Promise<TestSubmission | null> => {
+    for (const candidateId of candidateIds) {
+      if (hasPendingSubmission(test.id, candidateId)) {
+        return { id: candidateId, submittedAt: new Date().toISOString() } as TestSubmission;
+      }
+    }
+    // Admin SDK and REST read the same database: use one path only, never
+    // both, so a miss does not cost double reads. Quota errors propagate
+    // to a friendly 503 instead of a false "not attempted".
     if (hasFirebaseAdminCredentials()) {
       for (const candidateId of candidateIds) {
         const snap = await getConnectorFirestoreDb()
@@ -5766,20 +6598,32 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
           .collection('submissions')
           .doc(candidateId)
           .get()
-          .catch(() => null);
+          .catch((err: any) => {
+            if (isTemporarilyUnavailableError(err)) throw err;
+            return null;
+          });
         if (snap?.exists) return { ...(snap.data() as any), id: snap.id } as TestSubmission;
       }
+      return null;
     }
     for (const candidateId of candidateIds) {
       const existing = await fsGetDoc<TestSubmission>(
         `tests/${test.id}/submissions/${candidateId}`
-      ).catch(() => null);
+      ).catch((err: any) => {
+        if (isTemporarilyUnavailableError(err)) throw err;
+        return null;
+      });
       if (existing) return existing;
     }
     return null;
   };
 
-  const existing = await findByCandidateId();
+  let existing: TestSubmission | null = null;
+  try {
+    existing = await findByCandidateId();
+  } catch (err: any) {
+    return respondWithError(res, err, 'Failed to check this attempt. Please try again.');
+  }
   if (existing) {
     return res.json({
       hasAttempted: true,
@@ -5797,10 +6641,26 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
         makeParticipantSessionId(test.id, name, ''),
       ])
     );
-    const sessions = await listAllLiveSessions(test).catch(() => []);
+    let sessions: LiveParticipant[] = [];
+    try {
+      sessions = await listAllLiveSessions(test);
+    } catch (err: any) {
+      if (isTemporarilyUnavailableError(err)) {
+        return respondWithError(res, err, 'Failed to check this attempt. Please try again.');
+      }
+      sessions = [];
+    }
     for (const session of sessions.filter(sess => sessionIds.includes(sess.sessionId))) {
       if (isAttemptExpired(test, session)) {
-        const submission = await finalizeExpiredSession(test, session).catch(() => null);
+        let submission: TestSubmission | null = null;
+        try {
+          submission = await finalizeExpiredSession(test, session);
+        } catch (err: any) {
+          if (isTemporarilyUnavailableError(err)) {
+            return respondWithError(res, err, 'Failed to check this attempt. Please try again.');
+          }
+          submission = null;
+        }
         if (submission) {
           return res.json({
             hasAttempted: true,
@@ -5819,15 +6679,28 @@ app.get('/api/tests/:id/check-student', async (req, res) => {
       .collection('tests')
       .doc(test.id)
       .collection('submissions');
-    const snap = await submissionsRef
-      .where('studentName', '==', name)
-      .get()
-      .catch(async err => {
-        console.warn('Check-student name query failed, falling back to scan:', err?.message || err);
-        return submissionsRef.get().catch(() => null);
+    let snap: any = null;
+    try {
+      snap = await submissionsRef.where('studentName', '==', name).get();
+    } catch (err: any) {
+      if (isTemporarilyUnavailableError(err)) {
+        return respondWithError(res, err, 'Failed to check this attempt. Please try again.');
+      }
+      console.warn('Check-student name query failed, falling back to scan:', err?.message || err);
+      snap = await submissionsRef.get().catch((scanErr: any) => {
+        if (isTemporarilyUnavailableError(scanErr)) throw scanErr;
+        return null;
+      }).catch((scanErr: any) => {
+        if (isTemporarilyUnavailableError(scanErr)) {
+          return respondWithError(res, scanErr, 'Failed to check this attempt. Please try again.');
+        }
+        return null;
       });
-    const matches = (snap?.docs || [])
-      .map(doc => ({ ...(doc.data() as any), id: doc.id }) as TestSubmission)
+      if (res.headersSent) return;
+    }
+    const matches = dedupeSubmissions(
+      (snap?.docs || []).map((doc: any) => ({ ...(doc.data() as any), id: doc.id }) as TestSubmission)
+    )
       .filter(sub => {
         const sameName = String(sub.studentName || '').trim().toLowerCase() === normalizedName;
         const sameRoll =
@@ -5869,7 +6742,8 @@ app.get('/api/tests/:id/live', async (req, res) => {
   if (!decoded) {
     return res.status(401).json({ error: 'Sign in to view the live monitor.' });
   }
-  const test = await findTestInFirestore(id, idToken);
+  const test = await loadTestOrRespond(res, id, idToken);
+  if (test === undefined) return;
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -5877,51 +6751,73 @@ app.get('/api/tests/:id/live', async (req, res) => {
     return res.status(403).json({ error: 'Permission denied to view the live monitor for this test.' });
   }
 
-  let firestoreSessions: LiveParticipant[] = [];
-  let submissions: TestSubmission[] = [];
-  // Lazy deadline finalization: expired attempts auto-submit on read, so the
-  // monitor never shows them in-progress even after the backend slept.
-  firestoreSessions = await listAllLiveSessions(test, idToken).catch(() => []);
-  await finalizeExpiredSessions(test, firestoreSessions).catch(() => []);
-  firestoreSessions = await listAllLiveSessions(test, idToken).catch(() => firestoreSessions);
-  if (idToken) {
-    try {
-      submissions = await fsListCollection<TestSubmission>(
-        `tests/${test.id}/submissions`,
-        idToken
+  try {
+    // The teacher monitor polls this every few seconds and each uncached
+    // poll re-read the test, all live sessions and all submissions. Serve a
+    // 12s cached payload per test (SSE still pushes instant updates);
+    // student progress/submit traffic deliberately does not bust it.
+    const payload = await liveMonitorCache.load(test.id, LIVE_MONITOR_CACHE_TTL_MS, async () => {
+      let submissions: TestSubmission[] = [];
+      // Lazy deadline finalization: expired attempts auto-submit on read, so
+      // the monitor never shows them in-progress even after the backend slept.
+      let firestoreSessions = await listAllLiveSessions(test, idToken);
+      const finalized = await finalizeExpiredSessions(test, firestoreSessions).catch(
+        (err: any) => {
+          if (isTemporarilyUnavailableError(err)) throw err;
+          return [] as TestSubmission[];
+        }
       );
-    } catch {
-      // Unauthorized or offline -> fallback cleanly to ephemeral cache
-    }
-  }
-  if (idToken && submissions.length === 0 && hasFirebaseAdminCredentials()) {
-    try {
-      const snap = await getConnectorFirestoreDb()
-        .collection('tests')
-        .doc(test.id)
-        .collection('submissions')
-        .get();
-      submissions = snap.docs.map(d => ({ ...(d.data() as any), id: d.id }));
-    } catch {}
-  }
+      if (finalized.length > 0) {
+        firestoreSessions = await listAllLiveSessions(test, idToken).catch(
+          () => firestoreSessions
+        );
+      }
+      if (idToken) {
+        try {
+          submissions = await fsListCollection<TestSubmission>(
+            `tests/${test.id}/submissions`,
+            idToken
+          );
+        } catch (err: any) {
+          if (isTemporarilyUnavailableError(err)) throw err;
+          // Unauthorized or offline -> fallback cleanly to ephemeral cache
+        }
+      }
+      if (idToken && submissions.length === 0 && hasFirebaseAdminCredentials()) {
+        try {
+          const snap = await getConnectorFirestoreDb()
+            .collection('tests')
+            .doc(test.id)
+            .collection('submissions')
+            .get();
+          submissions = snap.docs.map(d => ({ ...(d.data() as any), id: d.id }));
+        } catch (err: any) {
+          if (isTemporarilyUnavailableError(err)) throw err;
+        }
+      }
 
-  const deletedSubmissions = await listSubmissionTombstones(test.id);
-  const participants = mergeRankedLiveSnapshot(
-    test,
-    firestoreSessions,
-    submissions,
-    deletedSubmissions
-  );
-  res.json({
-    testId: test.id,
-    title: test.title,
-    questionCount: (test.questions || []).length,
-    enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
-    expiresAt: test.expiresAt || null,
-    expired: isTestExpired(test),
-    participants: participants.map(withoutSavedAnswers),
-    deletedSubmissions,
-  });
+      const deletedSubmissions = await listSubmissionTombstones(test.id);
+      const participants = mergeRankedLiveSnapshot(
+        test,
+        firestoreSessions,
+        submissions,
+        deletedSubmissions
+      );
+      return {
+        testId: test.id,
+        title: test.title,
+        questionCount: (test.questions || []).length,
+        enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+        expiresAt: test.expiresAt || null,
+        expired: isTestExpired(test),
+        participants: participants.map(withoutSavedAnswers),
+        deletedSubmissions,
+      };
+    });
+    res.json(payload);
+  } catch (err: any) {
+    respondWithError(res, err, 'Failed to load the live monitor.');
+  }
 });
 
 app.get('/api/tests/:id/live/stream', async (req, res) => {
@@ -5933,7 +6829,8 @@ app.get('/api/tests/:id/live/stream', async (req, res) => {
   if (!streamDecoded) {
     return res.status(401).json({ error: 'Sign in to view the live monitor.' });
   }
-  const test = await findTestInFirestore(id, streamToken);
+  const test = await loadTestOrRespond(res, id, streamToken);
+  if (test === undefined) return;
   if (test && test.creatorUid !== streamDecoded.uid) {
     return res.status(403).json({ error: 'Permission denied to view the live monitor for this test.' });
   }
@@ -5955,7 +6852,7 @@ app.get('/api/tests/:id/live/stream', async (req, res) => {
     const deletedSubmissions = await listSubmissionTombstones(test.id);
     await finalizeExpiredSessions(
       test,
-      await listAllLiveSessions(test).catch(() => [])
+      await listAllLiveSessions(test).catch(() => [] as LiveParticipant[])
     ).catch(() => []);
     const participants = (liveBroadcastCache.get(test.id) || [])
       .filter(participant => !isTombstonedParticipant(participant, deletedSubmissions, test.id))
@@ -5990,7 +6887,8 @@ app.get('/api/tests/:id/live/stream', async (req, res) => {
 
 app.post('/api/tests/:id/live/join', async (req, res) => {
   const { id } = req.params;
-  const test = await findTestInFirestore(id);
+  const test = await loadTestOrRespond(res, id);
+  if (test === undefined) return;
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
@@ -6023,17 +6921,23 @@ app.post('/api/tests/:id/live/join', async (req, res) => {
   const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
   const nowIso = new Date().toISOString();
 
-  const existingFs = await fsGetDoc<LiveParticipant>(
-    `tests/${test.id}/liveSessions/${sessionId}`
-  ).catch(() => null);
+  // In-memory session first: this process is the writer, so its copy is at
+  // least as fresh as Firestore. Only a cold cache (restart) reads Firestore.
   const existingCached = (liveBroadcastCache.get(test.id) || []).find(
     p => p.sessionId === sessionId
   );
-  const prev = existingFs || existingCached;
+  const existingFs = existingCached
+    ? null
+    : await fsGetDoc<LiveParticipant>(
+        `tests/${test.id}/liveSessions/${sessionId}`
+      ).catch(() => null);
+  const prev = existingCached || existingFs;
 
   if (prev && (prev.status === 'submitted' || isAttemptExpired(test, prev))) {
     const submission =
-      prev.status === 'submitted' ? null : await finalizeExpiredSession(test, prev);
+      prev.status === 'submitted'
+        ? null
+        : await finalizeExpiredSession(test, prev).catch(() => null);
     const submittedSession =
       (liveBroadcastCache.get(test.id) || []).find(p => p.sessionId === sessionId) ||
       { ...prev, status: 'submitted' as const, submittedAt: submission?.submittedAt || nowIso };
@@ -6085,9 +6989,7 @@ app.post('/api/tests/:id/live/join', async (req, res) => {
   const ranked = upsertEphemeralLiveSession(test, session);
   const updated = ranked.find(p => p.sessionId === sessionId) || session;
 
-  persistLiveSessionToFirestore(test, updated).catch(err =>
-    console.warn('Live join Firestore persist warning:', err?.message || err)
-  );
+  persistLiveSessionThrottled(test, updated, true);
   broadcastLiveUpdate(test);
 
   return res.json({
@@ -6100,7 +7002,8 @@ app.post('/api/tests/:id/live/join', async (req, res) => {
 
 app.post('/api/tests/:id/live/progress', async (req, res) => {
   const { id } = req.params;
-  const test = await findTestInFirestore(id);
+  const test = await loadTestOrRespond(res, id);
+  if (test === undefined) return;
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -6113,17 +7016,23 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
 
   const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
   const nowIso = new Date().toISOString();
-  const existingFs = await fsGetDoc<LiveParticipant>(
-    `tests/${test.id}/liveSessions/${sessionId}`
-  ).catch(() => null);
+  // In-memory session first: this process is the writer, so its copy is at
+  // least as fresh as Firestore. Only a cold cache (restart) reads Firestore.
   const existingCached = (liveBroadcastCache.get(test.id) || []).find(
     p => p.sessionId === sessionId
   );
-  const prev = existingFs || existingCached;
+  const existingFs = existingCached
+    ? null
+    : await fsGetDoc<LiveParticipant>(
+        `tests/${test.id}/liveSessions/${sessionId}`
+      ).catch(() => null);
+  const prev = existingCached || existingFs;
 
   if (prev && (prev.status === 'submitted' || isAttemptExpired(test, prev))) {
     const submission =
-      prev.status === 'submitted' ? null : await finalizeExpiredSession(test, prev);
+      prev.status === 'submitted'
+        ? null
+        : await finalizeExpiredSession(test, prev).catch(() => null);
     const submittedSession =
       (liveBroadcastCache.get(test.id) || []).find(p => p.sessionId === sessionId) ||
       { ...prev, status: 'submitted' as const, submittedAt: submission?.submittedAt || nowIso };
@@ -6245,9 +7154,7 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
   const ranked = upsertEphemeralLiveSession(test, session);
   const updated = ranked.find(p => p.sessionId === sessionId) || session;
 
-  persistLiveSessionToFirestore(test, updated).catch(err =>
-    console.warn('Live progress Firestore persist warning:', err?.message || err)
-  );
+  persistLiveSessionThrottled(test, updated);
   broadcastLiveUpdate(test);
 
   return res.json({
@@ -6260,7 +7167,8 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
 
 app.post('/api/tests/:id/live/tab-switch', async (req, res) => {
   const { id } = req.params;
-  const test = await findTestInFirestore(id);
+  const test = await loadTestOrRespond(res, id);
+  if (test === undefined) return;
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -6273,13 +7181,17 @@ app.post('/api/tests/:id/live/tab-switch', async (req, res) => {
 
   const sessionId = makeParticipantSessionId(test.id, studentName, studentIdentifier);
   const nowIso = new Date().toISOString();
-  const existingFs = await fsGetDoc<LiveParticipant>(
-    `tests/${test.id}/liveSessions/${sessionId}`
-  ).catch(() => null);
+  // In-memory session first: this process is the writer, so its copy is at
+  // least as fresh as Firestore. Only a cold cache (restart) reads Firestore.
   const existingCached = (liveBroadcastCache.get(test.id) || []).find(
     p => p.sessionId === sessionId
   );
-  const prev = existingFs || existingCached;
+  const existingFs = existingCached
+    ? null
+    : await fsGetDoc<LiveParticipant>(
+        `tests/${test.id}/liveSessions/${sessionId}`
+      ).catch(() => null);
+  const prev = existingCached || existingFs;
 
   let session: LiveParticipant;
   if (!prev) {
@@ -6324,9 +7236,7 @@ app.post('/api/tests/:id/live/tab-switch', async (req, res) => {
   }
 
   upsertEphemeralLiveSession(test, session);
-  persistLiveSessionToFirestore(test, session).catch(err =>
-    console.warn('Live tab-switch Firestore persist warning:', err?.message || err)
-  );
+  persistLiveSessionThrottled(test, session, true);
   broadcastLiveUpdate(test);
 
   return res.json({
@@ -6390,6 +7300,12 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
 
   // Enforce single attempt in Firestore before AI grading (only
   // when the teacher turned one-attempt on; default on for old tests)
+  if (opts.oneAttempt && hasPendingSubmission(test.id, deterministicId)) {
+    throw Object.assign(
+      new Error('You have already submitted this test. Each individual can only perform this test once.'),
+      { status: 409, priorSubmissionId: deterministicId }
+    );
+  }
   const existingPrior = opts.oneAttempt ? await fsGetDoc<TestSubmission>(
     `tests/${test.id}/submissions/${deterministicId}`
   ).catch(() => null) : null;
@@ -6564,18 +7480,9 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
     }
   }
 
-  const maxScore = test.totalMarks || 1;
-  totalScore = Math.max(0, totalScore);
-  const percentage = Math.round((totalScore / maxScore) * 100);
-  let grade = 'F';
-  if (percentage >= 90) grade = 'A+';
-  else if (percentage >= 80) grade = 'A';
-  else if (percentage >= 70) grade = 'B';
-  else if (percentage >= 60) grade = 'C';
-  else if (percentage >= 50) grade = 'D';
-
-  const passed = percentage >= opts.passMark;
-  const roundedScore = Math.round(totalScore * 10) / 10;
+  const summary = computeScoreSummary(totalScore, test.totalMarks || 1, opts.passMark);
+  const { percentage, grade, passed } = summary;
+  const roundedScore = summary.totalScore;
 
   const heur = inferGenderHeuristic(cleanStudentName);
   const resolvedGender: StudentGender =
@@ -6601,13 +7508,15 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
   });
 
   const liveSessionId = makeParticipantSessionId(test.id, cleanStudentName, cleanStudentRoll);
-  const existingLive = await fsGetDoc<LiveParticipant>(
-    `tests/${test.id}/liveSessions/${liveSessionId}`
-  ).catch(() => null);
   const cachedLive = (liveBroadcastCache.get(test.id) || []).find(
     p => p.sessionId === liveSessionId
   );
-  const matchedLive = existingLive || cachedLive;
+  const existingLive = cachedLive
+    ? null
+    : await fsGetDoc<LiveParticipant>(
+        `tests/${test.id}/liveSessions/${liveSessionId}`
+      ).catch(() => null);
+  const matchedLive = cachedLive || existingLive;
 
   const finalTabSwitches = Math.max(
     Number(tabSwitchCount) || 0,
@@ -6615,9 +7524,7 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
   );
 
   const submittedAt = new Date().toISOString();
-  const pendingReviewEvaluations = evaluations.filter(ev => ev.status === 'under_review');
-  const pendingReviewCount = pendingReviewEvaluations.length;
-  const pendingReviewMarks = pendingReviewEvaluations.reduce((sum, ev) => sum + ev.maxMarks, 0);
+  const { pendingReviewCount, pendingReviewMarks } = pendingReviewStats(evaluations);
   const submission: TestSubmission = {
     id: deterministicId,
     testId: test.id,
@@ -6645,26 +7552,43 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
     evaluations,
   };
 
+  const cleanSubDoc = sanitizeSubmissionDocForRules(
+    submission,
+    test.id,
+    deterministicId,
+    test.creatorUid
+  );
   try {
-    const cleanSubDoc = sanitizeSubmissionDocForRules(
-      submission,
-      test.id,
-      deterministicId,
-      test.creatorUid
-    );
     await createSubmissionDoc(test.id, deterministicId, cleanSubDoc);
-    void notifyTeacherReviewNeeded(test, submission).catch(err => {
-      console.warn('Teacher review notification failed:', err?.message || err);
-    });
   } catch (err: any) {
     if (err instanceof FirestoreHttpError && err.status === 409) {
       throw Object.assign(new Error('You have already submitted this test. Each individual can only perform this test once.'), { status: 409, priorSubmissionId: deterministicId });
     }
-    console.warn('Submission save Firestore error:', err?.message || err);
-    throw Object.assign(new Error(err?.message || 'Failed to save graded submission.'), {
-      status: err instanceof FirestoreHttpError ? err.status : 500,
+    if (!isTemporarilyUnavailableError(err)) {
+      console.warn('Submission save Firestore error:', err?.message || err);
+      throw Object.assign(new Error('Failed to save graded submission.'), {
+        status: err instanceof FirestoreHttpError ? err.status : 500,
+      });
+    }
+    // Firestore quota window: the student's submit still succeeds. The
+    // graded submission is queued and retried until it lands; the teacher
+    // submissions list shows it from the queue meanwhile.
+    console.warn('Submission queued for retry (Firestore unavailable):', err?.message || err);
+    (submission as any).syncPending = true;
+    queuePendingWrite({
+      key: `submission:${test.id}:${deterministicId}`,
+      label: `submission ${deterministicId} for test ${test.id}`,
+      testId: test.id,
+      submission,
+      run: () => createSubmissionDoc(test.id, deterministicId, cleanSubDoc),
+      onDone: () =>
+        invalidateCachesAfterWrite({ testId: test.id, creatorUid: test.creatorUid }),
     });
   }
+  invalidateCachesAfterWrite({ testId: test.id, creatorUid: test.creatorUid });
+  void notifyTeacherReviewNeeded(test, submission).catch(err => {
+    console.warn('Teacher review notification failed:', err?.message || err);
+  });
 
   const finalLive: LiveParticipant = {
     sessionId: liveSessionId,
@@ -6696,9 +7620,7 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
   };
 
   upsertEphemeralLiveSession(test, finalLive);
-  persistLiveSessionToFirestore(test, finalLive).catch(err =>
-    console.warn('Post-submit live session update warning:', err?.message || err)
-  );
+  persistLiveSessionThrottled(test, finalLive, true);
   broadcastLiveUpdate(test);
 
   logActivityToFirestore({
@@ -6723,9 +7645,10 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
 }
 
 
-app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000), async (req, res) => {
+app.post('/api/tests/:id/submit', async (req, res) => {
   const { id } = req.params;
-  const test = await findTestInFirestore(id);
+  const test = await loadTestOrRespond(res, id);
+  if (test === undefined) return;
 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
@@ -6764,8 +7687,7 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
       submission: outSubmission,
     });
   } catch (err: any) {
-    res.status(err?.status || 500).json({
-      error: err?.message || 'Failed to save graded submission.',
+    respondWithError(res, err, 'Failed to save graded submission.', {
       ...(err?.priorSubmissionId ? { priorSubmissionId: err.priorSubmissionId } : {}),
     });
   }
@@ -6777,7 +7699,8 @@ app.get('/api/tests/:id/submissions', async (req, res) => {
   if (!authResult) return;
 
   const { id } = req.params;
-  const test = await findTestInFirestore(id, authResult.idToken);
+  const test = await loadTestOrRespond(res, id, authResult.idToken);
+  if (test === undefined) return;
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -6786,20 +7709,37 @@ app.get('/api/tests/:id/submissions', async (req, res) => {
   }
 
   try {
-    await finalizeExpiredSessions(
-      test,
-      await listAllLiveSessions(test, authResult.idToken).catch(() => [])
-    ).catch(() => []);
-    const subs = await fsListCollection<TestSubmission>(
-      `tests/${test.id}/submissions`,
-      authResult.idToken
+    // Dashboard hydration re-reads every submission of every test. Cache
+    // per test+teacher for 2 minutes; submit/review/delete invalidate at once.
+    // Deadline finalization still runs on every cache refresh.
+    const payload = await submissionsListCache.load(
+      `${test.id}:${authResult.decoded.uid}`,
+      SUBMISSIONS_CACHE_TTL_MS,
+      async () => {
+        const sessions = await listAllLiveSessions(test, authResult.idToken).catch(
+          (err: any) => {
+            if (isTemporarilyUnavailableError(err)) throw err;
+            return [] as LiveParticipant[];
+          }
+        );
+        await finalizeExpiredSessions(test, sessions).catch((err: any) => {
+          if (isTemporarilyUnavailableError(err)) throw err;
+          return [] as TestSubmission[];
+        });
+        const subs = dedupeSubmissions([
+          ...(await fsListCollection<TestSubmission>(
+            `tests/${test.id}/submissions`,
+            authResult.idToken
+          )),
+          ...pendingSubmissionsForTest(test.id),
+        ]);
+        const deletedSubmissions = await listSubmissionTombstones(test.id);
+        return { submissions: rankSubmissionsList(subs), deletedSubmissions };
+      }
     );
-    const deletedSubmissions = await listSubmissionTombstones(test.id);
-    res.json({ submissions: rankSubmissionsList(subs), deletedSubmissions });
+    res.json(payload);
   } catch (err: any) {
-    res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to load submissions.',
-    });
+    respondWithError(res, err, 'Failed to load submissions.');
   }
 });
 
@@ -6817,7 +7757,8 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
     return res.status(400).json({ error: 'Question, marks, and explanation are required.' });
   }
 
-  const test = await findTestInFirestore(id, authResult.idToken);
+  const test = await loadTestOrRespond(res, id, authResult.idToken);
+  if (test === undefined) return;
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
@@ -6843,7 +7784,14 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
         ].filter(Boolean)
       )
     );
-    if (hasFirebaseAdminCredentials()) {
+    const queuedSubmission = pendingSubmissionsForTest(test.id).find(sub =>
+      candidateSubmissionIds.includes(sub.id)
+    );
+    if (queuedSubmission) {
+      submission = queuedSubmission;
+      resolvedSubmissionId = queuedSubmission.id;
+    }
+    if (!submission && hasFirebaseAdminCredentials()) {
       for (const candidateId of candidateSubmissionIds) {
         const snap = await getConnectorFirestoreDb()
           .collection('tests')
@@ -6858,12 +7806,15 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
         }
       }
     }
-    if (!submission) {
+    if (!submission && !hasFirebaseAdminCredentials()) {
       for (const candidateId of candidateSubmissionIds) {
         const direct = await fsGetDoc<TestSubmission>(
           `tests/${test.id}/submissions/${candidateId}`,
           authResult.idToken
-        ).catch(() => null);
+        ).catch((err: any) => {
+          if (isTemporarilyUnavailableError(err)) throw err;
+          return null;
+        });
         if (direct) {
           submission = direct;
           resolvedSubmissionId = candidateId;
@@ -6884,7 +7835,10 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
           .doc(test.id)
           .collection('submissions')
           .get()
-          .catch(() => null);
+          .catch((err: any) => {
+            if (isTemporarilyUnavailableError(err)) throw err;
+            return null;
+          });
         const matchedDoc = allSnap?.docs.find(docSnap => {
           const data = docSnap.data() as any;
           return (
@@ -6897,11 +7851,14 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
           resolvedSubmissionId = matchedDoc.id;
         }
       }
-      if (!submission) {
+      if (!submission && !hasFirebaseAdminCredentials()) {
         const listed = await fsListCollection<TestSubmission>(
           `tests/${test.id}/submissions`,
           authResult.idToken
-        ).catch(() => [] as TestSubmission[]);
+        ).catch((err: any) => {
+          if (isTemporarilyUnavailableError(err)) throw err;
+          return [] as TestSubmission[];
+        });
         const matched = listed.find(
           item => normalizeSubmissionId(item.id || '') === targetSubmissionId
         );
@@ -6961,18 +7918,15 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
       },
     };
 
-    const totalScore = Math.round(evaluations.reduce((sum, ev) => sum + (Number(ev.marksAwarded) || 0), 0) * 10) / 10;
-    const maxScore = Number(submission.maxScore) || test.totalMarks || evaluations.reduce((sum, ev) => sum + ev.maxMarks, 0);
-    const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
-    let grade = 'F';
-    if (percentage >= 90) grade = 'A+';
-    else if (percentage >= 80) grade = 'A';
-    else if (percentage >= 70) grade = 'B';
-    else if (percentage >= 60) grade = 'C';
-    else if (percentage >= 50) grade = 'D';
-    const pendingReviewEvaluations = evaluations.filter(ev => ev.status === 'under_review');
-    const pendingReviewCount = pendingReviewEvaluations.length;
-    const pendingReviewMarks = pendingReviewEvaluations.reduce((sum, ev) => sum + ev.maxMarks, 0);
+    const summary = computeScoreSummary(
+      evaluations.reduce((sum, ev) => sum + (Number(ev.marksAwarded) || 0), 0),
+      Number(submission.maxScore) ||
+        test.totalMarks ||
+        evaluations.reduce((sum, ev) => sum + ev.maxMarks, 0),
+      testOptionsOf(test).passMark
+    );
+    const { totalScore, maxScore, percentage, grade, passed } = summary;
+    const { pendingReviewCount, pendingReviewMarks } = pendingReviewStats(evaluations);
     const competitionScore = computeCompetitionScore({
       questions: test.questions || [],
       evaluations,
@@ -6991,7 +7945,7 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
       maxScore,
       percentage,
       grade,
-      passed: percentage >= 50,
+      passed,
       reviewStatus: pendingReviewCount > 0 ? 'provisional' : 'final',
       pendingReviewCount,
       pendingReviewMarks,
@@ -7005,17 +7959,48 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
       resolvedSubmissionId,
       test.creatorUid
     );
-    if (hasFirebaseAdminCredentials()) {
-      await getConnectorFirestoreDb()
-        .collection('tests')
-        .doc(test.id)
-        .collection('submissions')
-        .doc(resolvedSubmissionId)
-        .set(cleanSubDoc);
-    } else {
-      await fsPatchDoc(`tests/${test.id}/submissions/${resolvedSubmissionId}`, cleanSubDoc, authResult.idToken);
+    const writeReviewedSubmission = async (): Promise<void> => {
+      if (hasFirebaseAdminCredentials()) {
+        await getConnectorFirestoreDb()
+          .collection('tests')
+          .doc(test.id)
+          .collection('submissions')
+          .doc(resolvedSubmissionId)
+          .set(cleanSubDoc);
+      } else {
+        await fsPatchDoc(
+          `tests/${test.id}/submissions/${resolvedSubmissionId}`,
+          cleanSubDoc,
+          authResult.idToken
+        );
+      }
+    };
+    let reviewSyncPending = false;
+    try {
+      await writeReviewedSubmission();
+    } catch (writeErr: any) {
+      if (!isTemporarilyUnavailableError(writeErr)) throw writeErr;
+      reviewSyncPending = true;
+      queuePendingWrite({
+        key: `submission-review:${test.id}:${resolvedSubmissionId}`,
+        label: `teacher review ${resolvedSubmissionId} for test ${test.id}`,
+        testId: test.id,
+        submission: updatedSubmission,
+        run: writeReviewedSubmission,
+        onDone: () =>
+          invalidateCachesAfterWrite({
+            testId: test.id,
+            creatorUid: test.creatorUid,
+            liveMonitor: true,
+          }),
+      });
     }
 
+    invalidateCachesAfterWrite({
+      testId: test.id,
+      creatorUid: test.creatorUid,
+      liveMonitor: true,
+    });
     logActivityToFirestore({
       type: 'submission_received',
       title: `Teacher Review Completed: ${updatedSubmission.studentName}`,
@@ -7028,11 +8013,12 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
       grade: updatedSubmission.grade,
     }).catch(() => {});
 
-    return res.json({ submission: updatedSubmission });
-  } catch (err: any) {
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to save teacher review.',
+    return res.json({
+      submission: updatedSubmission,
+      ...(reviewSyncPending ? { syncPending: true } : {}),
     });
+  } catch (err: any) {
+    return respondWithError(res, err, 'Failed to save teacher review.');
   }
 });
 
@@ -7061,6 +8047,7 @@ async function regradeSubmissionFromAnswers(
     });
   }
 
+  const opts = testOptionsOf(test);
   const evaluations: QuestionEvaluation[] = [];
   let totalScore = 0;
   for (const question of test.questions || []) {
@@ -7095,14 +8082,25 @@ async function regradeSubmissionFromAnswers(
         if (correctSelected === correctIds.length && incorrectSelected === 0) {
           marksAwarded = question.marks;
           status = 'correct';
-        } else if (
-          correctSelected > 0 &&
-          incorrectSelected <= 1 &&
-          question.partialMarkingRule === 'half'
-        ) {
-          marksAwarded = Math.round(question.marks * 0.5 * 10) / 10;
-          status = 'partial';
+        } else if (correctSelected > 0) {
+          const rule = question.partialMarkingRule || opts.partialRule;
+          if (rule === 'proportional') {
+            const frac = Math.max(
+              0,
+              (correctSelected - incorrectSelected) / correctIds.length
+            );
+            if (frac > 0) {
+              marksAwarded = Math.round(question.marks * frac * 10) / 10;
+              status = 'partial';
+            }
+          } else if (rule === 'half' && incorrectSelected <= 1) {
+            marksAwarded = Math.round(question.marks * 0.5 * 10) / 10;
+            status = 'partial';
+          }
         }
+      }
+      if (opts.negativeMark > 0 && status === 'wrong' && selectedIds.length > 0) {
+        marksAwarded = -Math.min(question.marks, opts.negativeMark * selectedIds.length);
       }
       totalScore += marksAwarded;
       evaluations.push({
@@ -7119,7 +8117,15 @@ async function regradeSubmissionFromAnswers(
     } else if (question.type === 'true_false') {
       const selectedBool = studentAns?.selectedBoolean;
       const correctBool = question.correctBoolean;
-      const marksAwarded = selectedBool === correctBool ? question.marks : 0;
+      let marksAwarded = selectedBool === correctBool ? question.marks : 0;
+      const tfStatus: 'correct' | 'wrong' = marksAwarded > 0 ? 'correct' : 'wrong';
+      if (
+        opts.negativeMark > 0 &&
+        tfStatus === 'wrong' &&
+        (selectedBool === true || selectedBool === false)
+      ) {
+        marksAwarded = -Math.min(question.marks, opts.negativeMark);
+      }
       totalScore += marksAwarded;
       evaluations.push({
         questionId: question.id,
@@ -7127,7 +8133,7 @@ async function regradeSubmissionFromAnswers(
         questionText: question.questionText,
         marksAwarded,
         maxMarks: question.marks,
-        status: marksAwarded > 0 ? 'correct' : 'wrong',
+        status: tfStatus,
         studentAnswerDisplay:
           selectedBool === true ? 'True' : selectedBool === false ? 'False' : 'No answer',
         correctAnswerDisplay: correctBool === true ? 'True' : 'False',
@@ -7164,16 +8170,15 @@ async function regradeSubmissionFromAnswers(
     }
   }
 
-  const maxScore = test.totalMarks || evaluations.reduce((sum, ev) => sum + ev.maxMarks, 0) || 1;
-  const roundedScore = Math.round(totalScore * 10) / 10;
-  const percentage = Math.round((roundedScore / maxScore) * 100);
-  let grade = 'F';
-  if (percentage >= 90) grade = 'A+';
-  else if (percentage >= 80) grade = 'A';
-  else if (percentage >= 70) grade = 'B';
-  else if (percentage >= 60) grade = 'C';
-  else if (percentage >= 50) grade = 'D';
-  const pendingReviewEvaluations = evaluations.filter(ev => ev.status === 'under_review');
+  const summary = computeScoreSummary(
+    totalScore,
+    test.totalMarks || evaluations.reduce((sum, ev) => sum + ev.maxMarks, 0) || 1,
+    testOptionsOf(test).passMark
+  );
+  const maxScore = summary.maxScore;
+  const roundedScore = summary.totalScore;
+  const { percentage, grade, passed } = summary;
+  const { pendingReviewCount, pendingReviewMarks } = pendingReviewStats(evaluations);
   const safeAnswerTimes: Record<string, number> =
     submission.questionAnswerTimes && typeof submission.questionAnswerTimes === 'object'
       ? submission.questionAnswerTimes
@@ -7198,10 +8203,10 @@ async function regradeSubmissionFromAnswers(
     maxScore,
     percentage,
     grade,
-    passed: percentage >= 50,
-    reviewStatus: pendingReviewEvaluations.length > 0 ? 'provisional' : 'final',
-    pendingReviewCount: pendingReviewEvaluations.length,
-    pendingReviewMarks: pendingReviewEvaluations.reduce((sum, ev) => sum + ev.maxMarks, 0),
+    passed,
+    reviewStatus: pendingReviewCount > 0 ? 'provisional' : 'final',
+    pendingReviewCount,
+    pendingReviewMarks,
     competitionScore,
     evaluations,
   };
@@ -7214,7 +8219,11 @@ app.post('/api/submissions/sync', async (req, res) => {
     return res.status(400).json({ error: 'Invalid submission payload' });
   }
 
-  const matchedTest = await findTestInFirestore(testId || submission.testId || submission.testTitle || '');
+  const matchedTest = await loadTestOrRespond(
+    res,
+    testId || submission.testId || submission.testTitle || ''
+  );
+  if (matchedTest === undefined) return;
   if (!matchedTest) {
     return res.status(404).json({ error: 'Parent test not found in Firestore' });
   }
@@ -7272,9 +8281,17 @@ app.post('/api/submissions/sync', async (req, res) => {
 
   const rawAnswers = answers || (submission as any).answers;
   if (!rawAnswers) {
-    const existing = await fsGetDoc<TestSubmission>(
-      `tests/${matchedTest.id}/submissions/${deterministicId}`
-    ).catch(() => null);
+    if (hasPendingSubmission(matchedTest.id, deterministicId)) {
+      return res.json({ success: true, alreadyExists: true, syncedId: deterministicId, syncPending: true });
+    }
+    let existing: TestSubmission | null = null;
+    try {
+      existing = await fsGetDoc<TestSubmission>(
+        `tests/${matchedTest.id}/submissions/${deterministicId}`
+      );
+    } catch (err: any) {
+      return respondWithError(res, err, 'Failed to sync submission.');
+    }
     if (existing) {
       return res.json({ success: true, alreadyExists: true, syncedId: deterministicId });
     }
@@ -7296,7 +8313,32 @@ app.post('/api/submissions/sync', async (req, res) => {
       deterministicId,
       matchedTest.creatorUid
     );
-    await createSubmissionDoc(matchedTest.id, deterministicId, cleanSubDoc);
+    try {
+      await createSubmissionDoc(matchedTest.id, deterministicId, cleanSubDoc);
+    } catch (createErr: any) {
+      if (!isTemporarilyUnavailableError(createErr)) throw createErr;
+      queuePendingWrite({
+        key: `submission:${matchedTest.id}:${deterministicId}`,
+        label: `synced submission ${deterministicId} for test ${matchedTest.id}`,
+        testId: matchedTest.id,
+        submission: verifiedSubmission,
+        run: () => createSubmissionDoc(matchedTest.id, deterministicId, cleanSubDoc),
+        onDone: () =>
+          invalidateCachesAfterWrite({
+            testId: matchedTest.id,
+            creatorUid: matchedTest.creatorUid,
+          }),
+      });
+      invalidateCachesAfterWrite({
+        testId: matchedTest.id,
+        creatorUid: matchedTest.creatorUid,
+      });
+      return res.json({ success: true, syncedId: deterministicId, syncPending: true });
+    }
+    invalidateCachesAfterWrite({
+      testId: matchedTest.id,
+      creatorUid: matchedTest.creatorUid,
+    });
     void notifyTeacherReviewNeeded(matchedTest, verifiedSubmission).catch(err => {
       console.warn('Teacher review notification failed:', err?.message || err);
     });
@@ -7305,9 +8347,7 @@ app.post('/api/submissions/sync', async (req, res) => {
     if (err instanceof FirestoreHttpError && err.status === 409) {
       return res.json({ success: true, alreadyExists: true, syncedId: deterministicId });
     }
-    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
-      error: err?.message || 'Failed to sync submission.',
-    });
+    return respondWithError(res, err, 'Failed to sync submission.');
   }
 });
 
@@ -7322,7 +8362,8 @@ app.get('/api/submissions/:submissionId', async (req, res) => {
   }
 
   if (queryTestId) {
-    const ownerTest = await findTestInFirestore(queryTestId, reportToken);
+    const ownerTest = await loadTestOrRespond(res, queryTestId, reportToken);
+    if (ownerTest === undefined) return;
     if (!ownerTest || ownerTest.creatorUid !== reportDecoded.uid) {
       return res.status(403).json({ error: 'Permission denied to view this submission.' });
     }
@@ -7337,27 +8378,44 @@ app.get('/api/submissions/:submissionId', async (req, res) => {
           submissionId.replace(/_/g, '-'),
         ].filter(Boolean))
       );
-      if (hasFirebaseAdminCredentials()) {
-        for (const candidateId of candidateIds) {
-          const snap = await getConnectorFirestoreDb()
-            .collection('tests')
-            .doc(testDocId)
-            .collection('submissions')
-            .doc(candidateId)
-            .get()
-            .catch(() => null);
-          if (snap?.exists) {
-            return res.json({ submission: { ...(snap.data() as any), id: snap.id } });
+      const queued = pendingSubmissionsForTest(ownerTest.id).find(sub =>
+        candidateIds.includes(sub.id)
+      );
+      if (queued) {
+        return res.json({ submission: queued });
+      }
+      try {
+        if (hasFirebaseAdminCredentials()) {
+          for (const candidateId of candidateIds) {
+            const snap = await getConnectorFirestoreDb()
+              .collection('tests')
+              .doc(testDocId)
+              .collection('submissions')
+              .doc(candidateId)
+              .get()
+              .catch((err: any) => {
+                if (isTemporarilyUnavailableError(err)) throw err;
+                return null;
+              });
+            if (snap?.exists) {
+              return res.json({ submission: { ...(snap.data() as any), id: snap.id } });
+            }
+          }
+        } else {
+          for (const candidateId of candidateIds) {
+            const direct = await fsGetDoc<TestSubmission>(
+              `tests/${testDocId}/submissions/${candidateId}`
+            ).catch((err: any) => {
+              if (isTemporarilyUnavailableError(err)) throw err;
+              return null;
+            });
+            if (direct) {
+              return res.json({ submission: direct });
+            }
           }
         }
-      }
-      for (const candidateId of candidateIds) {
-        const direct = await fsGetDoc<TestSubmission>(
-          `tests/${testDocId}/submissions/${candidateId}`
-        ).catch(() => null);
-        if (direct) {
-          return res.json({ submission: direct });
-        }
+      } catch (err: any) {
+        return respondWithError(res, err, 'Failed to load this submission.');
       }
     }
   }
@@ -7367,25 +8425,41 @@ app.get('/api/submissions/:submissionId', async (req, res) => {
   if (idToken) {
     const decoded = await verifyFirebaseToken(idToken);
     if (decoded) {
-      const tests = await fsRunQuery<Test>(
-        {
-          from: [{ collectionId: 'tests' }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'creatorUid' },
-              op: 'EQUAL',
-              value: { stringValue: decoded.uid },
+      let tests: Test[] = [];
+      try {
+        tests = dedupeById(
+          await fsRunQuery<Test>(
+            {
+              from: [{ collectionId: 'tests' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'creatorUid' },
+                  op: 'EQUAL',
+                  value: { stringValue: decoded.uid },
+                },
+              },
             },
-          },
-        },
-        idToken
-      ).catch(() => [] as Test[]);
+            idToken
+          ),
+          t => t.id
+        );
+      } catch (err: any) {
+        return respondWithError(res, err, 'Failed to load this submission.');
+      }
 
       for (const t of tests) {
-        const sub = await fsGetDoc<TestSubmission>(
-          `tests/${t.id}/submissions/${toValidFirestoreId(submissionId, '')}`,
-          idToken
-        ).catch(() => null);
+        let sub: TestSubmission | null = null;
+        try {
+          sub = await fsGetDoc<TestSubmission>(
+            `tests/${t.id}/submissions/${toValidFirestoreId(submissionId, '')}`,
+            idToken
+          );
+        } catch (err: any) {
+          if (isTemporarilyUnavailableError(err)) {
+            return respondWithError(res, err, 'Failed to load this submission.');
+          }
+          sub = null;
+        }
         if (sub) {
           return res.json({ submission: sub });
         }
@@ -7480,6 +8554,15 @@ app.get('/sitemap.xml', (_req, res) => {
 
   res.type('application/xml').send(xml);
 });
+
+// Last-resort error handler: never leak a raw quota/backend message.
+app.use(
+  (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    console.error('Unhandled server error:', err?.message || err);
+    return respondWithError(res, err, 'Something went wrong. Please try again.');
+  }
+);
 
 // ------------------------------------
 // SERVER START & VITE MIDDLEWARE

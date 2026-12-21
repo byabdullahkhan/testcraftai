@@ -18,7 +18,6 @@ var tcFbUser = null;        /* signed-in Firebase user, if any */
 var tcProfile = null;       /* {username, displayName, email, photoURL} */
 var tcHydratedFor = null;   /* uid whose tests are currently loaded */
 var tcLocalSeq = 0;
-var tcAiLimit = null;       /* {limit, used, remaining} from backend */
 var tcChatHistory = [];     /* backend AI chat turns [{role,text}] */
 var tcDeleteTimers = {};    /* localId -> timeout id (undo window) */
 var tcOptionTimers = {};    /* localId -> timeout id (debounced PUT) */
@@ -446,12 +445,34 @@ function tcFetch(path, opts) {
       .then(function (data) { return { status: res.status, ok: res.ok, data: data }; });
   });
 }
+/* Friendly errors (Abdullah, 21 Dec 2026): quota/server ki raw
+   technical likhai toast ya chat mein kabhi na aaye. Sirf saaf,
+   chhoti, insaani wajah dikhe; baqi sab aam friendly jumla. */
+function tcFriendlyErrorText(raw, status) {
+  var text = String(raw || "");
+  if (status === 429 || /quota|resource_exhausted|rate.?limit|daily limit|limit (is )?finished|too many requests/i.test(text))
+    return "The server is busy just now — please try again in a moment.";
+  if (status === 401 || status === 403 ||
+      /unauthor|forbidden|permission denied|invalid.*token|auth\//i.test(text))
+    return "Please sign in again, then try once more.";
+  if (status === 404 || /not found/i.test(text))
+    return "That could not be found — check the link and try again.";
+  if (status === 409) return "That has already been submitted.";
+  if (status === 410) return "This test link has closed — ask your teacher for a new link.";
+  if ((status && status >= 500) ||
+      /firestore|firebase|internal|server error|failed to fetch|network|timeout|timed out|econn|socket|json|undefined|null|typeerror|referenceerror|syntaxerror|stack|api key|gemini|generativelanguage/i.test(text))
+    return "The server is busy just now — please try again in a moment.";
+  /* Server ki saaf chhoti wajah (validation waghera) chalegi. */
+  if (text && text.length <= 140 && !/[{}<>]|https?:|\b\d{3}\b/.test(text))
+    return text;
+  return null;
+}
 function tcErrText(r, fallback) {
   var serverError = r && r.data && r.data.error;
   if (serverError && typeof serverError !== "string")
     serverError = serverError.message || null;
-  return serverError || fallback ||
-    ("Request failed" + (r ? " (HTTP " + r.status + ")" : ""));
+  return tcFriendlyErrorText(serverError, r && r.status) ||
+    fallback || "Something went wrong — please try again.";
 }
 
 /* ---------- shape mapping: server Test -> duplicate test ---------- */
@@ -648,12 +669,13 @@ function tcApplyServerTest(t, st) {
       if (localOpts[k] !== undefined) fresh.options[k] = localOpts[k];
     });
   var log = t.attemptLog || [];
-  var attempts = Math.max(t.attempts || 0, fresh.attempts || 0, log.length);
   Object.keys(fresh).forEach(function (k) { t[k] = fresh[k]; });
   t.attemptLog = log;
-  t.attempts = attempts;
-  if (log.length)
-    t.avg = Math.round(log.reduce(function (a, x) { return a + x.pct; }, 0) / log.length);
+  /* Wahi hisaab jo Results ka hai: attempts = asal submissions. */
+  t.attempts = log.length ? log.length : (fresh.attempts || 0);
+  t.avg = log.length
+    ? Math.round(log.reduce(function (a, x) { return a + x.pct; }, 0) / log.length)
+    : null;
   return t;
 }
 
@@ -677,9 +699,24 @@ function tcAttemptFromSubmission(t, sub) {
       if (ev.status === "correct") correct++;
       if (qType(copy) === "theory") {
         copy.modelAnswer = String(ev.correctAnswerDisplay || copy.modelAnswer || "");
-        copy.teacherMarks = +ev.marksAwarded || 0;
-        if (ev.theoryFeedback && ev.theoryFeedback.teacherExplanation)
-          copy.teacherNote = ev.theoryFeedback.teacherExplanation;
+        var fb = ev.theoryFeedback || {};
+        copy.tcUnderReview = ev.status === "under_review" ||
+          fb.reviewStatus === "under_review";
+        copy.tcSuggestedMarks = typeof fb.suggestedMarks === "number"
+          ? fb.suggestedMarks : null;
+        if (fb.reviewStatus === "teacher_reviewed") {
+          copy.teacherMarks = typeof fb.teacherMarks === "number"
+            ? fb.teacherMarks : (+ev.marksAwarded || 0);
+          delete copy.tcServerMarks;
+        } else {
+          /* Server ke final marks hi sach hain; teacherMarks lagane
+             se har theory "teacher reviewed" ban jati thi aur
+             provisional/under-review chhup jata tha. */
+          delete copy.teacherMarks;
+          copy.tcServerMarks = +ev.marksAwarded || 0;
+        }
+        if (fb.teacherExplanation)
+          copy.teacherNote = fb.teacherExplanation;
         answers[i] = String(ev.studentAnswerDisplay || "")
           .replace(/^\(Blank response\)$/, "");
       } else if (qType(copy) === "true_false") {
@@ -721,7 +758,17 @@ function tcAttemptFromSubmission(t, sub) {
     timeSpentSeconds: +sub.timeSpentSeconds || 0,
     grade: sub.grade || "",
     passed: !!sub.passed,
-    provisional: sub.reviewStatus === "provisional",
+    provisional: sub.reviewStatus === "provisional" ||
+      evals.some(function (ev) {
+        return ev && (ev.status === "under_review" ||
+          (ev.theoryFeedback &&
+            ev.theoryFeedback.reviewStatus === "under_review"));
+      }),
+    pendingReviewCount: typeof sub.pendingReviewCount === "number"
+      ? sub.pendingReviewCount
+      : evals.filter(function (ev) {
+          return ev && ev.status === "under_review";
+        }).length,
     serverSubmissionId: sub.id || null,
     paper: {
       title: t.title, subject: t.subject, marksPer: marksPerOf(t),
@@ -759,30 +806,31 @@ function tcRefreshViews() {
    numbers replace them as soon as they arrive. With no cache yet,
    a loading placeholder shows instead of a wrong zero. */
 function tcDashStatsKey(uid) { return "testcraft-dash-stats-" + uid; }
+var tcSubmissionsLoadedFor = null; /* uid jinki submissions aa chuki */
+var tcSubmissionsFailedFor = null;
 function tcComputeDashStats() {
-  var attempts = tests.reduce(function (a, t) { return a + (t.attempts || 0); }, 0);
-  /* Same hisaab as Results: mean of every attempt's percentage.
-     (Weighted mean of per-test rounded averages gave 41% on the
-     dashboard and 42% on Results for the same attempts.) */
-  var pcts = [];
-  tests.forEach(function (t) {
-    (t.attemptLog || []).forEach(function (a) {
-      if (typeof a.pct === "number") pcts.push(a.pct);
-    });
-  });
-  var avgs = tests.filter(function (t) { return t.avg != null && t.attempts; });
+  /* Ek hi hisaab har jagah (Abdullah, 21 Dec 2026): wahi deduped
+     submissions jo Results/Students dikhate hain. Attempts =
+     submissions ki tadaad, average = har attempt ke pct ka mean,
+     avg na ho to null (screen par "—", kabhi "null%"). */
+  var rows = (typeof allAttempts === "function") ? allAttempts() : [];
+  var pcts = rows.map(function (x) { return x.attempt.pct; })
+    .filter(function (v) { return typeof v === "number" && isFinite(v); });
   var avg = pcts.length
     ? Math.round(pcts.reduce(function (a, x) { return a + x; }, 0) / pcts.length)
-    : avgs.length ? Math.round(
-        avgs.reduce(function (a, t) { return a + t.avg * t.attempts; }, 0) /
-        avgs.reduce(function (a, t) { return a + t.attempts; }, 0)) : null;
+    : null;
   return {
-    tests: tests.length, attempts: attempts, avg: avg,
+    tests: tests.length, attempts: rows.length, avg: avg,
+    students: (typeof derivedStudents === "function")
+      ? derivedStudents().length : 0,
     open: tests.filter(isTestOpen).length
   };
 }
 function tcSaveDashStats() {
-  if (!tcFbUser || tcHydratedFor !== tcFbUser.uid) return;
+  /* Submissions aane se pehle cache overwrite na ho — warna purane
+     sahi number 0 se badal jate hain. */
+  if (!tcFbUser || tcHydratedFor !== tcFbUser.uid ||
+      tcSubmissionsLoadedFor !== tcFbUser.uid) return;
   try {
     window.localStorage.setItem(tcDashStatsKey(tcFbUser.uid),
       JSON.stringify(tcComputeDashStats()));
@@ -817,7 +865,8 @@ renderDash = function () {
     var cards = $("dashCards");
     if (cards) cards.innerHTML = tcHydrateFailedFor === tcFbUser.uid
       ? '<div class="empty" style="grid-column:1/-1"><b>Your tests could not be loaded.</b>' +
-        '<br>Check your connection, then reload this page. Your tests are safe on the server.</div>'
+        '<br>Check your connection and try again. Your tests are safe on the server.' +
+        '<br><button class="btn grad" style="margin-top:14px" data-act="tcRetryHydrate">Try again</button></div>'
       : '<div class="empty" style="grid-column:1/-1"><b>Loading your tests…</b></div>';
     var act = $("dashActivity");
     if (act) act.innerHTML = '<div class="empty">Loading…</div>';
@@ -845,24 +894,39 @@ function tcHydrate() {
     tcHydratedFor = uid;
     tcRebuildActivity();
     tcRefreshViews();
-    /* Submissions per test, in parallel; failures leave counts only. */
+    /* Submissions per test, in parallel. Ek bhi fail ho to purane
+       cached number hi dikhen — aadhe hisaab se number na badle. */
+    var subFailures = 0;
     return Promise.all(tests.filter(function (t) { return t.serverId; })
       .map(function (t) {
         return tcFetch("/api/tests/" + encodeURIComponent(t.serverId) + "/submissions")
           .then(function (sr) {
             if (sr.ok && sr.data && Array.isArray(sr.data.submissions)) {
+              var seen = {};
               t.attemptLog = sr.data.submissions.map(function (sub) {
                 return tcAttemptFromSubmission(t, sub);
+              }).filter(function (a) {
+                var key = a.serverSubmissionId || a.id;
+                if (key && seen[key]) return false;
+                if (key) seen[key] = 1;
+                return true;
               }).sort(function (a, b) { return b.at - a.at; });
               t.attempts = t.attemptLog.length;
               t.avg = t.attemptLog.length
                 ? Math.round(t.attemptLog.reduce(function (a, x) { return a + x.pct; }, 0) /
                     t.attemptLog.length)
                 : null;
-            }
-          }).catch(function () {});
+            } else subFailures++;
+          }).catch(function () { subFailures++; });
       })).then(function () {
         if (tcHydratedFor !== uid) return;
+        if (subFailures) {
+          tcSubmissionsFailedFor = uid;
+          toast("Some results could not be loaded — showing the last saved numbers. Try again in a moment.");
+        } else {
+          tcSubmissionsLoadedFor = uid;
+          tcSubmissionsFailedFor = null;
+        }
         tcRebuildActivity();
         tcRefreshViews();
         tcSaveDashStats();
@@ -871,8 +935,8 @@ function tcHydrate() {
     if (!tcFbUser || tcFbUser.uid !== uid) return;
     tcHydrateFailedFor = uid;
     tcRefreshViews();
-    toast("Could not load your tests from the server — " +
-      (err && err.message ? err.message : "check your connection and reload"));
+    /* Cached number screen par rehte hain; raw error kabhi nahi. */
+    toast("Could not load your tests — check your connection and try again. Your tests are safe on the server.");
   });
 }
 
@@ -911,7 +975,7 @@ function tcAuthErrorText(err) {
     return "Your browser blocked the Google sign-in popup — allow popups for this site and try again.";
   if (code === "auth/unauthorized-domain")
     return "Google sign-in is not enabled for this domain yet — use email and password.";
-  return (err && err.message) || "Sign-in failed — please try again.";
+  return "Sign-in failed — check your connection and try again.";
 }
 function tcSetAuthBusy(busy, label) {
   var btn = $("authBtn");
@@ -1007,7 +1071,7 @@ signOut = function () {
     catch (e) {}
   }
   var finish = function () {
-    tcFbUser = null; tcProfile = null; tcHydratedFor = null; tcAiLimit = null;
+    tcFbUser = null; tcProfile = null; tcHydratedFor = null;
     tcIsAdmin = false; tcAdminData = null;
     tcChatHistory = [];
     user = null; signup = false;
@@ -1148,7 +1212,6 @@ function tcOnAuthUser(fbUser) {
   }).catch(function () {}).then(function () {
     return tcHydratePromise;
   }).then(function () {
-    tcFetchAiLimit();
     tcRefreshViews();
   });
 }
@@ -1490,22 +1553,41 @@ ACTIONS.saveTeacherReview = function (el) {
   var q = entry && entry.paper ? entry.paper.questions[i] : null;
   var marks = $("trMarks" + i) ? +$("trMarks" + i).value : NaN;
   var note = $("trNote" + i) ? $("trNote" + i).value.trim() : "";
-  tcSaveTeacherReview(el);
-  if (!t || !t.serverId || !entry || !entry.serverSubmissionId ||
-      !q || !q.serverQid || isNaN(marks)) return;
-  if (!note) {
-    toast("Marks saved here — add an explanation to save the review on the server too");
+  var serverReview = t && t.serverId && entry &&
+    entry.serverSubmissionId && q && q.serverQid;
+  if (!serverReview || isNaN(marks) ||
+      marks < 0 || marks > qMarks(q, entry.paper.marksPer)) {
+    tcSaveTeacherReview(el); /* duplicate validation/local raasta */
     return;
   }
+  if (!note) {
+    toast("Write a short explanation for the student, then save — final marks are saved with it");
+    if ($("trNote" + i)) $("trNote" + i).focus();
+    return;
+  }
+  el.disabled = true;
+  el.textContent = "Saving…";
   tcFetch("/api/tests/" + encodeURIComponent(t.serverId) + "/submissions/" +
     encodeURIComponent(entry.serverSubmissionId) + "/review", {
       method: "POST",
       body: { questionId: q.serverQid, marks: marks, explanation: note }
     }).then(function (r) {
-      toast(r.ok ? "Teacher review saved on the server"
-                 : "Review saved here; server save failed — " + tcErrText(r, ""));
+      if (r.ok) {
+        q.tcUnderReview = false;
+        delete q.tcServerMarks;
+        tcSaveTeacherReview(el); /* local paper + pct update */
+        toast("Teacher review saved — final marks updated");
+        tcHydrate(); /* dashboard/results ka hisaab server se fresh */
+      } else {
+        el.disabled = false;
+        el.textContent = "Save teacher marks";
+        toast("Review could not be saved — " +
+          tcErrText(r, "please try again"));
+      }
     }).catch(function () {
-      toast("Review saved here; could not reach the server");
+      el.disabled = false;
+      el.textContent = "Save teacher marks";
+      toast("Review could not be saved — check your connection and try again");
     });
 };
 ACTIONS.exportBackup = function () {
@@ -1606,21 +1688,105 @@ function tcTestFromTake(st) {
   }
   return t;
 }
-function tcOpenStudentSlug(slug) {
+var tcStudentRetrySlug = null;
+/* Student link fail ho to homepage par redirect NAHI (Abdullah,
+   21 Dec 2026): student screen par saaf message + Try again. */
+function tcShowStudentError(slug, status, network) {
+  tcStudentRetrySlug = slug;
+  go("student");
+  var panel = document.querySelector(".student-panel");
+  if (panel) {
+    panel.classList.remove("tc-loading");
+    panel.classList.add("tc-error");
+  }
+  var title = status === 410 ? "This test has closed"
+    : status === 404 ? "This test link was not recognised"
+    : "Your test could not be opened";
+  var body = status === 410
+    ? "This test link has closed. Ask your teacher for a new link."
+    : status === 404
+      ? "Check the link your teacher sent — it may be incomplete. Then try again."
+      : network
+        ? "Check your internet connection, then try again. Your teacher's link is still the same."
+        : "The server is busy just now. Wait a moment, then try again.";
+  if ($("stuTitle")) $("stuTitle").textContent = title;
+  if ($("stuSubject")) $("stuSubject").textContent = "";
+  var old = $("tcStudentError");
+  if (old) old.remove();
+  if (panel) {
+    var box = document.createElement("div");
+    box.id = "tcStudentError";
+    box.className = "tc-student-error";
+    box.setAttribute("role", "alert");
+    box.innerHTML = "<p>" + esc(body) + "</p>" +
+      '<button type="button" class="btn grad big" data-act="tcRetryStudentLink">Try again</button>' +
+      '<button type="button" class="tc-error-back" data-act="tcStudentErrorBack">Back</button>';
+    panel.appendChild(box);
+  }
+}
+function tcClearStudentError() {
+  var panel = document.querySelector(".student-panel");
+  if (panel) panel.classList.remove("tc-error");
+  var old = $("tcStudentError");
+  if (old) old.remove();
+}
+ACTIONS.tcRetryStudentLink = function () {
+  if (tcStudentRetrySlug) tcOpenStudentSlug(tcStudentRetrySlug, true);
+};
+ACTIONS.tcStudentErrorBack = function () {
+  tcClearStudentError();
+  document.documentElement.classList.remove("tc-student-link");
+  go(tcFbUser ? "dashboard" : "home");
+};
+ACTIONS.tcRetryHydrate = function () { tcHydrate(); };
+function tcOpenStudentSlug(slug, force) {
   slug = String(slug || "").toLowerCase();
   var existing = tcStudentLinkTests.filter(function (t) {
     return t.slug === slug;
   })[0];
-  if (existing) { openStudentTest(existing); return Promise.resolve(true); }
+  if (existing && !force) {
+    openStudentTest(existing);
+    return Promise.resolve(true);
+  }
+  if (force)
+    tcStudentLinkTests = tcStudentLinkTests.filter(function (t) {
+      return t.slug !== slug;
+    });
   /* The test face opens straight away in its loading state — the
      homepage never shows first on a student link. */
   go("student");
+  tcClearStudentError();
   var panel = document.querySelector(".student-panel");
   if (panel) panel.classList.add("tc-loading");
   if ($("stuTitle")) $("stuTitle").textContent = "Loading your test…";
   if ($("stuSubject")) $("stuSubject").textContent =
     "One moment — your test is opening.";
-  return tcFetch("/api/tests/" + encodeURIComponent(slug) + "/take")
+  /* Link hamesha khule (Abdullah, 21 Dec 2026): busy/network par
+     khud dobara koshish; phir bhi na khule to wahi student screen
+     par message + Try again — homepage redirect kabhi nahi. */
+  var tcFetchTake = function (triesLeft) {
+    return tcFetch("/api/tests/" + encodeURIComponent(slug) + "/take")
+      .then(function (r) {
+        if (triesLeft > 0 && (r.status === 429 || r.status >= 500)) {
+          if ($("stuSubject")) $("stuSubject").textContent =
+            "One moment — your test is opening. Trying again…";
+          return new Promise(function (resolve) {
+            setTimeout(resolve, triesLeft === 2 ? 1200 : 2800);
+          }).then(function () { return tcFetchTake(triesLeft - 1); });
+        }
+        return r;
+      }, function (err) {
+        if (triesLeft > 0) {
+          if ($("stuSubject")) $("stuSubject").textContent =
+            "One moment — your test is opening. Trying again…";
+          return new Promise(function (resolve) {
+            setTimeout(resolve, triesLeft === 2 ? 1200 : 2800);
+          }).then(function () { return tcFetchTake(triesLeft - 1); });
+        }
+        throw err;
+      });
+  };
+  return tcFetchTake(2)
     .then(function (r) {
       if (r.ok && r.data && r.data.test) {
         var t = tcTestFromTake(r.data.test);
@@ -1631,16 +1797,10 @@ function tcOpenStudentSlug(slug) {
         openStudentTest(t);
         return true;
       }
-      document.documentElement.classList.remove("tc-student-link");
-      go("home");
-      toast(r.status === 410
-        ? "This test link has closed — ask your teacher for a new link"
-        : "That test link was not recognised — check the link your teacher sent");
+      tcShowStudentError(slug, r.status, false);
       return false;
     }).catch(function () {
-      document.documentElement.classList.remove("tc-student-link");
-      go("home");
-      toast("Could not load that test — check your connection and open the link again");
+      tcShowStudentError(slug, 0, true);
       return false;
     });
 }
@@ -1689,6 +1849,7 @@ var tcOpenStudentTest = openStudentTest;
 openStudentTest = function (t) {
   tcOpenStudentTest(t);
   if (!t || pendingStudent !== t) return;
+  tcClearStudentError();
   var panel = document.querySelector(".student-panel");
   if (panel) panel.classList.remove("tc-loading");
   var options = $("stuOptions");
@@ -1895,10 +2056,22 @@ function tcApplyEvaluations(sub) {
     q.marks = +ev.maxMarks || q.marks;
     if (qType(q) === "theory") {
       q.modelAnswer = String(ev.correctAnswerDisplay || "");
-      q.teacherMarks = +ev.marksAwarded || 0;
+      var fb = ev.theoryFeedback || {};
+      q.tcUnderReview = ev.status === "under_review" ||
+        fb.reviewStatus === "under_review";
+      q.tcSuggestedMarks = typeof fb.suggestedMarks === "number"
+        ? fb.suggestedMarks : null;
+      if (fb.reviewStatus === "teacher_reviewed") {
+        q.teacherMarks = typeof fb.teacherMarks === "number"
+          ? fb.teacherMarks : (+ev.marksAwarded || 0);
+        delete q.tcServerMarks;
+      } else {
+        delete q.teacherMarks;
+        q.tcServerMarks = +ev.marksAwarded || 0;
+      }
       q.profile = "general";
-      if (ev.theoryFeedback && ev.theoryFeedback.teacherExplanation)
-        q.teacherNote = ev.theoryFeedback.teacherExplanation;
+      if (fb.teacherExplanation)
+        q.teacherNote = fb.teacherExplanation;
     } else if (qType(q) === "true_false") {
       var corr = String(ev.correctAnswerDisplay || "").toLowerCase();
       if (corr === "true" || corr === "false")
@@ -1933,16 +2106,38 @@ submitTest = function (auto) {
   var btn = $("submitBtn");
   if (btn) { btn.disabled = true; btn.textContent = "Submitting…"; }
   var startedAt = attempt.startedAt || Date.now();
-  tcFetch("/api/tests/" + encodeURIComponent(serverTestId) + "/submit", {
-    method: "POST",
-    body: {
-      studentName: attempt.studentName,
-      studentIdentifier: attempt.roll || "",
-      answers: tcAnswersForServer(),
-      timeSpentSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
-      tabSwitchCount: attempt.tabSwitches || 0
-    }
-  }).then(function (r) {
+  /* Quota/server busy ki wajah se submit kabhi na ruke (Abdullah,
+     21 Dec 2026): khud dobara koshish hoti hai; theory AI na mile
+     to server use provisional teacher review mein bhejta hai. */
+  var tcPostSubmit = function (triesLeft) {
+    return tcFetch("/api/tests/" + encodeURIComponent(serverTestId) + "/submit", {
+      method: "POST",
+      body: {
+        studentName: attempt.studentName,
+        studentIdentifier: attempt.roll || "",
+        answers: tcAnswersForServer(),
+        timeSpentSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+        tabSwitchCount: attempt.tabSwitches || 0
+      }
+    }).then(function (r) {
+      if (triesLeft > 0 && (r.status === 429 || r.status >= 500)) {
+        if (btn) btn.textContent = "Submitting… trying again";
+        return new Promise(function (resolve) {
+          setTimeout(resolve, triesLeft === 2 ? 1500 : 3500);
+        }).then(function () { return tcPostSubmit(triesLeft - 1); });
+      }
+      return r;
+    }, function (err) {
+      if (triesLeft > 0) {
+        if (btn) btn.textContent = "Submitting… trying again";
+        return new Promise(function (resolve) {
+          setTimeout(resolve, triesLeft === 2 ? 1500 : 3500);
+        }).then(function () { return tcPostSubmit(triesLeft - 1); });
+      }
+      throw err;
+    });
+  };
+  tcPostSubmit(2).then(function (r) {
     tcSubmitInFlight = false;
     if (btn) { btn.disabled = false; btn.textContent = "Submit test"; }
     if (r.ok && r.data && r.data.submission) {
@@ -1978,6 +2173,11 @@ submitTest = function (auto) {
       }
       var rankEl = $("resRank");
       if (rankEl) rankEl.textContent = rankEl.textContent.replace(" in this browser", "");
+      if ((sub.reviewStatus === "provisional" || sub.pendingReviewCount > 0) &&
+          $("resVerdict") &&
+          $("resVerdict").textContent.indexOf("provisional") === -1)
+        $("resVerdict").textContent +=
+          " Theory marks are provisional — your teacher will review them and finalise your result.";
       return;
     }
     if (r.status === 409) {
@@ -1989,8 +2189,7 @@ submitTest = function (auto) {
       return;
     }
     if (auto) tcAutoSubmitFailed = true;
-    toast("Submission failed — " + tcErrText(r, "please try again") +
-      ". Your answers are still here.");
+    toast("The server is busy just now — your answers are safe here. Tap Submit again in a moment.");
   }).catch(function () {
     tcSubmitInFlight = false;
     if (auto) tcAutoSubmitFailed = true;
@@ -1999,43 +2198,65 @@ submitTest = function (auto) {
   });
 };
 
-/* ---------- AI: backend chat when signed in, own key / Smart Draft
-   otherwise (the duplicate's flows stay as the fallback) ---------- */
-function tcFetchAiLimit() {
-  if (!tcFbUser) { tcAiLimit = null; renderAiStatus(); return; }
-  tcFetch("/api/ai-chat/limit").then(function (r) {
-    if (r.ok && r.data) {
-      tcAiLimit = {
-        limit: +r.data.limit || 3,
-        used: +r.data.used || 0,
-        remaining: +r.data.remaining || 0
-      };
-    }
-    renderAiStatus();
-  }).catch(function () { renderAiStatus(); });
-}
+/* ---------- AI: backend chat when signed in, Smart Draft/local
+   fallback hamesha ready (quota system khatam — Abdullah,
+   21 Dec 2026: teacher ka kaam kabhi na ruke, limit wali likhai
+   aur rok frontend par nahi) ---------- */
+beginAiUse = function () {
+  renderAiStatus();
+  return ownGeminiKey() ? "own" : "smart";
+};
 var tcRenderAiStatus = renderAiStatus;
 renderAiStatus = function () {
-  if (ownGeminiKey() || !tcFbUser) { tcRenderAiStatus(); return; }
   document.querySelectorAll("[data-ai-status]").forEach(function (el) {
     var context = el.getAttribute("data-ai-status");
+    /* Settings ke andar apni key ka option duplicate wala hi rehta
+       hai; Builder/Assistant banner mein key ki pitch nahi. */
+    if (context === "settings") {
+      /* Sirf settings wala hissa yahin render hota hai — duplicate
+         ka poora renderAiStatus Builder/Assistant banner ko bhi
+         key-pitch se overwrite kar deta tha. */
+      var key = ownGeminiKey();
+      el.classList.toggle("own", !!key); el.classList.remove("empty");
+      if (key) {
+        var check = (typeof aiKeyCheckState !== "undefined" &&
+          aiKeyCheckState[aiPersonId()]) || "";
+        var note = check === "verified"
+          ? "Verified with Google · real AI ready · Key " + maskedGeminiKey(key)
+          : check === "invalid"
+            ? "Google did not accept this key · replace it, or use TestCraft AI · Key " + maskedGeminiKey(key)
+            : check === "quota"
+              ? "Your key is busy just now · TestCraft AI still works on your account · Key " + maskedGeminiKey(key)
+              : "Real AI ready · Key " + maskedGeminiKey(key);
+        el.innerHTML = aiKeyIcon() +
+          '<div class="ai-status-main"><b>Using your own key</b><span>' +
+          esc(note) + '</span></div><div class="ai-status-actions">' +
+          '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="replace">Replace key</button>' +
+          '<button type="button" class="btn" data-act="checkGeminiKey">Check key</button>' +
+          '<button type="button" class="btn ghost" data-act="removeGeminiKey">Remove key</button></div>';
+        return;
+      }
+      el.classList.remove("own");
+      el.innerHTML = aiKeyIcon() +
+        '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
+        (tcFbUser ? "Real AI on your account, whenever you need it" : "Sign in to use TestCraft AI on your account") +
+        ". Manual questions are always free.</span></div>" +
+        '<div class="ai-status-actions">' +
+        '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button></div>';
+      return;
+    }
     el.classList.remove("own"); el.classList.remove("empty");
-    var left = (context === "settings" && tcAiLimit)
-      ? tcAiLimit.remaining : null;
-    var actions = context === "settings"
-      ? '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button>'
-      : "";
-    el.innerHTML = aiKeyIcon() + '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
-      "Real AI on your account" +
-      (left === null ? "" : " · " + left + " of " + tcAiLimit.limit +
-        " test generations left today") +
-      ". Manual questions never use the limit.</span></div>" +
-      (actions ? '<div class="ai-status-actions">' + actions + "</div>" : "");
+    el.innerHTML = aiKeyIcon() +
+      '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
+      (tcFbUser || ownGeminiKey()
+        ? "Real AI on your account, whenever you need it. Manual questions are always free."
+        : "Sign in to use TestCraft AI on your account. Manual questions are always free.") +
+      "</span></div>";
   });
 };
 function tcBackendAiGenerate(cfg) {
   /* One complete interview message: the server harvests every field
-     and generates immediately, consuming one daily generation. */
+     and generates immediately. */
   var typeWord = cfg.pref === "mcq" ? "MCQ"
     : cfg.pref === "true_false" ? "true/false"
     : cfg.pref === "theory" ? "theory" : "mixed";
@@ -2052,10 +2273,6 @@ function tcBackendAiGenerate(cfg) {
   if (cfg.notes) { body.notesText = String(cfg.notes).slice(0, 120000); body.notesProvided = true; }
   return tcFetch("/api/ai-chat/generate", { method: "POST", body: body })
     .then(function (r) {
-      if (r.data && r.data.limit) {
-        tcAiLimit = r.data.limit;
-        renderAiStatus();
-      }
       if (r.ok && r.data && Array.isArray(r.data.questions) && r.data.questions.length) {
         return r.data.questions.map(function (q) {
           var mapped = tcQuestionFromServer(q, cfg.topic);
@@ -2071,12 +2288,13 @@ function tcBackendAiGenerate(cfg) {
       throw err;
     });
 }
-/* Builder Generate: backend AI first when signed in without own key;
-   extract mode and non-English keep the duplicate's exact flows. */
+/* Builder Generate: backend AI first when signed in (apni key ho
+   tab bhi); extract mode and non-English keep the duplicate's
+   flows. Backend busy ho to Smart Draft fallback — kaam na ruke. */
 var tcGenerate = generate;
 generate = function () {
   var mode = $("bGenMode").value;
-  if (!tcFbUser || ownGeminiKey() || mode === "extract" ||
+  if (!tcFbUser || mode === "extract" ||
       genLanguage !== "English") {
     tcGenerate();
     return;
@@ -2107,25 +2325,57 @@ generate = function () {
     btn.disabled = false;
     btn.textContent = "Generate questions";
     $("genNote").textContent = made.length + " questions added below (" +
-      typeSummary(made) + ") — edit or remove any of them. Generated with TestCraft AI" +
-      (tcAiLimit ? " · " + tcAiLimit.remaining + " generations left today." : ".");
+      typeSummary(made) + ") — edit or remove any of them. Generated with TestCraft AI.";
     renderDraft(); renderAiStatus();
     toast(made.length + " questions generated: " + typeSummary(made));
   }).catch(function (err) {
     btn.disabled = false;
     btn.textContent = "Generate questions";
-    $("genNote").textContent = (err && err.status === 429
-      ? "Today's TestCraft AI limit is finished. "
-      : "TestCraft AI could not generate just now. ") +
-      "Smart Draft (offline templates) is ready instead — or attach your own Gemini key.";
+    $("genNote").textContent =
+      "TestCraft AI is busy just now, so Smart Draft (offline templates) " +
+      "is drafting instead — check every question.";
     tcGenerate();
   });
+};
+/* Apni key / AI error par Builder band na ho: Smart Draft se
+   sawal ban jayen, teacher ka kaam chalta rahe. */
+var tcShowGenAiError = showGenAiError;
+showGenAiError = function (err) {
+  if (err && err.kind === "blocked") { tcShowGenAiError(err); return; }
+  try {
+    var topic = $("bPrompt").value.trim();
+    var notes = $("bNotes").value.trim();
+    if (!topic && notes) topic = notes.split(/\s+/).slice(0, 5).join(" ");
+    var count = Math.min(50, Math.max(1, +$("bCount").value || 10));
+    var marksPer = Math.min(10, Math.max(1, +$("bMarks").value || 2));
+    var made = ($("bGenMode").value === "extract" && notes)
+      ? extractQuestions(notes, topic, marksPer)
+      : makeQuestions(topic, count, genType, notes, marksPer);
+    var seen = {};
+    draft.forEach(function (q) { seen[q.q.toLowerCase()] = 1; });
+    made = (made || []).filter(function (q) {
+      return q && q.q && !seen[q.q.toLowerCase()];
+    });
+    if (made.length) {
+      made.forEach(function (q) { draft.push(q); });
+      if (!$("bTitle").value.trim() && topic) $("bTitle").value = topic;
+      $("genError").hidden = true;
+      $("genNote").textContent = made.length + " questions added below (" +
+        typeSummary(made) + ") with Smart Draft — AI is busy just now, " +
+        "so check every question before publishing.";
+      renderDraft(); renderAiStatus();
+      toast(made.length + " questions drafted with Smart Draft: " +
+        typeSummary(made));
+      return;
+    }
+  } catch (e) {}
+  tcShowGenAiError(err);
 };
 /* Assistant interview finish: backend AI when signed in, else the
    duplicate's Smart Draft path. */
 var tcFinishInterview = finishInterview;
 finishInterview = function () {
-  if (!tcFbUser || ownGeminiKey()) { tcFinishInterview(); return; }
+  if (!tcFbUser) { tcFinishInterview(); return; }
   var d = interview.data;
   interview = null;
   var typing = addMsg('<span class="typing-dots"><i></i><i></i><i></i></span>');
@@ -2152,11 +2402,8 @@ finishInterview = function () {
   }).catch(function (err) {
     typing.remove(); chatBusy = false;
     $("chatStatus").textContent = "Interviews, drafts tests · reads reports · explains topics";
-    addMsg((err && err.status === 429
-      ? "Today's TestCraft AI limit is finished, so I drafted this with " +
-        "<b>Smart Draft (offline templates)</b> — check every question."
-      : "TestCraft AI could not generate just now, so I drafted this with " +
-        "<b>Smart Draft (offline templates)</b> — check every question."));
+    addMsg("TestCraft AI is busy just now, so I drafted this with " +
+      "<b>Smart Draft (offline templates)</b> — check every question.");
     interview = { data: d, step: 99 };
     tcFinishInterview();
   });
@@ -2165,7 +2412,7 @@ finishInterview = function () {
    test requests, reports and product answers stay local (real data). */
 var tcContinueReply = continueReply;
 continueReply = function (text) {
-  if (!tcFbUser || ownGeminiKey() || interview || chatBusy) {
+  if (!tcFbUser || interview || chatBusy) {
     tcContinueReply(text);
     return;
   }
@@ -2186,7 +2433,6 @@ continueReply = function (text) {
   }).then(function (r) {
     typing.remove(); chatBusy = false;
     $("chatStatus").textContent = "Builds tests · reads reports · explains topics";
-    if (r.data && r.data.limit) { tcAiLimit = r.data.limit; renderAiStatus(); }
     if (r.ok && r.data && r.data.type === "chat" && r.data.reply) {
       tcChatHistory.push({ role: "assistant", text: String(r.data.reply).slice(0, 4000) });
       addMsg(formatGeminiChatText(r.data.reply));
@@ -2205,11 +2451,14 @@ continueReply = function (text) {
         "then publish when ready." + pendingTestCard(pt));
       return;
     }
-    addMsg(esc(tcErrText(r, "TestCraft AI could not reply just now — try again.")));
+    /* AI busy ho to band error nahi — local jawab se kaam chale. */
+    tcChatHistory.pop();
+    addMsg(botAnswer(text));
   }).catch(function () {
     typing.remove(); chatBusy = false;
     $("chatStatus").textContent = "Builds tests · reads reports · explains topics";
-    addMsg("Could not reach TestCraft AI — check your connection and try again.");
+    tcChatHistory.pop();
+    addMsg(botAnswer(text));
   });
 };
 
@@ -2230,7 +2479,11 @@ toast = function (msg, undoFn) {
       "That submission's paper could not be loaded"
   };
   if (map[msg]) msg = map[msg];
-  msg = String(msg)
+  msg = String(msg);
+  /* Raw technical error toast mein kabhi na aaye. */
+    if (/resource_exhausted|quota (finished|exceeded)|firestore|firebaseerror|failed to fetch|networkerror|typeerror|referenceerror|http \d{3}|auth\/[a-z-]+|generativelanguage|\bundefined\b|null%/.test(msg.toLowerCase()))
+    msg = tcFriendlyErrorText(msg, 500);
+  msg = msg
     .replace(/^Settings saved in this browser/, "Settings saved")
     .replace("Result saved under this test in this browser — email reports need the live site account",
       "Result saved under this test")
@@ -2293,11 +2546,8 @@ botAnswer = function (raw) {
   return tcBotAnswer(raw)
     .replace(/<b>access code<\/b>/g, "<b>test link</b>")
     .replace(/access code/g, "test link")
-    .replace("In this browser version the short link alone does not carry a new test to another device, and the code contains the paper with the answer key sealed — send it only to your students.",
-      "Students open it on any phone — no account and no app needed.")
-    .replace("The answer key is sealed inside the code — still send it only to your students. Results return in the browser where a student attempts.",
-      "Results appear under the test as students submit.")
-    .replace("access-code sharing in this browser", "one-link sharing")
+    /* purani browser-only copy build_index ki dynamic replacements
+       se pehle hi saaf ho jati hai; yahan sirf bachi-khuchi safai hai */
     .replace(/no attempts in this browser yet/g, "no attempts yet")
     .replace(/attempts submitted in this browser/g, "submitted attempts")
     .replace(/attempted a test in this browser/g, "attempted a test")
@@ -2325,9 +2575,8 @@ startChat = function () {
     (workspaceName ? " · <b>" + esc(workspaceName) + "</b>" : "") +
     ". I can <b>interview you and draft a test</b>, <b>read your class report</b>, or " +
     "<b>explain a topic</b>. " +
-    (ownGeminiKey() ? "Real AI runs on your Gemini key."
-      : tcFbUser ? "Real AI runs on your TestCraft account."
-      : "Sign in to use TestCraft AI, or attach your own Gemini key in Settings.") +
+    (tcFbUser || ownGeminiKey() ? "Real AI runs on your TestCraft account."
+      : "Sign in to use TestCraft AI on your account.") +
     " Tap a suggestion below, or type your own.");
 };
 
@@ -2388,18 +2637,18 @@ geminiGenerate = async function (prompt, options) {
     var msg = (data && data.error && data.error.message) || "";
     if (response.status === 404 || status === "NOT_FOUND") {
       lastErr = geminiError("unknown",
-        "Gemini model " + tcGeminiModels[m] + " is not available for this key.");
+        "The AI model is not available just now — please try again later.");
       continue; /* try the next model */
     }
     if (response.status === 429 || status === "RESOURCE_EXHAUSTED")
-      throw geminiError("quota", "Gemini quota finished.");
+      throw geminiError("quota", "AI is busy just now.");
     if (status === "API_KEY_INVALID" || /api key not valid/i.test(msg))
       throw geminiError("invalid", "Gemini API key was not accepted.");
     if (response.status === 401 || response.status === 403)
       throw geminiError("invalid",
-        "Google refused this Gemini key (" + (status || response.status) + ").");
+        "Google refused this key — check it in Settings and try again.");
     throw geminiError("unknown",
-      "Gemini request failed" + (msg ? ": " + msg.slice(0, 160) : "."));
+      "The AI request could not finish — please try again in a moment.");
   }
   throw lastErr || geminiError("unknown", "Gemini model was not available for this key.");
 };
@@ -2700,23 +2949,35 @@ var tcClearBtn = document.querySelector('[data-act="clearSavedData"]');
 if (tcClearBtn) tcClearBtn.textContent = "Clear draft & chat (this device)";
 
 /* ---------- professional polish (Abdullah, 21 Dec 2026) ----------
-   Browser check ke negative points, display-only fixes. Data ko
+   Browser recheck ke negative points, display-only fixes. Data ko
    haath nahi lagta: test ka asal naam server par waisa hi rehta
    hai, sirf dikhne mein capitalised hota hai. */
 function tcTitleCase(title) {
   var t = String(title || "").trim();
   if (!t) return t;
-  var small = { of: 1, the: 1, and: 1, for: 1, in: 1, on: 1, to: 1, a: 1, an: 1 };
+  var small = { of: 1, the: 1, and: 1, for: 1, in: 1, on: 1, to: 1,
+    a: 1, an: 1, or: 1, with: 1 };
   var acronyms = { mcq: "MCQ", mcqs: "MCQs", foa: "FOA", dsr: "DSR",
-    bld: "BLD", qab: "QAB", bei: "BEI", icap: "ICAP", ppe: "PPE" };
-  return t.split(/\s+/).map(function (w, i) {
-    var lw = w.toLowerCase();
-    if (acronyms[lw]) return acronyms[lw];
-    if (/^[A-Z]{2,}$/.test(w)) return w; /* MCQ, FOA waghera */
-    if (/[A-Z]/.test(w.slice(1))) return w; /* teacher ki apni spelling */
-    if (i > 0 && small[lw]) return lw;
-    return lw.charAt(0).toUpperCase() + lw.slice(1);
-  }).join(" ");
+    bld: "BLD", qab: "QAB", bei: "BEI", icap: "ICAP", ppe: "PPE",
+    ca: "CA", caf: "CAF", cfap: "CFAP", prc: "PRC", ai: "AI",
+    mba: "MBA", urdu: "Urdu" };
+  function capWord(w, i) {
+    var m = w.match(/^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$/);
+    var pre = m[1], core = m[2], post = m[3];
+    if (!core) return w;
+    /* hyphen wale hisse alag alag: chapter-1 -> Chapter-1 */
+    if (core.indexOf("-") > -1)
+      return pre + core.split("-").map(function (part, j) {
+        return capWord(part, j === 0 ? i : 1);
+      }).join("-") + post;
+    var lw = core.toLowerCase();
+    if (acronyms[lw]) return pre + acronyms[lw] + post;
+    if (/^[A-Z]{2,}$/.test(core)) return w; /* MCQ, FOA waghera */
+    if (/[A-Z]/.test(core.slice(1))) return w; /* teacher ki spelling */
+    if (i > 0 && small[lw]) return pre + lw + post;
+    return pre + lw.charAt(0).toUpperCase() + lw.slice(1) + post;
+  }
+  return t.split(/\s+/).map(capWord).join(" ");
 }
 function tcPkDate(value) {
   var d = new Date(value);
@@ -2725,6 +2986,93 @@ function tcPkDate(value) {
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
 }
+
+/* Ek hi hisaab: submissions dedupe by id, students unique
+   name+roll (spaces/case normalise karke). Dashboard, Results aur
+   Students sab yahi do function istemal karte hain. */
+var tcAllAttempts = allAttempts;
+allAttempts = function () {
+  var seen = {};
+  return tcAllAttempts().filter(function (x) {
+    var a = x.attempt;
+    var key = a.serverSubmissionId || a.id ||
+      (x.test.slug + "|" + a.name + "|" + (a.roll || "") + "|" + (a.at || ""));
+    if (seen[key]) return false;
+    seen[key] = 1;
+    return true;
+  });
+};
+derivedStudents = function () {
+  var byKey = {}, order = [];
+  allAttempts().forEach(function (x) {
+    var a = x.attempt;
+    var nameKey = String(a.name || "").trim().toLowerCase()
+      .replace(/\s+/g, " ");
+    var rollKey = String(a.roll || "").trim().toLowerCase();
+    var key = nameKey + "|" + rollKey;
+    if (!byKey[key]) {
+      byKey[key] = { name: a.name, roll: a.roll, cls: x.test.subject,
+        tests: 0, totalPct: 0, provisional: 0,
+        last: x.test.title + " · " + a.pct + "%",
+        lastSlug: x.test.slug, lastPct: a.pct, avatar: a.avatar };
+      order.push(byKey[key]);
+    }
+    byKey[key].tests++;
+    byKey[key].totalPct += a.pct;
+    if (a.provisional) byKey[key].provisional++;
+  });
+  order.forEach(function (st) {
+    st.avg = st.tests ? Math.round(st.totalPct / st.tests) : 0;
+  });
+  return order;
+};
+function tcProvisionalAttempts() {
+  return allAttempts().filter(function (x) { return x.attempt.provisional; });
+}
+function tcReviewBanner(id, anchor, count, where) {
+  var old = $(id);
+  if (!count) { if (old) old.remove(); return; }
+  var text = count + (count === 1 ? " submission is" : " submissions are") +
+    " under review — theory marks are held until you review " +
+    (count === 1 ? "it" : "them") + where + ".";
+  if (old) { old.textContent = text; return; }
+  if (!anchor || !anchor.parentNode) return;
+  var div = document.createElement("div");
+  div.id = id;
+  div.className = "tc-review-banner";
+  div.setAttribute("role", "status");
+  div.textContent = text;
+  anchor.parentNode.insertBefore(div, anchor);
+}
+
+/* Theory shak: server ka under_review hi sach hai. Local concept
+   match server se alag ho sakta hai, is liye provisional/final
+   marks server wale hi dikhen. */
+var tcScoreQuestion = scoreQuestion;
+scoreQuestion = function (q, answer, fallback) {
+  var r = tcScoreQuestion(q, answer, fallback);
+  if (qType(q) !== "theory") return r;
+  if (q.teacherMarks !== undefined && q.teacherMarks !== null) return r;
+  if (q.tcUnderReview) {
+    r.suggested = q.tcSuggestedMarks != null ? q.tcSuggestedMarks
+      : (r.suggested !== undefined ? r.suggested : r.awarded);
+    r.awarded = 0;
+    r.provisional = true;
+    r.status = "provisional";
+    r.verdict = "Under review — borderline theory answer. Marks are " +
+      "held until the teacher reviews it." +
+      (r.suggested ? " Suggested: " + fmtMarks(r.suggested) +
+        " of " + fmtMarks(r.max) + "." : "");
+    return r;
+  }
+  if (typeof q.tcServerMarks === "number") {
+    r.awarded = Math.min(r.max, Math.max(0, q.tcServerMarks));
+    r.pct = r.max ? Math.round(r.awarded / r.max * 100) : 0;
+    r.status = r.pct >= 70 ? "correct" : r.awarded > 0 ? "partial" : "wrong";
+    delete r.provisional;
+  }
+  return r;
+};
 
 var tcPolishRenderQ = renderQ;
 renderQ = function () {
@@ -2735,12 +3083,21 @@ renderQ = function () {
   /* Exam screen par emoji/cartoon avatar nahi — sirf naam. */
   var metaAvatar = document.querySelector("#takeMeta .meta-avatar");
   if (metaAvatar) metaAvatar.remove();
+  /* MCQ ek hi jagah: count line mein hai, sawal ke saath wala
+     qbadge CSS se chhupa hai; yahan bhi hata do taake do jagah
+     kabhi na dikhe. */
+  var badge = document.querySelector("#takeQ .qbadge");
+  if (badge) badge.remove();
   /* Submit sirf aakhri sawal par dikhe, pehle sawal par Next ke
      saath galti se dabne ka khatra na rahe. */
   var submit = $("submitBtn");
   if (submit)
     submit.style.display =
       attempt.i === attempt.qs.length - 1 ? "" : "none";
+  var next = $("nextBtn");
+  if (next)
+    next.style.display =
+      attempt.i === attempt.qs.length - 1 ? "none" : "";
 };
 
 var tcPolishOpenStudent = openStudentTest;
@@ -2763,11 +3120,48 @@ renderDash = function () {
   tcPolishRenderDash();
   document.querySelectorAll("#dashCards .tcard h3 button")
     .forEach(function (b) { b.textContent = tcTitleCase(b.textContent); });
-  /* Dashboard average wahi hisaab jo Results ka hai. */
+  /* Card meta mein "class average —" ki jagah kuch na likho jab
+     tak submissions na aayen; "null%" kabhi nahi. */
+  document.querySelectorAll("#dashCards .tcard .meta")
+    .forEach(function (m) {
+      m.textContent = m.textContent
+        .replace(" · class average —", "")
+        .replace("class average null%", "class average —");
+    });
+  /* Recent activity mein test naam capitalised. */
+  document.querySelectorAll("#dashActivity .meta")
+    .forEach(function (m) {
+      tests.forEach(function (t) {
+        if (t.title && m.textContent.indexOf("submitted " + t.title) === 0)
+          m.textContent = "submitted " + tcTitleCase(t.title) +
+            m.textContent.slice(("submitted " + t.title).length);
+      });
+    });
+  tcReviewBanner("tcDashReviewBanner", $("dashCards"),
+    tcProvisionalAttempts().length, " in Results");
+  /* Dashboard number wahi hisaab jo Results ka hai. Submissions
+     aane tak purane cached number, warna server counts + "—". */
   if (tcFbUser && tcHydratedFor === tcFbUser.uid) {
-    var stats = tcComputeDashStats();
     var cells = document.querySelectorAll("#dashStats .stat b");
-    if (cells[2] && stats.avg != null) cells[2].textContent = stats.avg + "%";
+    if (tcSubmissionsLoadedFor === tcFbUser.uid) {
+      var stats = tcComputeDashStats();
+      if (cells[0]) cells[0].textContent = stats.tests;
+      if (cells[1]) cells[1].textContent = stats.attempts;
+      if (cells[2])
+        cells[2].textContent = stats.avg == null ? "—" : stats.avg + "%";
+      if (cells[3]) cells[3].textContent = stats.open;
+    } else {
+      var cached = tcLoadDashStats(tcFbUser.uid);
+      if (cached && cells.length) {
+        cells[0].textContent = cached.tests;
+        if (cells[1]) cells[1].textContent = cached.attempts;
+        if (cells[2]) cells[2].textContent =
+          cached.avg != null ? cached.avg + "%" : "—";
+        if (cells[3]) cells[3].textContent = cached.open;
+      } else if (cells[2]) {
+        cells[2].textContent = "—";
+      }
+    }
   }
 };
 
@@ -2781,18 +3175,132 @@ renderAnalytics = function () {
           m.textContent.slice(t.title.length);
     });
   });
+  /* Results ke number dashboard wale hisaab se hi. */
+  var stats = tcComputeDashStats();
+  var cells = document.querySelectorAll("#anaStats .stat b");
+  if (cells[0]) cells[0].textContent = stats.attempts;
+  if (cells[1]) cells[1].textContent = stats.students;
+  if (cells[2])
+    cells[2].textContent = stats.avg == null ? "—" : stats.avg + "%";
+  tcReviewBanner("tcAnaReviewBanner", $("anaAttempts"),
+    tcProvisionalAttempts().length, " below");
+};
+
+var tcPolishRenderStudents = renderStudents;
+renderStudents = function () {
+  tcPolishRenderStudents();
+  document.querySelectorAll("#stuList .meta").forEach(function (m) {
+    tests.forEach(function (t) {
+      var needle = "Last: " + t.title + " ·";
+      var at = m.textContent.indexOf(needle);
+      if (t.title && at > -1)
+        m.textContent = m.textContent.slice(0, at) +
+          "Last: " + tcTitleCase(t.title) + " ·" +
+          m.textContent.slice(at + needle.length);
+    });
+  });
+  tcReviewBanner("tcStuReviewBanner", $("stuList"),
+    tcProvisionalAttempts().length, " in Results");
 };
 
 var tcPolishOpenAudience = openAudience;
 openAudience = function (slug, keepScroll) {
   tcPolishOpenAudience(slug, keepScroll);
   var t = findTest(slug);
-  if (t && $("detailTitle"))
+  if (!t) return;
+  if ($("detailTitle"))
     $("detailTitle").textContent = tcTitleCase(t.title);
+  /* Is test ki under-review submissions saaf badge ke saath. */
+  var rows = document.querySelectorAll("#detailAudience .srow");
+  (t.attemptLog || []).forEach(function (a, i) {
+    if (!a.provisional || !rows[i]) return;
+    var meta = rows[i].querySelector(".meta");
+    if (meta && !meta.querySelector(".tc-review-badge")) {
+      var badge = document.createElement("span");
+      badge.className = "tc-review-badge";
+      badge.textContent = "Under review";
+      meta.appendChild(badge);
+    }
+  });
+  var pending = (t.attemptLog || []).filter(function (a) {
+    return a.provisional;
+  }).length;
+  tcReviewBanner("tcDetailReviewBanner", $("detailAudience"), pending,
+    " — tap the student to review");
+};
+
+var tcPolishOpenPaper = openPaper;
+openPaper = function (arg) {
+  tcPolishOpenPaper(arg);
+  if ($("paperTitle") && paperState && paperState.reportTitle)
+    $("paperTitle").textContent = tcTitleCase(paperState.reportTitle);
+  var entry = (typeof currentPaperAttempt !== "undefined")
+    ? currentPaperAttempt : null;
+  if (entry && entry.provisional && $("paperVerdict") &&
+      !$("paperVerdict").querySelector(".tc-review-badge")) {
+    var badge = document.createElement("span");
+    badge.className = "tc-review-badge";
+    badge.textContent = "Under review — theory marks held";
+    $("paperVerdict").appendChild(badge);
+  }
+};
+
+var tcPolishShowLinkModal = showLinkModal;
+showLinkModal = function (t) {
+  tcPolishShowLinkModal(t);
+  if (t && $("modalTitle"))
+    $("modalTitle").textContent = tcTitleCase(t.title);
+};
+
+var tcPolishSyncResumeBar = syncResumeBar;
+syncResumeBar = function () {
+  tcPolishSyncResumeBar();
+  if (attempt && $("resumeTitle"))
+    $("resumeTitle").textContent =
+      "Test in progress — " + tcTitleCase(attempt.title);
+};
+
+/* Result screen par bhi test naam capitalised. */
+function tcTitleCaseResult() {
+  if (!attempt) return;
+  if ($("resTitle")) $("resTitle").textContent = tcTitleCase(attempt.title);
+  var span = document.querySelector("#resIdentity span");
+  if (span && span.textContent.indexOf(attempt.title) === 0)
+    span.textContent = tcTitleCase(attempt.title) +
+      span.textContent.slice(attempt.title.length);
+}
+var tcPolishSubmitTest = submitTest;
+submitTest = function (auto) {
+  var out = tcPolishSubmitTest(auto);
+  tcTitleCaseResult();
+  /* Server marking ke baad result dobara render hota hai. */
+  setTimeout(tcTitleCaseResult, 600);
+  setTimeout(tcTitleCaseResult, 1600);
+  return out;
+};
+
+/* Assistant chat card mein test naam capitalised (sirf jab card
+   asal test ka ho, aam heading na badle). */
+var tcPolishAddMsg = addMsg;
+addMsg = function (html, me) {
+  var el = tcPolishAddMsg(html, me);
+  try {
+    var titles = tests.map(function (t) { return t.title; });
+    if (pendingTest) titles.push(pendingTest.title);
+    Object.keys(pendingTests || {}).forEach(function (k) {
+      if (pendingTests[k]) titles.push(pendingTests[k].title);
+    });
+    (el || document).querySelectorAll(".chat-card h4").forEach(function (h) {
+      if (titles.indexOf(h.textContent) > -1)
+        h.textContent = tcTitleCase(h.textContent);
+    });
+  } catch (e) {}
+  return el;
 };
 
 /* Builder mein Publish neeche sticky bar mein hamesha mile, sirf
-   oopar scroll karke na dhoondhna pare. */
+   oopar scroll karke na dhoondhna pare. Bar fields na dhake —
+   is ke liye CSS mein builder ko padding-bottom di hai. */
 var tcPolishSyncBuilderBar = syncBuilderBar;
 syncBuilderBar = function () {
   tcPolishSyncBuilderBar();
