@@ -15,10 +15,12 @@
 <meta property="og:image" content="https://testcraftai.online/logo-bordered.png">
 <meta name="twitter:image" content="https://testcraftai.online/logo-bordered.png">
 <meta name="google-site-verification" content="kKKLEstspOuPUSfPPUkJsNBrLHrLzaiZAY8lJoBk5Dw">
-<link rel="apple-touch-icon" href="/logo.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
 <link rel="canonical" href="https://testcraftai.online/">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Cpath d='M4 29 L97 3 L40 38 L43 97 L26 45 Z' fill='%230a1512'/%3E%3Ccircle cx='80' cy='80' r='11' fill='%230e7a5f'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png">
 <title>TestCraft AI — Class tests, marked on submit</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -8169,6 +8171,23 @@ var tcDeleteTimers = {};    /* localId -> timeout id (undo window) */
 var tcOptionTimers = {};    /* localId -> timeout id (debounced PUT) */
 var tcPendingPublishes = {};/* localId -> true while POST/PUT in flight */
 
+/* Sign-in state has ONE source of truth: the Firebase user.
+   The duplicate's nav keys off its `user` variable, which its old
+   browser-profile flow could set without a real account — that is
+   how "Sign out" could show to someone who never signed in.
+   Force the signed-out nav whenever Firebase has no user, and hide
+   the static Settings "Sign out" button too. */
+var tcSyncNav = syncNav;
+syncNav = function () {
+  if (!tcFbUser) user = null;
+  tcSyncNav();
+  var settingsOut = document.querySelectorAll(
+    '#view-settings [data-act="signOut"]');
+  settingsOut.forEach(function (b) {
+    b.style.display = tcFbUser ? "" : "none";
+  });
+};
+
 function tcNextLocalId() {
   tcLocalSeq += 1;
   return Date.now() * 10 + (tcLocalSeq % 10);
@@ -8646,7 +8665,8 @@ signOut = function () {
 function tcOnAuthUser(fbUser) {
   tcFbUser = fbUser;
   if (!fbUser) {
-    if (user) { user = null; syncNav(); }
+    user = null; tcProfile = null;
+    syncNav(); renderAiStatus();
     return;
   }
   var email = fbUser.email || "";
@@ -9632,6 +9652,7 @@ window.addEventListener("beforeunload", tcPersistLocal);
 tests = [];
 activity = [];
 user = null;
+syncNav();
 tcRestoreLocal();
 tcLogoReveal();
 tcInitAuth();

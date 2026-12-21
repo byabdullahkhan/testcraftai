@@ -4460,7 +4460,7 @@ function buildMemberEmailHtml(
   <body style="margin:0;padding:24px;background:#f6f7fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">
       <div style="padding:20px 24px;border-bottom:1px solid #e2e8f0">
-        <img src="https://testcraftai.online/favicon-192x192.png" alt="TestCraft AI" width="48" height="48" style="display:block;border-radius:12px">
+        <img src="https://testcraftai.online/logo-bordered.png" alt="TestCraft AI" width="48" height="48" style="display:block;border-radius:12px">
         <div style="font-size:20px;font-weight:800;margin-top:10px">TestCraft AI</div>
         <div style="font-size:12px;color:#64748b">Smart Test Creator &amp; AI Evaluator</div>
       </div>
@@ -4558,7 +4558,7 @@ function buildMarketingEmailHtml(subject: string, bodyText: string, recipient: M
   <body style="margin:0;padding:24px;background:#f6f7fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">
       <div style="padding:20px 24px;border-bottom:1px solid #e2e8f0">
-        <img src="https://testcraftai.online/favicon-192x192.png" alt="TestCraft AI" width="48" height="48" style="display:block;border-radius:12px">
+        <img src="https://testcraftai.online/logo-bordered.png" alt="TestCraft AI" width="48" height="48" style="display:block;border-radius:12px">
         <div style="font-size:20px;font-weight:800;margin-top:10px">TestCraft AI</div>
         <div style="font-size:12px;color:#64748b">Smart Test Creator &amp; AI Evaluator</div>
       </div>

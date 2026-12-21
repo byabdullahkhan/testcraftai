@@ -32,9 +32,13 @@ npx vite build --base=/
 ```
 
 Deploy path is unchanged: push to `main` → GitHub Pages workflow →
-vite build → `dist/` (CNAME, public assets incl. borderless
-`favicon.svg` and `logo-bordered.png`). The workflow no longer
-regenerates the old blue-T favicons over the dart logo.
+vite build → `dist/`. Logo PNGs are generated at deploy time by
+`bridge/make_logos.py` (binary files cannot ride the snapshot push,
+and the workflow previously regenerated the OLD blue-T favicons over
+the dart logo — that block is removed): tab icons borderless dart on
+transparency, `logo-bordered.png` bordered for og:image and email.
+Sign-in nav state is driven only by the Firebase user (bridge wraps
+`syncNav`); signed out always shows Sign in, never Sign out.
 
 ## Known gaps (server model limits, not hidden)
 

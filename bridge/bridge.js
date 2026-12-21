@@ -24,6 +24,23 @@ var tcDeleteTimers = {};    /* localId -> timeout id (undo window) */
 var tcOptionTimers = {};    /* localId -> timeout id (debounced PUT) */
 var tcPendingPublishes = {};/* localId -> true while POST/PUT in flight */
 
+/* Sign-in state has ONE source of truth: the Firebase user.
+   The duplicate's nav keys off its `user` variable, which its old
+   browser-profile flow could set without a real account — that is
+   how "Sign out" could show to someone who never signed in.
+   Force the signed-out nav whenever Firebase has no user, and hide
+   the static Settings "Sign out" button too. */
+var tcSyncNav = syncNav;
+syncNav = function () {
+  if (!tcFbUser) user = null;
+  tcSyncNav();
+  var settingsOut = document.querySelectorAll(
+    '#view-settings [data-act="signOut"]');
+  settingsOut.forEach(function (b) {
+    b.style.display = tcFbUser ? "" : "none";
+  });
+};
+
 function tcNextLocalId() {
   tcLocalSeq += 1;
   return Date.now() * 10 + (tcLocalSeq % 10);
@@ -501,7 +518,8 @@ signOut = function () {
 function tcOnAuthUser(fbUser) {
   tcFbUser = fbUser;
   if (!fbUser) {
-    if (user) { user = null; syncNav(); }
+    user = null; tcProfile = null;
+    syncNav(); renderAiStatus();
     return;
   }
   var email = fbUser.email || "";
@@ -1487,6 +1505,7 @@ window.addEventListener("beforeunload", tcPersistLocal);
 tests = [];
 activity = [];
 user = null;
+syncNav();
 tcRestoreLocal();
 tcLogoReveal();
 tcInitAuth();

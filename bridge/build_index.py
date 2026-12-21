@@ -26,8 +26,14 @@ STATIC_REPLACEMENTS = [
      '<meta property="og:image" content="https://testcraftai.online/logo-bordered.png">\n'
      '<meta name="twitter:image" content="https://testcraftai.online/logo-bordered.png">\n'
      '<meta name="google-site-verification" content="kKKLEstspOuPUSfPPUkJsNBrLHrLzaiZAY8lJoBk5Dw">\n'
-     '<link rel="apple-touch-icon" href="/logo.svg">\n'
+     '<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n'
      '<link rel="manifest" href="/site.webmanifest">'),
+    # tab logo: borderless dart only — no white box, no border
+    # (the bordered logo stays on og:image, the outside/Google logo)
+    ('<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 100 100\'%3E%3Crect width=\'100\' height=\'100\' fill=\'white\'/%3E%3Cpath d=\'M4 29 L97 3 L40 38 L43 97 L26 45 Z\' fill=\'%230a1512\'/%3E%3Ccircle cx=\'80\' cy=\'80\' r=\'11\' fill=\'%230e7a5f\'/%3E%3C/svg%3E">',
+     '<link rel="icon" type="image/svg+xml" href="/favicon.svg">\n'
+     '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">\n'
+     '<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png">'),
     # --- hero / home ---
     ("Smart Draft (offline) or your own Gemini key drafts the questions and the answer key — you check the paper, share its access code, and read the scores and weak topics from attempts in this browser.",
      "TestCraft AI drafts the questions and the answer key — you check the paper, share one link, and read the scores and weak topics as students submit."),
