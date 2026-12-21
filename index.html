@@ -8915,8 +8915,10 @@ renderDash = function () {
   }
   if (!tests.length) {
     var cards = $("dashCards");
-    if (cards) cards.innerHTML =
-      '<div class="empty" style="grid-column:1/-1"><b>Loading your tests…</b></div>';
+    if (cards) cards.innerHTML = tcHydrateFailedFor === tcFbUser.uid
+      ? '<div class="empty" style="grid-column:1/-1"><b>Your tests could not be loaded.</b>' +
+        '<br>Check your connection, then reload this page. Your tests are safe on the server.</div>'
+      : '<div class="empty" style="grid-column:1/-1"><b>Loading your tests…</b></div>';
     var act = $("dashActivity");
     if (act) act.innerHTML = '<div class="empty">Loading…</div>';
   }
@@ -8924,10 +8926,13 @@ renderDash = function () {
 
 /* Load the signed-in teacher's real tests + submissions. Sample tests
    from the duplicate are dropped: the dashboard shows only real data. */
+var tcHydrateFailedFor = null;
 function tcHydrate() {
   if (!tcFbUser) return Promise.resolve();
   var uid = tcFbUser.uid;
+  tcHydrateFailedFor = null;
   return tcFetch("/api/tests").then(function (r) {
+    if (!tcFbUser || tcFbUser.uid !== uid) return;
     if (!r.ok || !r.data || !Array.isArray(r.data.tests))
       throw new Error(tcErrText(r, "Could not load your tests"));
     var serverTests = r.data.tests;
@@ -8963,6 +8968,9 @@ function tcHydrate() {
         tcSaveDashStats();
       });
   }).catch(function (err) {
+    if (!tcFbUser || tcFbUser.uid !== uid) return;
+    tcHydrateFailedFor = uid;
+    tcRefreshViews();
     toast("Could not load your tests from the server — " +
       (err && err.message ? err.message : "check your connection and reload"));
   });
