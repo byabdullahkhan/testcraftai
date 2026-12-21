@@ -4081,7 +4081,7 @@ app.post('/api/users/sync', async (req, res) => {
   try {
     const existing = await fsGetDoc<UserProfile>(`users/${uid}`, idToken);
     if (existing) {
-      const resolvedRole: 'admin' | 'instructor' = isAdmin ? 'admin' : existing.role === 'admin' ? 'admin' : 'instructor';
+      const resolvedRole: 'admin' | 'instructor' = isAdmin ? 'admin' : 'instructor';
       const updatedUser: UserProfile = {
         uid,
         username: existing.username || cleanUname,
@@ -4092,7 +4092,7 @@ app.post('/api/users/sync', async (req, res) => {
         createdAt: existing.createdAt || now,
         lastLoginAt: now,
       };
-      const updateMask = ['username', 'displayName', 'lastLoginAt'];
+      const updateMask = ['username', 'displayName', 'lastLoginAt', 'role'];
       if (updatedUser.email) updateMask.push('email');
       if (updatedUser.photoURL) updateMask.push('photoURL');
       await fsPatchDoc(`users/${uid}`, updatedUser, idToken, updateMask);
@@ -4902,6 +4902,138 @@ app.get('/api/admin/users', async (req, res) => {
   }
 });
 
+// Admin panel overview: every teacher, every test, every student.
+// Super-admin only (verified admin email). Read-only summary — no
+// answer keys, no edits. The admin also appears here as a teacher
+// in their own right, with their own tests and students.
+app.get('/api/admin/overview', async (req, res) => {
+  const authz = await authorizeSuperAdmin(req, res);
+  if (!authz.ok) return;
+  if (!authz.idToken) {
+    return res.status(401).json({
+      error: 'A verified Firebase super-admin session token is required for the admin panel.',
+    });
+  }
+
+  try {
+    const [users, tests] = await Promise.all([
+      fsListCollection<UserProfile>('users', authz.idToken),
+      fsListCollection<Test>('tests', authz.idToken),
+    ]);
+
+    const submissionsByTest = new Map<string, TestSubmission[]>();
+    await Promise.all(
+      tests.map(async t => {
+        try {
+          submissionsByTest.set(
+            t.id,
+            await fsListCollection<TestSubmission>(`tests/${t.id}/submissions`, authz.idToken)
+          );
+        } catch {
+          submissionsByTest.set(t.id, []);
+        }
+      })
+    );
+
+    const teacherByUid = new Map<string, any>();
+    users.forEach(u => {
+      teacherByUid.set(u.uid, {
+        uid: u.uid,
+        displayName: u.displayName || u.username || 'Teacher',
+        username: u.username || '',
+        email: u.email || '',
+        photoURL: u.photoURL || '',
+        isAdmin: Boolean(
+          u.email && u.email.trim().toLowerCase() === authz.email.trim().toLowerCase()
+        ),
+        createdAt: u.createdAt || '',
+        lastLoginAt: u.lastLoginAt || '',
+        testsCount: 0,
+        submissionsCount: 0,
+      });
+    });
+    // Teachers who own tests but have no user record still show up.
+    tests.forEach(t => {
+      if (t.creatorUid && !teacherByUid.has(t.creatorUid)) {
+        teacherByUid.set(t.creatorUid, {
+          uid: t.creatorUid,
+          displayName: t.creatorName || t.creatorUsername || 'Teacher',
+          username: t.creatorUsername || '',
+          email: t.creatorEmail || '',
+          photoURL: '',
+          isAdmin: Boolean(
+            t.creatorEmail &&
+              t.creatorEmail.trim().toLowerCase() === authz.email.trim().toLowerCase()
+          ),
+          createdAt: '',
+          lastLoginAt: '',
+          testsCount: 0,
+          submissionsCount: 0,
+        });
+      }
+    });
+
+    const students: any[] = [];
+    const testRows = tests.map(t => {
+      const subs = submissionsByTest.get(t.id) || [];
+      const teacher = t.creatorUid ? teacherByUid.get(t.creatorUid) : null;
+      if (teacher) {
+        teacher.testsCount += 1;
+        teacher.submissionsCount += subs.length;
+      }
+      subs.forEach(sub => {
+        students.push({
+          id: sub.id,
+          name: sub.studentName || 'Student',
+          identifier: sub.studentIdentifier || '',
+          testId: t.id,
+          testTitle: t.title,
+          testSlug: t.slug || slugifyTitle(t.title),
+          teacherUid: t.creatorUid || '',
+          teacherName: teacher?.displayName || t.creatorName || '',
+          teacherEmail: teacher?.email || t.creatorEmail || '',
+          percentage: typeof sub.percentage === 'number' ? Math.round(sub.percentage) : null,
+          submittedAt: sub.submittedAt || '',
+        });
+      });
+      return {
+        id: t.id,
+        slug: t.slug || slugifyTitle(t.title),
+        title: t.title,
+        subject: t.subject || '',
+        createdAt: t.createdAt || '',
+        questionCount: Array.isArray(t.questions) ? t.questions.length : 0,
+        submissionCount: subs.length,
+        teacherUid: t.creatorUid || '',
+        teacherName: teacher?.displayName || t.creatorName || '',
+        teacherEmail: teacher?.email || t.creatorEmail || '',
+      };
+    });
+
+    const teachers = Array.from(teacherByUid.values()).sort((a, b) =>
+      String(b.lastLoginAt || b.createdAt).localeCompare(String(a.lastLoginAt || a.createdAt))
+    );
+    testRows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    students.sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)));
+
+    return res.json({
+      admin: { email: authz.email },
+      counts: {
+        teachers: teachers.length,
+        tests: testRows.length,
+        students: students.length,
+      },
+      teachers,
+      tests: testRows,
+      students,
+    });
+  } catch (err: any) {
+    return res.status(err instanceof FirestoreHttpError ? err.status : 500).json({
+      error: err?.message || 'Failed to load the admin panel.',
+    });
+  }
+});
+
 app.delete('/api/admin/users/:targetUid', async (req, res) => {
   const authz = await authorizeSuperAdmin(req, res);
   if (!authz.ok) return;
@@ -4992,34 +5124,30 @@ app.post('/api/activities/log', async (req, res) => {
 // API ROUTES: TESTS & SUBMISSIONS (CLOUD FIRESTORE BACKED)
 // ------------------------------------
 
-// 1. Get all tests belonging strictly to the signed-in teacher (or all if verified super-admin)
+// 1. Get tests belonging strictly to the signed-in teacher.
+// The teacher area is the same for everyone, including the admin:
+// it only ever returns the signed-in account's own tests. The admin
+// sees every teacher/test/student only through /api/admin/overview.
 app.get('/api/tests', async (req, res) => {
   const authResult = await requireAuthenticatedUser(req, res);
   if (!authResult) return;
 
-  const { idToken, decoded, isAdmin } = authResult;
-  const requestedUid = (req.query.creatorUid as string | undefined)?.trim();
+  const { idToken, decoded } = authResult;
 
   try {
-    let tests: Test[];
-    if (isAdmin && !requestedUid) {
-      tests = await fsListCollection<Test>('tests', idToken);
-    } else {
-      const targetUid = isAdmin && requestedUid ? requestedUid : decoded.uid;
-      tests = await fsRunQuery<Test>(
-        {
-          from: [{ collectionId: 'tests' }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'creatorUid' },
-              op: 'EQUAL',
-              value: { stringValue: targetUid },
-            },
+    const tests = await fsRunQuery<Test>(
+      {
+        from: [{ collectionId: 'tests' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'creatorUid' },
+            op: 'EQUAL',
+            value: { stringValue: decoded.uid },
           },
         },
-        idToken
-      );
-    }
+      },
+      idToken
+    );
 
     const enriched = await Promise.all(
       tests.map(async test => {
@@ -5060,8 +5188,7 @@ app.get('/api/tests', async (req, res) => {
       })
     );
 
-    const tombstoneUid = isAdmin && !requestedUid ? null : isAdmin && requestedUid ? requestedUid : decoded.uid;
-    const deletedTestIds = await listTestTombstoneIds(tombstoneUid);
+    const deletedTestIds = await listTestTombstoneIds(decoded.uid);
     res.json({ tests: enriched, deletedTestIds });
   } catch (err: any) {
     console.warn('GET /api/tests Firestore error:', err?.message || err);
@@ -5132,7 +5259,7 @@ app.get('/api/tests/:id/take', async (req, res) => {
   });
 });
 
-// 3. Get complete test details with answers (Strictly owning teacher or super-admin)
+// 3. Get complete test details with answers (strictly the owning teacher)
 app.get('/api/tests/:id', async (req, res) => {
   const authResult = await requireAuthenticatedUser(req, res);
   if (!authResult) return;
@@ -5144,7 +5271,7 @@ app.get('/api/tests/:id', async (req, res) => {
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  if (!authResult.isAdmin && test.creatorUid !== authResult.decoded.uid) {
+  if (test.creatorUid !== authResult.decoded.uid) {
     return res.status(403).json({ error: 'Permission denied to view full answer key for this test.' });
   }
 
@@ -5269,19 +5396,19 @@ app.post('/api/tests', async (req, res) => {
   }
 });
 
-// Update / Edit test in Firestore (Owning teacher or super-admin)
+// Update / Edit test in Firestore (owning teacher only)
 app.put('/api/tests/:id', async (req, res) => {
   const authResult = await requireAuthenticatedUser(req, res);
   if (!authResult) return;
 
-  const { idToken, decoded, isAdmin } = authResult;
+  const { idToken, decoded } = authResult;
   const { id } = req.params;
   const existingTest = await findTestInFirestore(id, idToken);
   if (!existingTest) {
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  if (!isAdmin && existingTest.creatorUid !== decoded.uid) {
+  if (existingTest.creatorUid !== decoded.uid) {
     return res.status(403).json({ error: 'Permission denied to edit this test' });
   }
 
@@ -5388,23 +5515,23 @@ app.put('/api/tests/:id', async (req, res) => {
   }
 });
 
-// Delete test and its subcollection documents (Owning teacher or super-admin)
+// Delete test and its subcollection documents (owning teacher only)
 app.delete('/api/tests/:id', async (req, res) => {
   const authResult = await requireAuthenticatedUser(req, res);
   if (!authResult) return;
 
-  const { idToken, decoded, isAdmin } = authResult;
+  const { idToken, decoded } = authResult;
   const { id } = req.params;
   const test = await findTestInFirestore(id, idToken);
   if (!test) {
     const tombstone = await getTestTombstone(toValidFirestoreId(id, 'test'));
-    if (tombstone && (isAdmin || tombstone.creatorUid === decoded.uid)) {
+    if (tombstone && tombstone.creatorUid === decoded.uid) {
       return res.json({ message: 'Test already deleted', deletedId: tombstone.id });
     }
     return res.status(404).json({ error: 'Test not found' });
   }
 
-  if (!isAdmin && test.creatorUid !== decoded.uid) {
+  if (test.creatorUid !== decoded.uid) {
     return res.status(403).json({ error: 'Permission denied to delete this test.' });
   }
 
@@ -6476,7 +6603,7 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
   }
 });
 
-// 7. Get submissions for a test (Owning teacher or super-admin)
+// 7. Get submissions for a test (owning teacher only)
 app.get('/api/tests/:id/submissions', async (req, res) => {
   const authResult = await requireAuthenticatedUser(req, res);
   if (!authResult) return;
@@ -6486,7 +6613,7 @@ app.get('/api/tests/:id/submissions', async (req, res) => {
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
-  if (!authResult.isAdmin && test.creatorUid !== authResult.decoded.uid) {
+  if (test.creatorUid !== authResult.decoded.uid) {
     return res.status(403).json({ error: 'Permission denied to view submissions for this test.' });
   }
 
@@ -6526,7 +6653,7 @@ app.post('/api/tests/:id/submissions/:submissionId/review', async (req, res) => 
   if (!test) {
     return res.status(404).json({ error: 'Test not found' });
   }
-  if (!authResult.isAdmin && test.creatorUid !== authResult.decoded.uid) {
+  if (test.creatorUid !== authResult.decoded.uid) {
     return res.status(403).json({ error: 'Permission denied to review submissions for this test.' });
   }
 

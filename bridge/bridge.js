@@ -23,6 +23,37 @@ var tcChatHistory = [];     /* backend AI chat turns [{role,text}] */
 var tcDeleteTimers = {};    /* localId -> timeout id (undo window) */
 var tcOptionTimers = {};    /* localId -> timeout id (debounced PUT) */
 var tcPendingPublishes = {};/* localId -> true while POST/PUT in flight */
+var tcIsAdmin = false;     /* server says this account is the admin */
+var tcStudentLinkTests = []; /* tests opened from a student link; never
+                                part of the teacher's own list */
+var tcAdminData = null;    /* /api/admin/overview payload */
+var tcAdminLoading = false;
+
+/* Abdullah's selected duplicate avatars (ten girl + ten boy cartoon
+   faces in bridge/avatars.js), matched from the student's name.
+   This replaces the duplicate's later generic inline-SVG faces. */
+avatarImg = function (name, saved) {
+  var a = parseSavedAvatar(saved, name);
+  var src = TC_AVATARS[a.gender][a.index];
+  return '<img class="avatar-img" src="' + src + '" alt="" loading="lazy" decoding="async">';
+};
+(function tcRerenderHeroAvatars() {
+  var box = $("avatars");
+  if (!box) return;
+  var labels = ["Ahmed Raza", "Fatima Noor", "Ali Hamza", "Ayesha Khan", "Maryam Aslam", "Bilal Ahmed"];
+  box.innerHTML = labels.map(function (n) {
+    return '<span class="av" role="img" aria-label="' + esc(n) + '">' + avatarImg(n) + '</span>';
+  }).join("") + '<span class="av more" role="img" aria-label="and more students">+30</span>';
+})();
+
+/* Student-link tests live outside `tests` so they never appear in a
+   teacher's dashboard/students/results; findTest still resolves them
+   for the student flow and server marking. */
+var tcFindTest = findTest;
+findTest = function (slug) {
+  return tcFindTest(slug) ||
+    tcStudentLinkTests.filter(function (t) { return t.slug === slug; })[0] || null;
+};
 
 /* Sign-in state has ONE source of truth: the Firebase user.
    The duplicate's nav keys off its `user` variable, which its old
@@ -39,7 +70,223 @@ syncNav = function () {
   settingsOut.forEach(function (b) {
     b.style.display = tcFbUser ? "" : "none";
   });
+  tcRenderAccountNav();
 };
+
+
+/* ---------- account chip (photo + name) and admin panel ---------- */
+(function tcAccountCss() {
+  var st = document.createElement("style");
+  st.textContent =
+    ".tc-profile-chip{display:inline-flex;align-items:center;gap:9px;padding:5px 13px 5px 5px;" +
+    "border:1px solid var(--line2);border-radius:999px;background:#fff;color:var(--ink);" +
+    "font-weight:800;font-size:14px;min-height:44px;max-width:230px}" +
+    ".tc-profile-chip:hover{background:var(--tint)}" +
+    ".tc-profile-photo{width:34px;height:34px;border-radius:50%;object-fit:cover;flex:none;" +
+    "display:grid;place-items:center;background:var(--indigo);color:#fff;font-size:13px;font-weight:800}" +
+    ".tc-profile-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+    ".tc-mobile-profile{display:flex;align-items:center;gap:11px;padding:12px 14px;font-weight:800;color:var(--ink)}" +
+    ".tc-mobile-profile small{display:block;color:var(--muted);font-weight:700;font-size:12.5px}" +
+    ".tc-admin-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0 26px}" +
+    ".tc-admin-list{display:flex;flex-direction:column;gap:10px;margin:14px 0 30px}" +
+    ".tc-admin-row{display:flex;align-items:center;gap:13px;border:1px solid var(--line);" +
+    "background:#fff;border-radius:16px;padding:14px 16px}" +
+    ".tc-admin-row .sav{width:44px;height:44px;flex:none;border-radius:50%;overflow:hidden}" +
+    ".tc-admin-row b{color:var(--ink);display:block;overflow-wrap:anywhere}" +
+    ".tc-admin-row small{color:var(--muted);font-weight:700;display:block;overflow-wrap:anywhere}" +
+    ".tc-admin-row .tc-admin-meta{margin-left:auto;text-align:right;flex:none;color:var(--muted);font-weight:800;font-size:13px}" +
+    ".tc-admin-badge{display:inline-block;background:var(--ink);color:#fff;border-radius:999px;" +
+    "padding:2px 9px;font-size:11px;font-weight:800;letter-spacing:.06em;margin-left:7px;vertical-align:2px}" +
+    "@media(max-width:1180px){.tc-profile-name{display:none}.tc-profile-chip{padding:5px}}" +
+    "@media(max-width:700px){.tc-admin-btn{display:none}.tc-admin-grid{grid-template-columns:1fr}" +
+    ".tc-admin-row{align-items:flex-start}.tc-admin-row .tc-admin-meta{margin-left:0;text-align:left}}";
+  document.head.appendChild(st);
+})();
+function tcInitials(name) {
+  return String(name || "T").trim().split(/\s+/).slice(0, 2)
+    .map(function (w) { return w.charAt(0).toUpperCase(); }).join("") || "T";
+}
+function tcProfilePhotoEl(size) {
+  var name = (tcProfile && tcProfile.displayName) || (user && user.name) || "Teacher";
+  var photo = (tcProfile && tcProfile.photoURL) || (tcFbUser && tcFbUser.photoURL) || "";
+  if (photo) {
+    var img = document.createElement("img");
+    img.className = "tc-profile-photo";
+    img.src = photo;
+    img.alt = "";
+    img.referrerPolicy = "no-referrer";
+    img.onerror = function () {
+      var span = document.createElement("span");
+      span.className = "tc-profile-photo";
+      span.textContent = tcInitials(name);
+      if (img.parentNode) img.parentNode.replaceChild(span, img);
+    };
+    return img;
+  }
+  var span = document.createElement("span");
+  span.className = "tc-profile-photo";
+  span.textContent = tcInitials(name);
+  return span;
+}
+/* After Google/email login the top bar must clearly show who is
+   signed in: profile photo + name. The Admin panel option appears
+   only on the admin's own account. */
+function tcRenderAccountNav() {
+  var menu = $("mobileMenu");
+  var oldRow = $("tcMobileProfile");
+  var oldAdmin = $("tcMobileAdminBtn");
+  if (!tcFbUser || !user) {
+    if (oldRow) oldRow.remove();
+    if (oldAdmin) oldAdmin.remove();
+    return;
+  }
+  var name = (tcProfile && tcProfile.displayName) || user.name || "Teacher";
+  var email = (tcProfile && tcProfile.email) || user.email || "";
+  var cta = $("navCta");
+  if (cta && !cta.querySelector(".tc-profile-chip")) {
+    var chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "tc-profile-chip";
+    chip.title = email ? name + " (" + email + ") — signed in" : name + " — signed in";
+    chip.setAttribute("aria-label", "Signed in as " + name + ". Open settings.");
+    chip.appendChild(tcProfilePhotoEl());
+    var nameSpan = document.createElement("span");
+    nameSpan.className = "tc-profile-name";
+    nameSpan.textContent = name;
+    chip.appendChild(nameSpan);
+    chip.addEventListener("click", function () { go("settings"); });
+    cta.insertBefore(chip, cta.firstChild);
+    if (tcIsAdmin) {
+      var adminBtn = document.createElement("button");
+      adminBtn.type = "button";
+      adminBtn.className = "btn ghost nav-extra tc-admin-btn";
+      adminBtn.textContent = "Admin panel";
+      adminBtn.addEventListener("click", function () { tcOpenAdminPanel(); });
+      cta.insertBefore(adminBtn, chip.nextSibling);
+    }
+  }
+  if (menu) {
+    if (!oldRow) {
+      oldRow = document.createElement("div");
+      oldRow.id = "tcMobileProfile";
+      oldRow.className = "tc-mobile-profile";
+      menu.insertBefore(oldRow, menu.firstChild);
+    }
+    oldRow.innerHTML = "";
+    oldRow.appendChild(tcProfilePhotoEl());
+    var txt = document.createElement("span");
+    txt.textContent = name;
+    var small = document.createElement("small");
+    small.textContent = email || "Signed in";
+    txt.appendChild(small);
+    oldRow.appendChild(txt);
+    if (tcIsAdmin && !oldAdmin) {
+      oldAdmin = document.createElement("button");
+      oldAdmin.id = "tcMobileAdminBtn";
+      oldAdmin.type = "button";
+      oldAdmin.textContent = "Admin panel";
+      oldAdmin.addEventListener("click", function () { closeMenu(); tcOpenAdminPanel(); });
+      var dash = $("mDashBtn");
+      if (dash && dash.parentNode === menu) menu.insertBefore(oldAdmin, dash);
+      else menu.appendChild(oldAdmin);
+    }
+    if (!tcIsAdmin && oldAdmin) oldAdmin.remove();
+  }
+}
+function tcEnsureAdminView() {
+  var view = $("view-admin");
+  if (view) return view;
+  view = document.createElement("div");
+  view.className = "view";
+  view.id = "view-admin";
+  view.innerHTML =
+    '<div class="app"><div class="app-head"><div>' +
+    "<h2>Admin panel</h2>" +
+    "<p>Every teacher, every test and every student on TestCraft AI. " +
+    "Your own teacher dashboard still shows only your tests.</p></div>" +
+    '<button class="btn" data-act="refreshAdminPanel">Refresh</button></div>' +
+    '<div id="tcAdminBody"><p class="hint">Loading…</p></div></div>';
+  var help = $("view-help");
+  if (help && help.parentNode) help.parentNode.insertBefore(view, help);
+  else document.querySelector(".wrap").appendChild(view);
+  return view;
+}
+function tcAdminRow(avatarHtml, title, sub, meta) {
+  return '<div class="tc-admin-row">' + avatarHtml +
+    "<div><b>" + title + "</b><small>" + sub + "</small></div>" +
+    '<div class="tc-admin-meta">' + meta + "</div></div>";
+}
+function tcRenderAdminPanel() {
+  var body = $("tcAdminBody");
+  if (!body) return;
+  if (tcAdminLoading && !tcAdminData) {
+    body.innerHTML = '<p class="hint">Loading every teacher, test and student…</p>';
+    return;
+  }
+  if (!tcAdminData) {
+    body.innerHTML = '<p class="hint">Could not load the admin panel. Press Refresh to try again.</p>';
+    return;
+  }
+  var d = tcAdminData;
+  var html = '<div class="tc-admin-grid">' +
+    stat(d.counts.teachers, "Teachers") +
+    stat(d.counts.tests, "Tests") +
+    stat(d.counts.students, "Student submissions") + "</div>";
+  html += "<h3>Teachers</h3><div class=\"tc-admin-list\">";
+  html += d.teachers.length ? d.teachers.map(function (t) {
+    var avatar = t.photoURL
+      ? '<span class="sav"><img class="avatar-img" src="' + esc(t.photoURL) +
+        '" alt="" referrerpolicy="no-referrer" loading="lazy"></span>'
+      : studentAvatarSpan(t.displayName, null);
+    return tcAdminRow(avatar,
+      esc(t.displayName) + (t.isAdmin ? '<span class="tc-admin-badge">ADMIN · YOU</span>' : ""),
+      esc(t.email || ("@" + (t.username || ""))),
+      t.testsCount + " test(s)<br>" + t.submissionsCount + " submission(s)");
+  }).join("") : '<p class="hint">No teachers yet.</p>';
+  html += "</div><h3>All tests</h3><div class=\"tc-admin-list\">";
+  html += d.tests.length ? d.tests.map(function (t) {
+    return tcAdminRow(studentAvatarSpan(t.teacherName || t.title, null),
+      esc(t.title),
+      esc((t.subject ? t.subject + " · " : "") + (t.teacherName || "Teacher") +
+        (t.teacherEmail ? " · " + t.teacherEmail : "")),
+      t.questionCount + " question(s)<br>" + t.submissionCount + " submission(s)");
+  }).join("") : '<p class="hint">No tests yet.</p>';
+  html += "</div><h3>All students</h3><div class=\"tc-admin-list\">";
+  html += d.students.length ? d.students.map(function (st) {
+    return tcAdminRow(studentAvatarSpan(st.name, null),
+      esc(st.name) + (st.identifier ? " · " + esc(st.identifier) : ""),
+      esc(st.testTitle + " · " + (st.teacherName || "Teacher")),
+      (st.percentage == null ? "" : st.percentage + "%<br>") +
+        esc(st.submittedAt ? new Date(st.submittedAt).toLocaleDateString() : ""));
+  }).join("") : '<p class="hint">No student submissions yet.</p>';
+  html += "</div>";
+  body.innerHTML = html;
+}
+function tcLoadAdminPanel() {
+  if (!tcIsAdmin || tcAdminLoading) return Promise.resolve();
+  tcAdminLoading = true;
+  tcRenderAdminPanel();
+  return tcFetch("/api/admin/overview").then(function (r) {
+    tcAdminLoading = false;
+    if (r.ok && r.data && r.data.counts) tcAdminData = r.data;
+    else toast("Could not load the admin panel — " + tcErrText(r, "please try again"));
+    tcRenderAdminPanel();
+  }).catch(function () {
+    tcAdminLoading = false;
+    toast("Could not load the admin panel — check your connection");
+    tcRenderAdminPanel();
+  });
+}
+function tcOpenAdminPanel() {
+  if (!tcFbUser) { openAuth(false); return; }
+  if (!tcIsAdmin) { toast("The admin panel is only for the admin account"); return; }
+  tcEnsureAdminView();
+  go("admin");
+  tcRenderAdminPanel();
+  tcLoadAdminPanel();
+}
+ACTIONS.openAdminPanel = function () { tcOpenAdminPanel(); };
+ACTIONS.refreshAdminPanel = function () { tcAdminData = null; tcLoadAdminPanel(); };
 
 function tcNextLocalId() {
   tcLocalSeq += 1;
@@ -340,9 +587,9 @@ function tcHydrate() {
     if (!r.ok || !r.data || !Array.isArray(r.data.tests))
       throw new Error(tcErrText(r, "Could not load your tests"));
     var serverTests = r.data.tests;
-    var keepStudent = tests.filter(function (t) { return t._fromLinkFetch; });
-    tests = serverTests.map(function (st) { return tcTestFromServer(st); })
-      .concat(keepStudent);
+    /* Only this account's own tests: the server already filters by
+       creator, and student-link tests never join the teacher list. */
+    tests = serverTests.map(function (st) { return tcTestFromServer(st); });
     tests.sort(function (a, b) {
       return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
     });
@@ -423,13 +670,17 @@ signIn = function (via) {
     return false;
   }
   if (via === "google") {
-    tcSetAuthBusy(true, "Opening Google…");
+    var googleBtn = document.querySelector('[data-act="signIn"][data-arg="google"]');
+    var googleBtnHtml = googleBtn ? googleBtn.innerHTML : "";
+    if (googleBtn) { googleBtn.disabled = true; googleBtn.textContent = "Opening Google…"; }
     var provider = new firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
     tcAuth.signInWithPopup(provider).then(function () {
-      tcSetAuthBusy(false); syncAuthMode();
+      if (googleBtn) { googleBtn.disabled = false; googleBtn.innerHTML = googleBtnHtml; }
+      syncAuthMode();
     }).catch(function (err) {
-      tcSetAuthBusy(false); syncAuthMode();
+      if (googleBtn) { googleBtn.disabled = false; googleBtn.innerHTML = googleBtnHtml; }
+      syncAuthMode();
       authFail(tcAuthErrorText(err));
     });
     return false;
@@ -500,9 +751,10 @@ forgotPassword = function () {
 signOut = function () {
   var finish = function () {
     tcFbUser = null; tcProfile = null; tcHydratedFor = null; tcAiLimit = null;
+    tcIsAdmin = false; tcAdminData = null;
     tcChatHistory = [];
     user = null; signup = false;
-    tests = tests.filter(function (t) { return t._fromLinkFetch; });
+    tests = [];
     activity = [];
     workspaceName = "";
     $("authPass").value = "";
@@ -518,7 +770,7 @@ signOut = function () {
 function tcOnAuthUser(fbUser) {
   tcFbUser = fbUser;
   if (!fbUser) {
-    user = null; tcProfile = null;
+    user = null; tcProfile = null; tcIsAdmin = false; tcAdminData = null;
     syncNav(); renderAiStatus();
     return;
   }
@@ -547,6 +799,11 @@ function tcOnAuthUser(fbUser) {
     if (r.ok && r.data && r.data.user) {
       tcProfile.username = r.data.user.username || tcProfile.username;
       tcProfile.displayName = r.data.user.displayName || tcProfile.displayName;
+      if (r.data.user.photoURL) tcProfile.photoURL = r.data.user.photoURL;
+      /* The server decides admin from the verified account email;
+         only that account gets the Admin panel option. */
+      tcIsAdmin = r.data.user.role === "admin";
+      if (!tcIsAdmin) tcAdminData = null;
       user = { name: tcProfile.displayName, email: email };
       syncNav();
     }
@@ -913,8 +1170,8 @@ function tcTestFromTake(st) {
 }
 function tcOpenStudentSlug(slug) {
   slug = String(slug || "").toLowerCase();
-  var existing = tests.filter(function (t) {
-    return t._fromLinkFetch && t.slug === slug;
+  var existing = tcStudentLinkTests.filter(function (t) {
+    return t.slug === slug;
   })[0];
   if (existing) { openStudentTest(existing); return Promise.resolve(true); }
   toast("Loading test…");
@@ -922,8 +1179,10 @@ function tcOpenStudentSlug(slug) {
     .then(function (r) {
       if (r.ok && r.data && r.data.test) {
         var t = tcTestFromTake(r.data.test);
-        tests = tests.filter(function (x) { return x.slug !== t.slug || !x._fromLinkFetch; });
-        tests.unshift(t);
+        tcStudentLinkTests = tcStudentLinkTests.filter(function (x) {
+          return x.slug !== t.slug;
+        });
+        tcStudentLinkTests.unshift(t);
         openStudentTest(t);
         return true;
       }

@@ -17,6 +17,9 @@ connected to the real backend by a bridge:
   settings profile PUT, teacher review POST, backend AI chat for
   Builder/Assistant (own Gemini key and Smart Draft remain fallbacks),
   logo reveal, draft/attempt persistence under bridge-owned keys.
+- `bridge/avatars.js` — Abdullah's selected duplicate student
+  avatars (ten girl + ten boy cartoon faces) as data URIs, matched
+  from the student's name; replaces the generic inline-SVG faces.
 - `bridge/build_index.py` — regenerates `index.html` from
   `~/workspace/your_files/testcraft-duplicate-site/testcraft-duplicate-site.html`
   plus the two bridge files, updating only copy that claimed
@@ -65,3 +68,19 @@ Sign-in nav state is driven only by the Firebase user (bridge wraps
   slightly between local display and server marking.
 - Live monitor shows submitted attempts; in-progress students on
   other devices are not streamed into this front-end.
+
+## Account, admin panel, avatars (21 Dec 2026)
+
+- Teacher area is identical for every account, admin included:
+  `GET /api/tests` returns only the signed-in account's own tests,
+  and detail/edit/delete/submissions/review are owner-only. A
+  student-link test never joins the teacher's list.
+- Admin panel: only the verified admin account (server role from
+  `/api/users/sync`) sees the "Admin panel" option. It reads
+  `GET /api/admin/overview` (super-admin only): every teacher
+  (admin included, as a teacher), every test, every student
+  submission. Read-only summary, no answer keys.
+- Signed-in top bar shows the account profile photo + name
+  (Google photo when present, initials otherwise), desktop and
+  mobile menu, so login state is unmistakable.
+- Google sign-in button carries the multicolour Google "G" logo.
