@@ -1,0 +1,1503 @@
+/* =====================================================================
+   TestCraft AI — real-backend bridge.
+   The duplicate site above is kept exactly as designed (layout, pages,
+   colours, wording except where it claimed "browser only"). This
+   bridge, inserted after every duplicate wrapper and before its init
+   calls, connects that front-end to the real backend:
+     - Firebase Auth (email/password, Google, password reset)
+     - GET/POST/PUT/DELETE /api/tests, submissions, profile sync
+     - public student link ?test=slug -> GET /take -> POST /submit
+     - backend AI chat for Builder/Assistant when signed in
+   Local numeric test ids stay numeric (the duplicate's UI keys on
+   them); the server id/slug ride along as t.serverId / t.slug.
+   ===================================================================== */
+var TC_API = "https://testcraftai-backend-gjnn.onrender.com";
+var TC_FIREBASE_CONFIG = __TC_FIREBASE_CONFIG__;
+var tcAuth = null;          /* firebase.auth() once initialised */
+var tcFbUser = null;        /* signed-in Firebase user, if any */
+var tcProfile = null;       /* {username, displayName, email, photoURL} */
+var tcHydratedFor = null;   /* uid whose tests are currently loaded */
+var tcLocalSeq = 0;
+var tcAiLimit = null;       /* {limit, used, remaining} from backend */
+var tcChatHistory = [];     /* backend AI chat turns [{role,text}] */
+var tcDeleteTimers = {};    /* localId -> timeout id (undo window) */
+var tcOptionTimers = {};    /* localId -> timeout id (debounced PUT) */
+var tcPendingPublishes = {};/* localId -> true while POST/PUT in flight */
+
+function tcNextLocalId() {
+  tcLocalSeq += 1;
+  return Date.now() * 10 + (tcLocalSeq % 10);
+}
+function tcCleanUsername(raw) {
+  var c = String(raw || "").toLowerCase().trim().replace(/^@+/, "")
+    .replace(/[^a-z0-9_]/g, "").replace(/_+/g, "_");
+  if (c.length < 3) c = (c + "_" + Math.random().toString(36).slice(2, 6)).slice(0, 20);
+  return c.slice(0, 24);
+}
+function tcIdToken() {
+  if (!tcFbUser) return Promise.resolve(null);
+  return tcFbUser.getIdToken().catch(function () { return null; });
+}
+/* fetch wrapper: resolves {status, data}; never throws on HTTP errors */
+function tcFetch(path, opts) {
+  opts = opts || {};
+  return tcIdToken().then(function (token) {
+    var headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = "Bearer " + token;
+    return fetch(TC_API + path, {
+      method: opts.method || "GET",
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    });
+  }).then(function (res) {
+    return res.json().catch(function () { return null; })
+      .then(function (data) { return { status: res.status, ok: res.ok, data: data }; });
+  });
+}
+function tcErrText(r, fallback) {
+  return (r && r.data && r.data.error) || fallback ||
+    ("Request failed" + (r ? " (HTTP " + r.status + ")" : ""));
+}
+
+/* ---------- shape mapping: server Test -> duplicate test ---------- */
+function tcQuestionFromServer(q, subject) {
+  var type = qType(q);
+  var out = {
+    type: type,
+    q: String(q.questionText || ""),
+    opts: [],
+    key: -1, keys: [],
+    marks: +q.marks || 2,
+    topic: subject || "General",
+    serverQid: q.id || null,
+    serverOptionIds: []
+  };
+  if (type === "mcq") {
+    var options = Array.isArray(q.options) ? q.options : [];
+    out.opts = options.map(function (o) { return String((o && o.text) || ""); });
+    out.serverOptionIds = options.map(function (o) { return o && o.id; });
+    var correct = Array.isArray(q.correctOptionIds) ? q.correctOptionIds : [];
+    var keys = [];
+    options.forEach(function (o, j) {
+      if (o && correct.indexOf(o.id) > -1) keys.push(j);
+    });
+    setCorrectKeys(out, keys);
+    out.partialRule = q.partialMarkingRule === "zero" ? "zero" : "half";
+    if (typeof q.correctCount === "number") out.correctCount = q.correctCount;
+  } else if (type === "true_false") {
+    out.opts = ["True", "False"];
+    if (typeof q.correctBoolean === "boolean")
+      setCorrectKeys(out, [q.correctBoolean ? 0 : 1]);
+  } else {
+    out.modelAnswer = String(q.modelAnswer || "");
+    if (q.markingProfile) out.profile = q.markingProfile;
+  }
+  return out;
+}
+function tcOptionsFromServer(st) {
+  var o = defaultTestOptions();
+  o.competitive = !!st.enableCompetitiveScoring;
+  o.showCreator = st.showCreatorName !== false;
+  o.timed = st.timeLimitMinutes != null;
+  if (st.expiresAt) {
+    o.availability = "scheduled";
+    o.closesAt = localDateTimeValue(new Date(st.expiresAt));
+  }
+  return o;
+}
+function tcTestFromServer(st, localId) {
+  var questions = (st.questions || []).map(function (q) {
+    return tcQuestionFromServer(q, st.subject);
+  });
+  var marksPer = 2;
+  var objective = questions.filter(function (q) { return qType(q) !== "theory"; });
+  if (objective.length) marksPer = objective[0].marks || 2;
+  var t = {
+    id: localId || tcNextLocalId(),
+    serverId: st.id,
+    title: st.title || "Untitled test",
+    subject: st.subject || "General",
+    instructions: st.instructions || "",
+    creator: st.creatorName || "",
+    qs: questions.length,
+    marks: st.totalMarks || totalMarksOf(questions, marksPer),
+    marksPer: marksPer,
+    time: st.timeLimitMinutes != null ? +st.timeLimitMinutes : 60,
+    attempts: +st.submissionCount || 0,
+    avg: null,
+    slug: st.slug || st.id,
+    live: true,
+    portable: true,
+    options: tcOptionsFromServer(st),
+    questions: questions,
+    attemptLog: [],
+    createdAt: st.createdAt || null
+  };
+  optOf(t);
+  return t;
+}
+
+/* ---------- shape mapping: duplicate test -> server payload ---------- */
+function tcQuestionToServer(q, index) {
+  var type = qType(q);
+  var qid = q.serverQid || ("q_" + (index + 1) + "_" + Date.now());
+  var out = { id: qid, type: type, questionText: String(q.q || ""), marks: qMarks(q, 2) };
+  if (type === "mcq") {
+    var opts = (q.opts || []).slice(0, 6);
+    out.options = opts.map(function (text, j) {
+      return {
+        id: (q.serverOptionIds && q.serverOptionIds[j]) || (qid + "-opt-" + j),
+        text: String(text || "")
+      };
+    });
+    out.correctOptionIds = correctKeys(q).map(function (k) {
+      return out.options[k] ? out.options[k].id : null;
+    }).filter(Boolean);
+    out.partialMarkingRule = q.partialRule === "zero" ? "zero" : "half";
+  } else if (type === "true_false") {
+    out.correctBoolean = correctKeys(q)[0] !== 1;
+  } else {
+    out.modelAnswer = String(q.modelAnswer || "");
+  }
+  return out;
+}
+function tcLinkDurationMinutes(t) {
+  /* The server stores expiry as linkDurationMinutes from createdAt.
+     Translate the duplicate's availability into that, as closely as
+     the server model allows. */
+  var o = optOf(t);
+  if (o.availability === "always") return null;
+  var created = t.createdAt ? Date.parse(t.createdAt) : Date.now();
+  if (isNaN(created)) created = Date.now();
+  if (o.availability === "closed") {
+    /* 1 minute from creation: already past for any older test. */
+    return 1;
+  }
+  if (o.closesAt) {
+    var mins = Math.round((Date.parse(o.closesAt) - created) / 60000);
+    return Math.min(43200, Math.max(1, mins || 1));
+  }
+  return null;
+}
+function tcTestToServer(t) {
+  ensureQuestions(t);
+  var o = optOf(t);
+  return {
+    slug: t.slug,
+    title: t.title,
+    subject: t.subject || "General",
+    instructions: t.instructions || "",
+    timeLimitMinutes: o.timed ? Math.min(300, Math.max(1, +t.time || 60)) : null,
+    linkDurationMinutes: tcLinkDurationMinutes(t),
+    enableCompetitiveScoring: !!o.competitive,
+    showCreatorName: o.showCreator !== false,
+    creatorName: (user && user.name) || t.creator || "Teacher",
+    creatorUsername: tcProfile ? tcProfile.username : undefined,
+    questions: t.questions.map(tcQuestionToServer)
+  };
+}
+/* Write the server's canonical copy back into the local test object,
+   keeping the numeric local id and the loaded attempt log. */
+function tcApplyServerTest(t, st) {
+  var fresh = tcTestFromServer(st, t.id);
+  /* Options the server does not store yet stay as the teacher set them
+     on this device instead of resetting on every sync. */
+  var localOpts = t.options || {};
+  ["secure", "instantResult", "oneAttempt", "lengthType", "shuffleQuestions",
+   "rollRequired", "showAnswerKey", "negativeMark", "passMark", "partialRule"]
+    .forEach(function (k) {
+      if (localOpts[k] !== undefined) fresh.options[k] = localOpts[k];
+    });
+  var log = t.attemptLog || [];
+  var attempts = Math.max(t.attempts || 0, fresh.attempts || 0, log.length);
+  Object.keys(fresh).forEach(function (k) { t[k] = fresh[k]; });
+  t.attemptLog = log;
+  t.attempts = attempts;
+  if (log.length)
+    t.avg = Math.round(log.reduce(function (a, x) { return a + x.pct; }, 0) / log.length);
+  return t;
+}
+
+/* ---------- submissions -> duplicate attemptLog entries ---------- */
+function tcParseOptionLetters(display) {
+  /* Server evaluations render answers as "Option B — text, Option D — text". */
+  var out = [], re = /Option ([A-F])\b/g, m;
+  while ((m = re.exec(String(display || ""))) !== null)
+    out.push(m[1].charCodeAt(0) - 65);
+  return out;
+}
+function tcAttemptFromSubmission(t, sub) {
+  var evals = Array.isArray(sub.evaluations) ? sub.evaluations : [];
+  var byQid = {};
+  evals.forEach(function (ev) { if (ev && ev.questionId) byQid[ev.questionId] = ev; });
+  var questions = [], answers = {}, correct = 0;
+  (t.questions || []).forEach(function (q, i) {
+    var copy = JSON.parse(JSON.stringify(q));
+    var ev = q.serverQid ? byQid[q.serverQid] : evals[i];
+    if (ev) {
+      if (ev.status === "correct") correct++;
+      if (qType(copy) === "theory") {
+        copy.modelAnswer = String(ev.correctAnswerDisplay || copy.modelAnswer || "");
+        copy.teacherMarks = +ev.marksAwarded || 0;
+        if (ev.theoryFeedback && ev.theoryFeedback.teacherExplanation)
+          copy.teacherNote = ev.theoryFeedback.teacherExplanation;
+        answers[i] = String(ev.studentAnswerDisplay || "")
+          .replace(/^\(Blank response\)$/, "");
+      } else if (qType(copy) === "true_false") {
+        var corr = String(ev.correctAnswerDisplay || "").toLowerCase();
+        if (corr === "true" || corr === "false")
+          setCorrectKeys(copy, [corr === "true" ? 0 : 1]);
+        var mine = String(ev.studentAnswerDisplay || "").toLowerCase();
+        if (mine === "true") answers[i] = 0;
+        else if (mine === "false") answers[i] = 1;
+      } else {
+        var keys = tcParseOptionLetters(ev.correctAnswerDisplay);
+        if (keys.length) setCorrectKeys(copy, keys);
+        var sel = tcParseOptionLetters(ev.studentAnswerDisplay);
+        if (sel.length) answers[i] = sel.length === 1 ? sel[0] : sel;
+      }
+      copy.marks = +ev.maxMarks || copy.marks;
+    }
+    questions.push(copy);
+  });
+  var at = sub.submittedAt ? Date.parse(sub.submittedAt) : Date.now();
+  if (isNaN(at)) at = Date.now();
+  var pct = typeof sub.percentage === "number" ? Math.round(sub.percentage)
+    : (sub.maxScore ? Math.round((sub.totalScore || 0) / sub.maxScore * 100) : 0);
+  return {
+    id: sub.id || ("sub-" + at),
+    name: sub.studentName || "Student",
+    roll: sub.studentIdentifier || "",
+    pct: pct,
+    correct: correct,
+    total: questions.length,
+    earned: +sub.totalScore || 0,
+    totalMarks: +sub.maxScore || t.marks || 0,
+    avatar: null,
+    when: new Date(at).toLocaleString([], {
+      day: "numeric", month: "short", hour: "numeric", minute: "2-digit"
+    }),
+    at: at,
+    tabSwitches: +sub.tabSwitchCount || 0,
+    timeSpentSeconds: +sub.timeSpentSeconds || 0,
+    grade: sub.grade || "",
+    passed: !!sub.passed,
+    provisional: sub.reviewStatus === "provisional",
+    serverSubmissionId: sub.id || null,
+    paper: {
+      title: t.title, subject: t.subject, marksPer: marksPerOf(t),
+      questions: questions, answers: answers
+    }
+  };
+}
+function tcRebuildActivity() {
+  var rows = [];
+  tests.forEach(function (t) {
+    (t.attemptLog || []).forEach(function (a) {
+      rows.push({
+        id: a.id, avatar: a.avatar, who: a.name, roll: a.roll,
+        what: "submitted " + t.title, when: a.when, at: a.at,
+        tag: a.pct + "%", pct: a.pct, good: a.pct >= 60, slug: t.slug
+      });
+    });
+  });
+  rows.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+  activity = rows;
+}
+function tcRefreshViews() {
+  syncNav();
+  if ($("view-dashboard").classList.contains("on")) renderDash();
+  if ($("view-analytics").classList.contains("on")) renderAnalytics();
+  if ($("view-students").classList.contains("on")) renderStudents();
+  if ($("view-settings").classList.contains("on")) renderSettings();
+  if ($("view-testdetail").classList.contains("on") && currentDetailSlug &&
+      findTest(currentDetailSlug))
+    openAudience(currentDetailSlug, true);
+}
+/* Load the signed-in teacher's real tests + submissions. Sample tests
+   from the duplicate are dropped: the dashboard shows only real data. */
+function tcHydrate() {
+  if (!tcFbUser) return Promise.resolve();
+  var uid = tcFbUser.uid;
+  return tcFetch("/api/tests").then(function (r) {
+    if (!r.ok || !r.data || !Array.isArray(r.data.tests))
+      throw new Error(tcErrText(r, "Could not load your tests"));
+    var serverTests = r.data.tests;
+    var keepStudent = tests.filter(function (t) { return t._fromLinkFetch; });
+    tests = serverTests.map(function (st) { return tcTestFromServer(st); })
+      .concat(keepStudent);
+    tests.sort(function (a, b) {
+      return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+    });
+    tcHydratedFor = uid;
+    tcRebuildActivity();
+    tcRefreshViews();
+    /* Submissions per test, in parallel; failures leave counts only. */
+    return Promise.all(tests.filter(function (t) { return t.serverId; })
+      .map(function (t) {
+        return tcFetch("/api/tests/" + encodeURIComponent(t.serverId) + "/submissions")
+          .then(function (sr) {
+            if (sr.ok && sr.data && Array.isArray(sr.data.submissions)) {
+              t.attemptLog = sr.data.submissions.map(function (sub) {
+                return tcAttemptFromSubmission(t, sub);
+              }).sort(function (a, b) { return b.at - a.at; });
+              t.attempts = t.attemptLog.length;
+              t.avg = t.attemptLog.length
+                ? Math.round(t.attemptLog.reduce(function (a, x) { return a + x.pct; }, 0) /
+                    t.attemptLog.length)
+                : null;
+            }
+          }).catch(function () {});
+      })).then(function () {
+        if (tcHydratedFor !== uid) return;
+        tcRebuildActivity();
+        tcRefreshViews();
+      });
+  }).catch(function (err) {
+    toast("Could not load your tests from the server — " +
+      (err && err.message ? err.message : "check your connection and reload"));
+  });
+}
+
+/* ---------- auth: real Firebase account ---------- */
+var tcSyncAuthMode = syncAuthMode;
+syncAuthMode = function () {
+  tcSyncAuthMode();
+  $("authTitle").textContent = signup ? "Create your account" : "Welcome back";
+  $("authSub").textContent = signup
+    ? "Free for your own classes. No card required. Your tests and results are saved to your account."
+    : "Sign in to your dashboard, your tests and your results.";
+  $("authBtn").textContent = signup ? "Create account" : "Sign in";
+  $("authSwitch").innerHTML = signup
+    ? 'Already have an account? <button type="button" data-act="toggleAuth">Sign in</button>'
+    : 'New to TestCraft AI? <button type="button" data-act="toggleAuth">Create an account</button>';
+  $("authPassHint").textContent = signup
+    ? "Use at least 8 characters. A longer passphrase is stronger." : "";
+};
+function tcAuthErrorText(err) {
+  var code = err && err.code || "";
+  if (code === "auth/invalid-credential" || code === "auth/wrong-password" ||
+      code === "auth/user-not-found")
+    return "That email and password do not match an account. Check both, or create an account.";
+  if (code === "auth/email-already-in-use")
+    return "An account with this email already exists — sign in instead.";
+  if (code === "auth/weak-password")
+    return "Your password needs at least 8 characters.";
+  if (code === "auth/invalid-email") return "Enter a valid email address.";
+  if (code === "auth/too-many-requests")
+    return "Too many tries — wait a few minutes, then try again.";
+  if (code === "auth/network-request-failed")
+    return "No connection — check your internet and try again.";
+  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request")
+    return "Google sign-in was closed before it finished.";
+  if (code === "auth/popup-blocked")
+    return "Your browser blocked the Google sign-in popup — allow popups for this site and try again.";
+  if (code === "auth/unauthorized-domain")
+    return "Google sign-in is not enabled for this domain yet — use email and password.";
+  return (err && err.message) || "Sign-in failed — please try again.";
+}
+function tcSetAuthBusy(busy, label) {
+  var btn = $("authBtn");
+  if (btn) { btn.disabled = busy; if (label) btn.textContent = label; }
+}
+signIn = function (via) {
+  if (!tcAuth) {
+    authFail("Sign-in is still loading — wait a moment and try again.");
+    return false;
+  }
+  if (via === "google") {
+    tcSetAuthBusy(true, "Opening Google…");
+    var provider = new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    tcAuth.signInWithPopup(provider).then(function () {
+      tcSetAuthBusy(false); syncAuthMode();
+    }).catch(function (err) {
+      tcSetAuthBusy(false); syncAuthMode();
+      authFail(tcAuthErrorText(err));
+    });
+    return false;
+  }
+  var email = $("authEmail").value.trim().toLowerCase();
+  var pass = $("authPass").value;
+  var name = $("authName").value.trim();
+  if (signup && name.length < 2) {
+    authFail("Write your full name — it appears on your dashboard and tests.", "authName");
+    return false;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    authFail("Enter a valid email address, for example you@school.edu.", "authEmail");
+    return false;
+  }
+  if (signup && pass.length < 8) {
+    authFail("Your password needs at least 8 characters.", "authPass");
+    return false;
+  }
+  if (!signup && !pass) {
+    authFail("Enter your password to sign in.", "authPass");
+    return false;
+  }
+  $("authError").hidden = true;
+  tcSetAuthBusy(true, signup ? "Creating account…" : "Signing in…");
+  var done = function () { tcSetAuthBusy(false); syncAuthMode(); };
+  if (signup) {
+    tcAuth.createUserWithEmailAndPassword(email, pass).then(function (cred) {
+      return cred.user.updateProfile({ displayName: name }).catch(function () {})
+        .then(function () {
+          if (tcProfile) tcProfile.displayName = name;
+          if (user) { user.name = name; syncNav(); }
+          return tcFetch("/api/auth/profile", {
+            method: "PUT",
+            body: { username: tcCleanUsername(email.split("@")[0]), displayName: name }
+          }).catch(function () {});
+        });
+    }).then(function () {
+      done();
+      toast("Account created — welcome to TestCraft AI");
+    }).catch(function (err) { done(); authFail(tcAuthErrorText(err)); });
+  } else {
+    tcAuth.signInWithEmailAndPassword(email, pass).then(function () {
+      done();
+      toast("Signed in successfully");
+    }).catch(function (err) { done(); authFail(tcAuthErrorText(err)); });
+  }
+  return false;
+};
+forgotPassword = function () {
+  var email = $("authEmail").value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    authFail("Write your account email above first — the reset link goes to that inbox.",
+      "authEmail");
+    return;
+  }
+  if (!tcAuth) { authFail("Sign-in is still loading — wait a moment and try again."); return; }
+  tcAuth.sendPasswordResetEmail(email).then(function () {
+    var box = $("authError");
+    box.className = "api-error ok";
+    box.innerHTML = "Reset link sent to <b>" + esc(email) + "</b>. Check your inbox " +
+      "and spam folder. Nothing arrived? Tap <b>Forgot your password?</b> again to resend, " +
+      'or email <a href="mailto:support@testcraftai.online">support@testcraftai.online</a>.';
+    box.hidden = false;
+    toast("Password reset link sent to " + email);
+  }).catch(function (err) { authFail(tcAuthErrorText(err)); });
+};
+signOut = function () {
+  var finish = function () {
+    tcFbUser = null; tcProfile = null; tcHydratedFor = null; tcAiLimit = null;
+    tcChatHistory = [];
+    user = null; signup = false;
+    tests = tests.filter(function (t) { return t._fromLinkFetch; });
+    activity = [];
+    workspaceName = "";
+    $("authPass").value = "";
+    pendingAiRetry = null;
+    closeApiKeyModal();
+    syncAuthMode(); renderAiStatus(); syncNav();
+    toast("Signed out");
+    go("home");
+  };
+  if (tcAuth) tcAuth.signOut().then(finish).catch(finish);
+  else finish();
+};
+function tcOnAuthUser(fbUser) {
+  tcFbUser = fbUser;
+  if (!fbUser) {
+    if (user) { user = null; syncNav(); }
+    return;
+  }
+  var email = fbUser.email || "";
+  var displayName = fbUser.displayName ||
+    (email ? email.split("@")[0].replace(/[._-]+/g, " ") : "Teacher");
+  displayName = displayName.charAt(0).toUpperCase() + displayName.slice(1);
+  tcProfile = {
+    username: tcCleanUsername(email ? email.split("@")[0] : displayName),
+    displayName: displayName,
+    email: email,
+    photoURL: fbUser.photoURL || ""
+  };
+  user = { name: displayName, email: email };
+  syncNav(); renderAiStatus();
+  var wasOnSignin = $("view-signin").classList.contains("on");
+  tcFetch("/api/users/sync", {
+    method: "POST",
+    body: {
+      username: tcProfile.username,
+      displayName: tcProfile.displayName,
+      email: tcProfile.email,
+      photoURL: tcProfile.photoURL
+    }
+  }).then(function (r) {
+    if (r.ok && r.data && r.data.user) {
+      tcProfile.username = r.data.user.username || tcProfile.username;
+      tcProfile.displayName = r.data.user.displayName || tcProfile.displayName;
+      user = { name: tcProfile.displayName, email: email };
+      syncNav();
+    }
+  }).catch(function () {}).then(function () {
+    return tcHydrate();
+  }).then(function () {
+    tcFetchAiLimit();
+    if (wasOnSignin) go("dashboard");
+    else tcRefreshViews();
+  });
+}
+function tcInitAuth() {
+  if (typeof firebase === "undefined" || !firebase.auth) {
+    /* CDN blocked/offline: page still works for student links. */
+    return;
+  }
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(TC_FIREBASE_CONFIG);
+    tcAuth = firebase.auth();
+    tcAuth.onAuthStateChanged(tcOnAuthUser);
+  } catch (e) { tcAuth = null; }
+}
+
+/* ---------- mutations: publish / duplicate / delete / options ---------- */
+function tcRequireTeacher(action) {
+  if (tcFbUser) return true;
+  toast("Sign in first — " + action + " saves to your account");
+  openAuth(false);
+  return false;
+}
+/* POST a new test or PUT an existing one. Resolves true on success. */
+function tcSyncTest(t) {
+  if (!tcFbUser) return Promise.resolve(false);
+  if (tcPendingPublishes[t.id]) return tcPendingPublishes[t.id];
+  var isNew = !t.serverId;
+  var p = tcFetch(isNew ? "/api/tests" : "/api/tests/" + encodeURIComponent(t.serverId), {
+    method: isNew ? "POST" : "PUT",
+    body: tcTestToServer(t)
+  }).then(function (r) {
+    delete tcPendingPublishes[t.id];
+    if (r.ok && r.data && r.data.test) {
+      tcApplyServerTest(t, r.data.test);
+      t.live = true;
+      return true;
+    }
+    toast("Could not save “" + t.title + "” to the server — " +
+      tcErrText(r, "please try again"));
+    if (isNew) t.live = false;
+    tcRefreshViews();
+    return false;
+  }).catch(function () {
+    delete tcPendingPublishes[t.id];
+    toast("Could not reach the server to save “" + t.title + "” — check your connection");
+    if (isNew) t.live = false;
+    tcRefreshViews();
+    return false;
+  });
+  tcPendingPublishes[t.id] = p;
+  return p;
+}
+/* The link modal only opens once the server has the test, so the link
+   it shows is the real, shareable one. */
+var tcShowLinkModal = showLinkModal;
+showLinkModal = function (t) {
+  if (!t || !tcFbUser) { tcShowLinkModal(t); return; }
+  toast("Publishing “" + t.title + "”…");
+  tcSyncTest(t).then(function (ok) {
+    if (!ok) return;
+    tcShowLinkModal(t);
+    $("modalHint").textContent = "Share this link with your class — students open it " +
+      "on any phone, no account or app needed. Results appear under this test as " +
+      "students submit." +
+      (notificationPrefs.published
+        ? " Publish emails are on in Settings." : "");
+    tcRefreshViews();
+  });
+};
+var tcPublish = publish;
+publish = function () {
+  if (!tcRequireTeacher("publishing")) return;
+  tcPublish();
+};
+var tcPublishExisting = publishExisting;
+publishExisting = function (id) {
+  if (!tcRequireTeacher("publishing")) return;
+  tcPublishExisting(id);
+};
+/* Chat publish: create on the server first, then show the real link. */
+publishFromChat = function (id, btn) {
+  var pt = (id && pendingTests[id]) || pendingTest;
+  if (!pt) { toast("Ask me to draft a test first, then publish it"); return; }
+  if (pt.published) {
+    toast(pt.title + " is already published — its link is in the card below");
+    return;
+  }
+  var problems = publishProblems(pt.questions);
+  if (problems.length) {
+    toast(problems[0] + " — open it in the Builder and fix it first");
+    return;
+  }
+  if (!tcRequireTeacher("publishing")) return;
+  if (btn) { btn.disabled = true; btn.textContent = "Publishing…"; }
+  var t = {
+    id: tcNextLocalId(), title: pt.title, subject: pt.subject || "General",
+    instructions: "Read each question attentively. Answer every question, then submit before the timer ends.",
+    creator: user ? user.name : "Teacher",
+    qs: pt.questions.length, marks: totalMarksOf(pt.questions, pt.marksPer || 2),
+    marksPer: pt.marksPer || 2, level: pt.level || "Balanced",
+    time: pt.time, attempts: 0, avg: null, slug: uniqueSlug(pt.title),
+    live: true, portable: true,
+    options: JSON.parse(JSON.stringify(pt.options || defaultTestOptions())),
+    questions: JSON.parse(JSON.stringify(pt.questions)), attemptLog: []
+  };
+  tests.unshift(t);
+  tcSyncTest(t).then(function (ok) {
+    if (!ok) {
+      if (btn) { btn.disabled = false; btn.textContent = "Publish & get link"; }
+      return;
+    }
+    pt.published = true;
+    if (btn) { btn.disabled = true; btn.textContent = "Published ✓"; }
+    if (pendingTest === pt) pendingTest = null;
+    addMsg("Published — <b>share this link with your class</b>. Students open it on " +
+      "any phone, no account or app needed, and results appear under this test " +
+      "as they submit." +
+      '<div class="chat-card"><h4>' + esc(t.title) + "</h4><p>testcraftai.online/?test=" +
+      esc(t.slug) + "</p>" +
+      '<p style="margin-top:6px">' + esc(optionsSummary(t)) +
+      ". Change these on the test's page.</p>" +
+      '<div class="row"><button class="btn primary" data-act="openStudentLink" data-arg="' +
+      esc(t.slug) + '">Open link as student</button>' +
+      '<button class="btn" data-act="copyLink" data-arg="' + esc(t.slug) +
+      '">Copy test link</button>' +
+      '<button class="btn" data-act="openAudience" data-arg="' + esc(t.slug) +
+      '">Results for this test</button></div></div>');
+    tcRefreshViews();
+  });
+};
+var tcDuplicateTest = duplicateTest;
+duplicateTest = function (id) {
+  if (!tcRequireTeacher("duplicating")) return;
+  var before = tests.length;
+  tcDuplicateTest(id);
+  if (tests.length <= before) return;
+  var copy = tests[0];
+  delete copy.serverId;
+  delete copy.createdAt;
+  copy.attemptLog = []; copy.attempts = 0; copy.avg = null;
+  toast("Duplicating “" + copy.title + "”…");
+  tcSyncTest(copy).then(function (ok) {
+    if (ok) {
+      copy.live = true;
+      toast("Duplicated — the copy is live with its own link");
+      tcRefreshViews();
+    }
+  });
+};
+var tcDeleteTest = deleteTest;
+deleteTest = function (id, btn) {
+  var t = tests.filter(function (x) { return x.id === id; })[0];
+  var wasArmed = btn && btn.dataset.armed === "1";
+  tcDeleteTest(id, btn);
+  if (!t || !wasArmed || !t.serverId) return;
+  if (tests.some(function (x) { return x.id === id; })) return; /* not removed */
+  var serverId = t.serverId;
+  clearTimeout(tcDeleteTimers[id]);
+  /* The duplicate's Undo toast lives for 6 seconds; only delete on the
+     server once that window has passed without an undo. */
+  tcDeleteTimers[id] = setTimeout(function () {
+    delete tcDeleteTimers[id];
+    if (tests.some(function (x) { return x.id === id; })) return; /* undone */
+    tcFetch("/api/tests/" + encodeURIComponent(serverId), { method: "DELETE" })
+      .then(function (r) {
+        if (r.ok) return;
+        tests.unshift(t);
+        tcRebuildActivity(); tcRefreshViews();
+        toast("Could not delete “" + t.title + "” on the server — it has been restored. " +
+          tcErrText(r, ""));
+      }).catch(function () {
+        tests.unshift(t);
+        tcRebuildActivity(); tcRefreshViews();
+        toast("Could not reach the server to delete “" + t.title + "” — it has been restored");
+      });
+  }, 6500);
+};
+var TC_SERVER_OPTION_KEYS = {
+  availability: 1, closesAt: 1, lengthType: 1, time: 1,
+  competitive: 1, showCreator: 1, timed: 1
+};
+var tcUpdateTestOption = updateTestOption;
+updateTestOption = function (id, key, value) {
+  tcUpdateTestOption(id, key, value);
+  var t = tests.filter(function (x) { return x.id === id; })[0];
+  if (!t || !t.serverId || !tcFbUser) return;
+  if (!TC_SERVER_OPTION_KEYS[key]) {
+    toast("Note: “" + key + "” is not stored on the server yet — it applies " +
+      "on this device only");
+    return;
+  }
+  clearTimeout(tcOptionTimers[id]);
+  tcOptionTimers[id] = setTimeout(function () {
+    delete tcOptionTimers[id];
+    tcSyncTest(t);
+  }, 700);
+};
+
+/* ---------- settings / teacher review / backup ---------- */
+var tcRenderSettings = renderSettings;
+renderSettings = function () {
+  tcRenderSettings();
+  if (user) {
+    $("setWho").textContent = user.name + (user.email ? " (" + user.email + ")" : "") +
+      " · signed in";
+    $("setEmail").value = user.email || "";
+    $("setEmail").readOnly = true;
+  }
+  var note = $("dataNote");
+  if (note) note.textContent = tests.filter(function (t) { return t.serverId; }).length +
+    " of your tests and " + allAttempts().length +
+    " attempts are saved to your account on the server.";
+};
+var tcSaveSettings = saveSettings;
+saveSettings = function () {
+  var name = $("setName").value.trim();
+  tcSaveSettings();
+  if (user && tcProfile) user.email = tcProfile.email;
+  if (!tcFbUser || name.length < 2) return;
+  tcFetch("/api/auth/profile", {
+    method: "PUT",
+    body: { username: tcProfile.username, displayName: name }
+  }).then(function (r) {
+    if (r.ok) {
+      tcProfile.displayName = name;
+      if (user) user.name = name;
+      syncNav();
+      toast("Settings saved to your account" +
+        (workspaceName ? " — workspace: " + workspaceName : ""));
+    } else {
+      toast("Settings saved on this device; server profile update failed — " +
+        tcErrText(r, ""));
+    }
+  }).catch(function () {
+    toast("Settings saved on this device; could not reach the server");
+  });
+};
+var tcSaveTeacherReview = ACTIONS.saveTeacherReview;
+ACTIONS.saveTeacherReview = function (el) {
+  var i = +el.getAttribute("data-arg");
+  var entry = currentPaperAttempt;
+  var t = paperState ? findTest(paperState.slug) : null;
+  var q = entry && entry.paper ? entry.paper.questions[i] : null;
+  var marks = $("trMarks" + i) ? +$("trMarks" + i).value : NaN;
+  var note = $("trNote" + i) ? $("trNote" + i).value.trim() : "";
+  tcSaveTeacherReview(el);
+  if (!t || !t.serverId || !entry || !entry.serverSubmissionId ||
+      !q || !q.serverQid || isNaN(marks)) return;
+  if (!note) {
+    toast("Marks saved here — add an explanation to save the review on the server too");
+    return;
+  }
+  tcFetch("/api/tests/" + encodeURIComponent(t.serverId) + "/submissions/" +
+    encodeURIComponent(entry.serverSubmissionId) + "/review", {
+      method: "POST",
+      body: { questionId: q.serverQid, marks: marks, explanation: note }
+    }).then(function (r) {
+      toast(r.ok ? "Teacher review saved on the server"
+                 : "Review saved here; server save failed — " + tcErrText(r, ""));
+    }).catch(function () {
+      toast("Review saved here; could not reach the server");
+    });
+};
+ACTIONS.exportBackup = function () {
+  downloadBlob("testcraft-backup.json", new Blob([JSON.stringify({
+    v: 2, exportedAt: new Date().toISOString(),
+    tests: tests.filter(function (t) { return !t._fromLinkFetch; }),
+    activity: activity, workspaceName: workspaceName,
+    notificationPrefs: notificationPrefs
+  }, null, 2)], { type: "application/json" }));
+  toast("Backup exported — keep this file safe");
+};
+ACTIONS.clearSavedData = function () {
+  askConfirm("Clear this device?",
+    "Your unsaved Builder draft and Assistant chat on this device will be cleared. " +
+    "Tests and results saved to your account on the server are not touched.",
+    "Clear this device", function () {
+      draft = []; editingTestId = null; renderDraft();
+      tcChatHistory = []; chatStarted = false;
+      $("chatMsgs").innerHTML = ""; startChat();
+      toast("This device cleared — your account data is untouched");
+    });
+};
+/* Import a duplicate-era backup: each test is created on the server. */
+document.addEventListener("change", function (e) {
+  if (e.target.id !== "importBackupFile") return;
+  e.stopImmediatePropagation();
+  var f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  if (!tcRequireTeacher("importing")) return;
+  f.text().then(function (text) {
+    var d;
+    try { d = JSON.parse(text); } catch (err) { d = null; }
+    if (!d || !Array.isArray(d.tests)) {
+      toast("That file is not a TestCraft backup");
+      return;
+    }
+    var incoming = d.tests.filter(function (t) {
+      return t && !t.sample && Array.isArray(t.questions) && t.questions.length;
+    });
+    if (!incoming.length) {
+      toast("No publishable tests found in that backup");
+      return;
+    }
+    askConfirm("Import this backup?",
+      incoming.length + " test(s) from the backup will be created in your account " +
+      "with new links. Existing tests are kept.",
+      "Import " + incoming.length + " test(s)", function () {
+        var chain = Promise.resolve(), done = 0, failed = 0;
+        incoming.forEach(function (raw) {
+          chain = chain.then(function () {
+            var t = JSON.parse(JSON.stringify(raw));
+            t.id = tcNextLocalId();
+            delete t.serverId; delete t.createdAt;
+            t.attemptLog = []; t.attempts = 0; t.avg = null;
+            t.slug = uniqueSlug(t.slug || t.title);
+            tests.unshift(t);
+            return tcSyncTest(t).then(function (ok) {
+              if (ok) done++; else failed++;
+            });
+          });
+        });
+        chain.then(function () {
+          toast("Backup imported: " + done + " test(s) created" +
+            (failed ? ", " + failed + " failed" : ""));
+          tcHydrate();
+        });
+      });
+  });
+}, true);
+
+/* ---------- student link: ?test=slug from the real backend ---------- */
+function tcTestFromTake(st) {
+  var t = tcTestFromServer(st);
+  t._fromLinkFetch = true;
+  t.attemptLog = [];
+  t.attempts = 0;
+  /* The /take payload is sanitised: no keys. Mark sealed so local
+     scoring never invents a key; the server marks on submit and its
+     evaluations fill the result screen. */
+  t.sealed = true;
+  t.questions.forEach(function (q, i) {
+    q.sealed = true;
+    var raw = (st.questions || [])[i] || {};
+    if (typeof raw.correctCount === "number") q.correctCount = raw.correctCount;
+    if (raw.partialMarkingRule) q.partialRule = raw.partialMarkingRule;
+  });
+  var o = optOf(t);
+  o.secure = true;
+  o.instantResult = true;
+  o.oneAttempt = true; /* server enforces one attempt per name/roll */
+  o.showAnswerKey = true;
+  o.negativeMark = 0;
+  return t;
+}
+function tcOpenStudentSlug(slug) {
+  slug = String(slug || "").toLowerCase();
+  var existing = tests.filter(function (t) {
+    return t._fromLinkFetch && t.slug === slug;
+  })[0];
+  if (existing) { openStudentTest(existing); return Promise.resolve(true); }
+  toast("Loading test…");
+  return tcFetch("/api/tests/" + encodeURIComponent(slug) + "/take")
+    .then(function (r) {
+      if (r.ok && r.data && r.data.test) {
+        var t = tcTestFromTake(r.data.test);
+        tests = tests.filter(function (x) { return x.slug !== t.slug || !x._fromLinkFetch; });
+        tests.unshift(t);
+        openStudentTest(t);
+        return true;
+      }
+      go("home");
+      toast(r.status === 410
+        ? "This test link has closed — ask your teacher for a new link"
+        : "That test link was not recognised — check the link your teacher sent");
+      return false;
+    }).catch(function () {
+      go("home");
+      toast("Could not load that test — check your connection and open the link again");
+      return false;
+    });
+}
+var tcHandleHashLink = handleHashLink;
+window.removeEventListener("hashchange", tcHandleHashLink);
+handleHashLink = function () {
+  var h = (window.location.hash || "") + " " + (window.location.search || "");
+  var m = h.match(/[?&#]test=([a-z0-9-]+)/i);
+  var hasSealedCode = /[?&#]d=[A-Za-z0-9_-]+/.test(h);
+  if (m && !hasSealedCode) {
+    var slug = m[1].toLowerCase();
+    var own = findTest(slug);
+    /* Teacher previewing their own loaded test stays local; a student
+       link (or a slug we do not own) always comes from the server. */
+    if (own && own.serverId && !own._fromLinkFetch && tcFbUser) {
+      openStudentTest(own);
+      return;
+    }
+    tcOpenStudentSlug(slug);
+    return;
+  }
+  tcHandleHashLink();
+};
+window.addEventListener("hashchange", handleHashLink);
+var tcOpenPastedLink = openPastedLink;
+openPastedLink = function () {
+  var raw = $("linkCheckInput").value.trim();
+  if (!raw) { toast("Paste a test link first"); $("linkCheckInput").focus(); return; }
+  if (/[?&#]d=[A-Za-z0-9_-]+/.test(raw)) { tcOpenPastedLink(); return; }
+  var m = raw.match(/[?&#]test=([a-z0-9-]+)/i);
+  var slug = m ? m[1].toLowerCase()
+    : slugify(raw.replace(/^https?:\/\/[^/]+\/?/i, ""));
+  var own = findTest(slug);
+  if (own && own.serverId && !own._fromLinkFetch && tcFbUser) {
+    openStudentTest(own);
+    return;
+  }
+  tcOpenStudentSlug(slug);
+};
+/* Student cover: one-attempt wording now reflects the server. */
+var tcOpenStudentTest = openStudentTest;
+openStudentTest = function (t) {
+  tcOpenStudentTest(t);
+  if (!t || pendingStudent !== t) return;
+  var hint = $("stuHint");
+  if (hint) hint.textContent = hint.textContent
+    .replace(/ One attempt is checked by name and roll number in this browser( — changing name, roll or device can bypass it\.|\.)/,
+      " One attempt per student — your name and roll number are checked on the server.");
+};
+
+/* ---------- submit: server marks first, duplicate shows result ---------- */
+function tcAnswersForServer() {
+  return attempt.qs.map(function (q, i) {
+    var a = attempt.answers[i];
+    var out = { questionId: q.serverQid };
+    if (qType(q) === "theory") {
+      out.theoryAnswer = String(a || "");
+    } else if (qType(q) === "true_false") {
+      var sel = selectedKeys(a);
+      out.selectedBoolean = sel.length ? sel[0] === 0 : null;
+    } else {
+      out.selectedOptionIds = selectedKeys(a).map(function (k) {
+        return q.serverOptionIds && q.serverOptionIds[k];
+      }).filter(Boolean);
+    }
+    return out;
+  }).filter(function (a) { return a.questionId; });
+}
+function tcApplyEvaluations(sub) {
+  var evals = Array.isArray(sub.evaluations) ? sub.evaluations : [];
+  var byQid = {};
+  evals.forEach(function (ev) { if (ev && ev.questionId) byQid[ev.questionId] = ev; });
+  attempt.qs.forEach(function (q, i) {
+    var ev = q.serverQid ? byQid[q.serverQid] : evals[i];
+    if (!ev) return;
+    delete q.sealed;
+    q.marks = +ev.maxMarks || q.marks;
+    if (qType(q) === "theory") {
+      q.modelAnswer = String(ev.correctAnswerDisplay || "");
+      q.teacherMarks = +ev.marksAwarded || 0;
+      q.profile = "general";
+      if (ev.theoryFeedback && ev.theoryFeedback.teacherExplanation)
+        q.teacherNote = ev.theoryFeedback.teacherExplanation;
+    } else if (qType(q) === "true_false") {
+      var corr = String(ev.correctAnswerDisplay || "").toLowerCase();
+      if (corr === "true" || corr === "false")
+        setCorrectKeys(q, [corr === "true" ? 0 : 1]);
+    } else {
+      var keys = tcParseOptionLetters(ev.correctAnswerDisplay);
+      if (keys.length) setCorrectKeys(q, keys);
+    }
+  });
+}
+var tcSubmitTest = submitTest;
+var tcSubmitInFlight = false;
+var tcAutoSubmitFailed = false;
+submitTest = function (auto) {
+  if (!attempt || attempt.submitted || tcSubmitInFlight) return;
+  if (auto && tcAutoSubmitFailed) return; /* manual retry still allowed */
+  var linked = attempt.slug ? findTest(attempt.slug) : null;
+  /* Server attempt = came from a student link. After a reload the
+     linked test object may not be loaded yet; the slug still resolves
+     on the server. Teacher preview (own test, not from a link) and
+     the demo stay local. */
+  var isServerAttempt = !!(attempt.slug &&
+    (!linked || linked._fromLinkFetch) &&
+    attempt.qs.some(function (q) { return q.serverQid; }));
+  var serverTestId = linked && linked.serverId ? linked.serverId : attempt.slug;
+  if (!isServerAttempt) { tcSubmitTest(auto); return; }
+  /* Let the duplicate's confirm dialog run first: if it asks, it will
+     call submitTest again with submitConfirmed set. */
+  if (!auto && !submitConfirmed) { tcSubmitTest(auto); return; }
+  submitConfirmed = false;
+  tcSubmitInFlight = true;
+  var btn = $("submitBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "Submitting…"; }
+  var startedAt = attempt.startedAt || Date.now();
+  tcFetch("/api/tests/" + encodeURIComponent(serverTestId) + "/submit", {
+    method: "POST",
+    body: {
+      studentName: attempt.studentName,
+      studentIdentifier: attempt.roll || "",
+      answers: tcAnswersForServer(),
+      timeSpentSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+      tabSwitchCount: attempt.tabSwitches || 0
+    }
+  }).then(function (r) {
+    tcSubmitInFlight = false;
+    if (btn) { btn.disabled = false; btn.textContent = "Submit test"; }
+    if (r.ok && r.data && r.data.submission) {
+      tcAutoSubmitFailed = false;
+      tcApplyEvaluations(r.data.submission);
+      submitConfirmed = true;
+      tcSubmitTest(auto);
+      submitConfirmed = false;
+      var rankEl = $("resRank");
+      if (rankEl) rankEl.textContent = rankEl.textContent.replace(" in this browser", "");
+      return;
+    }
+    if (r.status === 409) {
+      toast("You have already submitted this test — each student can attempt it once");
+      return;
+    }
+    if (r.status === 410) {
+      toast("This test has closed and can no longer accept submissions");
+      return;
+    }
+    if (auto) tcAutoSubmitFailed = true;
+    toast("Submission failed — " + tcErrText(r, "please try again") +
+      ". Your answers are still here.");
+  }).catch(function () {
+    tcSubmitInFlight = false;
+    if (auto) tcAutoSubmitFailed = true;
+    if (btn) { btn.disabled = false; btn.textContent = "Submit test"; }
+    toast("Could not reach the server — your answers are still here, try Submit again");
+  });
+};
+
+/* ---------- AI: backend chat when signed in, own key / Smart Draft
+   otherwise (the duplicate's flows stay as the fallback) ---------- */
+function tcFetchAiLimit() {
+  if (!tcFbUser) { tcAiLimit = null; renderAiStatus(); return; }
+  tcFetch("/api/ai-chat/limit").then(function (r) {
+    if (r.ok && r.data) {
+      tcAiLimit = {
+        limit: +r.data.limit || 3,
+        used: +r.data.used || 0,
+        remaining: +r.data.remaining || 0
+      };
+    }
+    renderAiStatus();
+  }).catch(function () { renderAiStatus(); });
+}
+var tcRenderAiStatus = renderAiStatus;
+renderAiStatus = function () {
+  if (ownGeminiKey() || !tcFbUser) { tcRenderAiStatus(); return; }
+  document.querySelectorAll("[data-ai-status]").forEach(function (el) {
+    var context = el.getAttribute("data-ai-status");
+    el.classList.remove("own"); el.classList.remove("empty");
+    var left = tcAiLimit ? tcAiLimit.remaining : null;
+    var actions = context === "settings"
+      ? '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button>'
+      : "";
+    el.innerHTML = aiKeyIcon() + '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
+      "Real AI on your account" +
+      (left === null ? "" : " · " + left + " of " + tcAiLimit.limit +
+        " test generations left today") +
+      ". Manual questions never use the limit.</span></div>" +
+      (actions ? '<div class="ai-status-actions">' + actions + "</div>" : "");
+  });
+};
+function tcBackendAiGenerate(cfg) {
+  /* One complete interview message: the server harvests every field
+     and generates immediately, consuming one daily generation. */
+  var typeWord = cfg.pref === "mcq" ? "MCQ"
+    : cfg.pref === "true_false" ? "true/false"
+    : cfg.pref === "theory" ? "theory" : "mixed";
+  var difficulty = cfg.level === "Easy" ? "easy"
+    : cfg.level === "Hard" || cfg.level === "Exam standard" ? "hard" : "medium";
+  var count = Math.min(30, Math.max(1, +cfg.total || 10));
+  var minutes = cfg.minutes || suggestedMinutes(count, "quick");
+  var title = String(cfg.title || cfg.topic || "Class Test").slice(0, 80);
+  var msg = "Make a test on " + String(cfg.topic || title).slice(0, 60) +
+    ", " + count + " questions, " + typeWord + ", " + difficulty +
+    " difficulty, " + (+cfg.marksPer || 2) + " marks each, timed " +
+    minutes + " minutes, title is " + title;
+  var body = { messages: [{ role: "user", text: msg }] };
+  if (cfg.notes) { body.notesText = String(cfg.notes).slice(0, 120000); body.notesProvided = true; }
+  return tcFetch("/api/ai-chat/generate", { method: "POST", body: body })
+    .then(function (r) {
+      if (r.data && r.data.limit) {
+        tcAiLimit = r.data.limit;
+        renderAiStatus();
+      }
+      if (r.ok && r.data && Array.isArray(r.data.questions) && r.data.questions.length) {
+        return r.data.questions.map(function (q) {
+          var mapped = tcQuestionFromServer(q, cfg.topic);
+          delete mapped.serverQid;
+          mapped.serverOptionIds = [];
+          mapped.partialRule = builderPartialRule;
+          mapped.included = true;
+          return mapped;
+        });
+      }
+      var err = new Error(tcErrText(r, "AI generation failed"));
+      err.status = r.status;
+      throw err;
+    });
+}
+/* Builder Generate: backend AI first when signed in without own key;
+   extract mode and non-English keep the duplicate's exact flows. */
+var tcGenerate = generate;
+generate = function () {
+  var mode = $("bGenMode").value;
+  if (!tcFbUser || ownGeminiKey() || mode === "extract" ||
+      genLanguage !== "English") {
+    tcGenerate();
+    return;
+  }
+  var topic = $("bPrompt").value.trim();
+  var notes = $("bNotes").value.trim();
+  if (!topic && !notes) { tcGenerate(); return; }
+  if (!topic) topic = notes.split(/\s+/).slice(0, 5).join(" ");
+  var count = Math.min(50, Math.max(1, +$("bCount").value || 10));
+  var marksPer = Math.min(10, Math.max(1, +$("bMarks").value || 2));
+  var btn = $("genBtn");
+  btn.disabled = true;
+  btn.textContent = "Writing with TestCraft AI…";
+  $("genError").hidden = true;
+  $("genNote").textContent = "TestCraft AI is writing your questions" +
+    (notes ? " from your notes" : "") + "…";
+  tcBackendAiGenerate({
+    topic: topic, title: $("bTitle").value.trim() || topic,
+    total: count, pref: genType, notes: notes, marksPer: marksPer,
+    level: $("bLevel").value,
+    minutes: Math.min(300, Math.max(1, +$("bTime").value || 60))
+  }).then(function (made) {
+    var seen = {};
+    draft.forEach(function (q) { seen[q.q.toLowerCase()] = 1; });
+    made = made.filter(function (q) { return !seen[q.q.toLowerCase()]; });
+    made.forEach(function (q) { draft.push(q); });
+    if (!$("bTitle").value.trim()) $("bTitle").value = topic;
+    btn.disabled = false;
+    btn.textContent = "Generate questions";
+    $("genNote").textContent = made.length + " questions added below (" +
+      typeSummary(made) + ") — edit or remove any of them. Generated with TestCraft AI" +
+      (tcAiLimit ? " · " + tcAiLimit.remaining + " generations left today." : ".");
+    renderDraft(); renderAiStatus();
+    toast(made.length + " questions generated: " + typeSummary(made));
+  }).catch(function (err) {
+    btn.disabled = false;
+    btn.textContent = "Generate questions";
+    $("genNote").textContent = (err && err.status === 429
+      ? "Today's TestCraft AI limit is finished. "
+      : "TestCraft AI could not generate just now. ") +
+      "Smart Draft (offline templates) is ready instead — or attach your own Gemini key.";
+    tcGenerate();
+  });
+};
+/* Assistant interview finish: backend AI when signed in, else the
+   duplicate's Smart Draft path. */
+var tcFinishInterview = finishInterview;
+finishInterview = function () {
+  if (!tcFbUser || ownGeminiKey()) { tcFinishInterview(); return; }
+  var d = interview.data;
+  interview = null;
+  var typing = addMsg('<span class="typing-dots"><i></i><i></i><i></i></span>');
+  chatBusy = true;
+  $("chatStatus").textContent = "TestCraft AI is building…";
+  tcBackendAiGenerate({
+    topic: d.topic, title: d.title, total: d.count, pref: d.type,
+    notes: "", marksPer: d.marksPer, level: d.level,
+    minutes: d.timed ? d.minutes : suggestedMinutes(d.count, "quick")
+  }).then(function (questions) {
+    typing.remove(); chatBusy = false;
+    $("chatStatus").textContent = "Interviews, drafts tests · reads reports · explains topics";
+    var pt = setPendingFromQuestions(d.title, questions);
+    pt.subject = d.topic; pt.marksPer = d.marksPer; pt.level = d.level;
+    pt.marks = totalMarksOf(questions, d.marksPer);
+    pt.time = d.timed ? d.minutes : suggestedMinutes(d.count, "quick");
+    pt.options = Object.assign(defaultTestOptions(), pt.options);
+    pt.options.timed = !!d.timed;
+    addMsg("Done — <b>" + esc(d.title) + "</b> drafted with TestCraft AI: <b>" +
+      esc(typeSummary(questions)) + "</b>, " + pt.marks + " marks, " +
+      (d.timed ? d.minutes + " minutes" : "untimed") + ", " + esc(d.level) +
+      " level. Set this test's options below, then publish when ready." +
+      pendingTestCard(pt));
+  }).catch(function (err) {
+    typing.remove(); chatBusy = false;
+    $("chatStatus").textContent = "Interviews, drafts tests · reads reports · explains topics";
+    addMsg((err && err.status === 429
+      ? "Today's TestCraft AI limit is finished, so I drafted this with " +
+        "<b>Smart Draft (offline templates)</b> — check every question."
+      : "TestCraft AI could not generate just now, so I drafted this with " +
+        "<b>Smart Draft (offline templates)</b> — check every question."));
+    interview = { data: d, step: 99 };
+    tcFinishInterview();
+  });
+};
+/* Assistant chat: explanations go to backend AI when signed in;
+   test requests, reports and product answers stay local (real data). */
+var tcContinueReply = continueReply;
+continueReply = function (text) {
+  if (!tcFbUser || ownGeminiKey() || interview || chatBusy) {
+    tcContinueReply(text);
+    return;
+  }
+  var t = String(text || "").toLowerCase();
+  if (_parseTestRequest(text) ||
+      /\b(make|create|build|generate|draft|banao)\b.*\b(test|quiz|paper)\b/.test(t) ||
+      /weak|report|result|performance|average|share|link|whatsapp|cheat|secure|price|pricing|student/.test(t)) {
+    tcContinueReply(text);
+    return;
+  }
+  chatBusy = true;
+  $("chatStatus").textContent = "TestCraft AI is replying…";
+  var typing = addMsg('<span class="typing-dots"><i></i><i></i><i></i></span>');
+  tcChatHistory.push({ role: "user", text: String(text).slice(0, 4000) });
+  tcFetch("/api/ai-chat/generate", {
+    method: "POST",
+    body: { messages: tcChatHistory.slice(-20) }
+  }).then(function (r) {
+    typing.remove(); chatBusy = false;
+    $("chatStatus").textContent = "Builds tests · reads reports · explains topics";
+    if (r.data && r.data.limit) { tcAiLimit = r.data.limit; renderAiStatus(); }
+    if (r.ok && r.data && r.data.type === "chat" && r.data.reply) {
+      tcChatHistory.push({ role: "assistant", text: String(r.data.reply).slice(0, 4000) });
+      addMsg(formatGeminiChatText(r.data.reply));
+      return;
+    }
+    if (r.ok && r.data && Array.isArray(r.data.questions)) {
+      var questions = r.data.questions.map(function (q) {
+        var mapped = tcQuestionFromServer(q, r.data.subject);
+        delete mapped.serverQid; mapped.serverOptionIds = [];
+        return mapped;
+      });
+      var pt = setPendingFromQuestions(r.data.title || "Draft test", questions);
+      pt.subject = r.data.subject || "";
+      addMsg("Done — drafted with TestCraft AI: <b>" +
+        esc(typeSummary(questions)) + "</b>. Set this test's options below, " +
+        "then publish when ready." + pendingTestCard(pt));
+      return;
+    }
+    addMsg(esc(tcErrText(r, "TestCraft AI could not reply just now — try again.")));
+  }).catch(function () {
+    typing.remove(); chatBusy = false;
+    $("chatStatus").textContent = "Builds tests · reads reports · explains topics";
+    addMsg("Could not reach TestCraft AI — check your connection and try again.");
+  });
+};
+
+/* ---------- copy: real account wording in dynamic strings ---------- */
+var tcToast = toast;
+toast = function (msg, undoFn) {
+  var map = {
+    "Create your browser profile to open your dashboard":
+      "Sign in to open your dashboard",
+    "Browser profile created — saved in this browser, not on a server":
+      "Account created — welcome to TestCraft AI",
+    "Welcome back — your browser profile is open": "Signed in successfully",
+    "Profile closed — your tests and results stay saved in this browser":
+      "Signed out",
+    "No attempts in this browser yet — nothing to export":
+      "No attempts yet — nothing to export",
+    "That submission's paper is not stored in this browser":
+      "That submission's paper could not be loaded"
+  };
+  if (map[msg]) msg = map[msg];
+  msg = String(msg)
+    .replace(/^Settings saved in this browser/, "Settings saved")
+    .replace("Result saved under this test in this browser — email reports need the live site account",
+      "Result saved under this test")
+    .replace("will show on your submitted paper in this browser",
+      "will show on your submitted paper")
+    .replace("paste its access code after signing in", "check the link and try again")
+    .replace("publish a test to get its sealed access code",
+      "publish a test to get its student link");
+  tcToast(msg, undoFn);
+};
+checkingCode = function (t) { return liveLink(t.slug); };
+copyModalCode = function () {
+  if (modalTest) copyText(liveLink(modalTest.slug), "Test link copied");
+};
+copyCheckingCode = function (slug) { copyText(liveLink(slug), "Test link copied"); };
+var tcRenderDash = renderDash;
+renderDash = function () {
+  tcRenderDash();
+  var note = document.querySelector("#dashCards .launch-note");
+  if (note) note.innerHTML = "<b>No tests of your own yet.</b> Build your first paper " +
+    "with the Builder, publish it, and share its link with your class. " +
+    "Your work is saved to your account." +
+    '<br><button class="btn grad" style="margin-top:16px" data-act="startNewTest">+ New test</button>';
+};
+var tcOpenAudience = openAudience;
+openAudience = function (slug, keepScroll) {
+  tcOpenAudience(slug, keepScroll);
+  var t = findTest(slug);
+  if (!t) return;
+  if ($("detailCheckCode"))
+    $("detailCheckCode").value = t.live ? liveLink(t.slug)
+      : "Publish this draft to generate its link.";
+  var empty = document.querySelector("#detailAudience .empty");
+  if (empty) empty.textContent = "No attempts yet. Share the test link with your " +
+    "class — marked attempts will appear here, under this test only.";
+};
+var tcLiveMonitorHTML = liveMonitorHTML;
+liveMonitorHTML = function (slug) {
+  return tcLiveMonitorHTML(slug)
+    .replace("This device only — students on other phones are monitored through the live site, not this page.",
+      "Submitted attempts from every device appear here; refresh for the latest.")
+    .replace("No attempt is running in this browser right now.",
+      "No attempt is running on this device right now.")
+    .replace(" submitted here", " submitted");
+};
+var tcLiveRankText = liveRankText;
+liveRankText = function () {
+  return tcLiveRankText().replace(" in this browser", "");
+};
+var tcBotAnswer = botAnswer;
+botAnswer = function (raw) {
+  return tcBotAnswer(raw)
+    .replace(/<b>access code<\/b>/g, "<b>test link</b>")
+    .replace(/access code/g, "test link")
+    .replace("In this browser version the short link alone does not carry a new test to another device, and the code contains the paper with the answer key sealed — send it only to your students.",
+      "Students open it on any phone — no account and no app needed.")
+    .replace("The answer key is sealed inside the code — still send it only to your students. Results return in the browser where a student attempts.",
+      "Results appear under the test as students submit.")
+    .replace("access-code sharing in this browser", "one-link sharing")
+    .replace(/no attempts in this browser yet/g, "no attempts yet")
+    .replace(/attempts submitted in this browser/g, "submitted attempts")
+    .replace(/attempted a test in this browser/g, "attempted a test")
+    .replace("Open a test link as a student, submit an attempt here, and Results will show the real average and weak topics from it.",
+      "Share a test link with your class and Results will show the real average and weak topics as students submit.")
+    .replace("Share a test link, submit an attempt here, and submissions will appear under Students.",
+      "Share a test link and submissions will appear under Students as students submit.");
+};
+var tcGeminiChatPrompt = geminiChatPrompt;
+geminiChatPrompt = function (text) {
+  return tcGeminiChatPrompt(text)
+    .replace(/Product facts you may use:[^\n]*/,
+      "Product facts you may use: teachers build MCQ, true/false and theory tests; " +
+      "each published test gets one student link; tests and results are saved to the " +
+      "teacher's account on the server; students need no account or app; the answer " +
+      "key is never sent to students.")
+    .replace(/attempts in this browser/g, "submitted attempts");
+};
+var tcStartChat = startChat;
+startChat = function () {
+  if (chatStarted) return;
+  chatStarted = true;
+  renderPrompts();
+  addMsg("Hello" + (user ? ", <b>" + esc(user.name) + "</b>" : "") +
+    (workspaceName ? " · <b>" + esc(workspaceName) + "</b>" : "") +
+    ". I can <b>interview you and draft a test</b>, <b>read your class report</b>, or " +
+    "<b>explain a topic</b>. " +
+    (ownGeminiKey() ? "Real AI runs on your Gemini key."
+      : tcFbUser ? "Real AI runs on your TestCraft account."
+      : "Sign in to use TestCraft AI, or attach your own Gemini key in Settings.") +
+    " Tap a suggestion below, or type your own.");
+};
+
+/* ---------- logo reveal (once per session, never on student links) ---------- */
+function tcLogoReveal() {
+  try {
+    var params = new URLSearchParams(window.location.search);
+    if (params.has("test") || params.has("d") ||
+        /\/test\//.test(window.location.pathname)) return;
+    if (window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (sessionStorage.getItem("tc_logo_reveal_seen")) return;
+    sessionStorage.setItem("tc_logo_reveal_seen", "1");
+    var el = document.createElement("div");
+    el.className = "tc-logo-reveal";
+    el.setAttribute("aria-hidden", "true");
+    el.innerHTML = '<div class="tc-logo-reveal-inner">' +
+      '<svg class="tc-logo-reveal-mark" width="96" height="96" viewBox="0 0 100 100" ' +
+      'xmlns="http://www.w3.org/2000/svg"><path d="M4 29 L97 3 L40 38 L43 97 L26 45 Z" ' +
+      'fill="#0a1512"/><circle cx="80" cy="80" r="11" fill="#0e7a5f"/></svg>' +
+      '<div class="tc-logo-reveal-word">TestCraft <span>AI</span></div></div>';
+    document.body.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 2000);
+  } catch (e) {}
+}
+
+/* ---------- draft / attempt persistence ----------
+   The guard blocks the duplicate's whole-state key (account data must
+   come from the server), but an unsaved Builder draft and an
+   in-progress student attempt are device-local by nature, so the
+   bridge keeps those two under its own keys. */
+var TC_DRAFT_KEY = "testcraft-builder-draft-v1";
+var TC_ATTEMPT_KEY = "testcraft-student-attempt-v1";
+function tcPersistLocal() {
+  try {
+    if (!editingTestId && draft && draft.length) {
+      var fields = {};
+      ["bTitle", "bSubject", "bInstructions", "bMarks", "bTime", "bLevel",
+       "bPrompt", "bCount", "bGenMode", "bNotes"].forEach(function (id) {
+        if ($(id)) fields[id] = $(id).value;
+      });
+      window.localStorage.setItem(TC_DRAFT_KEY, JSON.stringify({
+        draft: draft, builderOptions: builderOptions, fields: fields,
+        genType: genType, savedAt: Date.now()
+      }));
+    } else if (!editingTestId) {
+      window.localStorage.removeItem(TC_DRAFT_KEY);
+    }
+  } catch (e) {}
+  try {
+    if (attempt && !attempt.submitted)
+      window.localStorage.setItem(TC_ATTEMPT_KEY, JSON.stringify(attempt));
+    else
+      window.localStorage.removeItem(TC_ATTEMPT_KEY);
+  } catch (e) {}
+}
+function tcRestoreLocal() {
+  try {
+    var rawDraft = window.localStorage.getItem(TC_DRAFT_KEY);
+    if (rawDraft) {
+      var d = JSON.parse(rawDraft);
+      if (d && Array.isArray(d.draft) && d.draft.length &&
+          Date.now() - (d.savedAt || 0) < 7 * 24 * 3600 * 1000) {
+        draft = d.draft;
+        if (d.builderOptions)
+          builderOptions = Object.assign(defaultTestOptions(), d.builderOptions);
+        if (d.fields) Object.keys(d.fields).forEach(function (id) {
+          if ($(id) && typeof d.fields[id] === "string") $(id).value = d.fields[id];
+        });
+        if (d.genType) setGenType(d.genType);
+      }
+    }
+  } catch (e) {}
+  try {
+    var rawAttempt = window.localStorage.getItem(TC_ATTEMPT_KEY);
+    if (rawAttempt) {
+      var a = JSON.parse(rawAttempt);
+      if (a && Array.isArray(a.qs) && a.qs.length && !a.submitted) {
+        attempt = a;
+        if (attempt.deadlineAt)
+          attempt.left = Math.max(0, Math.round((attempt.deadlineAt - Date.now()) / 1000));
+      }
+    }
+  } catch (e) {}
+}
+setInterval(tcPersistLocal, 3000);
+window.addEventListener("beforeunload", tcPersistLocal);
+
+/* ---------- bridge init (duplicate init calls run right after) ---------- */
+tests = [];
+activity = [];
+user = null;
+tcRestoreLocal();
+tcLogoReveal();
+tcInitAuth();
+if (tcAuth) {
+  var tcGreetingReset = false;
+  tcAuth.onAuthStateChanged(function (fbUser) {
+    if (fbUser && !tcGreetingReset) {
+      tcGreetingReset = true;
+      chatStarted = false;
+      $("chatMsgs").innerHTML = "";
+      startChat();
+    }
+  });
+}
