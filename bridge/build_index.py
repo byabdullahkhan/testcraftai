@@ -10,7 +10,10 @@ layout, pages and colours are the duplicate's, unchanged.
 """
 import json
 import pathlib
+import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DUP = pathlib.Path.home() / "workspace/your_files/testcraft-duplicate-site/testcraft-duplicate-site.html"
@@ -268,7 +271,7 @@ DYNAMIC_REPLACEMENTS = [
     ('btn.textContent=aiMode==="own"?"Writing with your Gemini key…":"Smart Draft is building…";',
      'btn.textContent=aiMode==="own"?"Writing with TestCraft AI…":"Smart Draft is building…";'),
     ('"Using your Gemini API key — this request uses your own Gemini quota. "',
-     'Using your Gemini key, saved on your account. "'),
+     '"Using your Gemini key, saved on your account. "'),
     ("Attach your own Gemini API key and I will continue this request on your Gemini quota. Manual questions still work, and general AI resets tomorrow.",
      "Smart Draft is ready instead, and manual questions always work."),
     ('<div class="chat-card"><h4>Continue with your Gemini API key</h4><p>Your key stays in this browser and is sent directly to Google Gemini.</p>',
@@ -776,6 +779,22 @@ def main() -> int:
     )
     out = (head_static + "\n<script>\n" + guard + "</script>\n" + firebase_cdn +
            "<script>\n/* Small compatibility" + rest)
+    # Har inline script ki syntax check — ek missing quote poori site ke
+    # saare button maar deta hai (21 Dec 2026). Ghalat JS kabhi write na ho.
+    for i, script in enumerate(
+            re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", out, re.S)):
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".js", encoding="utf-8", delete=False) as fh:
+            fh.write(script)
+            tmp = fh.name
+        check = subprocess.run(["node", "--check", tmp],
+                               capture_output=True, text=True)
+        pathlib.Path(tmp).unlink(missing_ok=True)
+        if check.returncode != 0:
+            print(f"INLINE SCRIPT {i} SYNTAX ERROR — index.html NOT written",
+                  file=sys.stderr)
+            print(check.stderr, file=sys.stderr)
+            return 1
     (ROOT / "index.html").write_text(out, encoding="utf-8")
     print(f"index.html written: {len(out.splitlines())} lines, {len(out)} bytes")
     return 0
