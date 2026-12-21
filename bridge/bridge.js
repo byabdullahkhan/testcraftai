@@ -1153,12 +1153,14 @@ function tcSyncTest(t) {
     toast("Could not save “" + t.title + "” to the server — " +
       tcErrText(r, "please try again"));
     if (isNew) t.live = false;
+    tcRestorePublishDraft(t, isNew);
     tcRefreshViews();
     return false;
   }).catch(function () {
     delete tcPendingPublishes[t.id];
     toast("Could not reach the server to save “" + t.title + "” — check your connection");
     if (isNew) t.live = false;
+    tcRestorePublishDraft(t, isNew);
     tcRefreshViews();
     return false;
   });
@@ -1182,9 +1184,35 @@ showLinkModal = function (t) {
     tcRefreshViews();
   });
 };
+/* If publishing a new test fails on the server, the Builder draft
+   must come back — the duplicate clears it before the server reply,
+   and a reload would otherwise lose the teacher's work. */
+var tcPublishSnapshot = null;
+function tcRestorePublishDraft(t, isNew) {
+  if (!isNew || !tcPublishSnapshot || (draft && draft.length)) return;
+  draft = tcPublishSnapshot.draft;
+  builderOptions = tcPublishSnapshot.options;
+  Object.keys(tcPublishSnapshot.fields).forEach(function (id) {
+    if ($(id)) $(id).value = tcPublishSnapshot.fields[id];
+  });
+  tcPublishSnapshot = null;
+  if (typeof renderDraft === "function") renderDraft();
+  if (typeof syncBuilderOptionsUI === "function") syncBuilderOptionsUI();
+  toast("Your draft is back in the Builder — nothing was lost");
+}
 var tcPublish = publish;
 publish = function () {
   if (!tcRequireTeacher("publishing")) return;
+  if (!editingTestId && draft && draft.length) {
+    var fields = {};
+    ["bTitle", "bSubject", "bInstructions", "bMarks", "bTime", "bLevel"]
+      .forEach(function (id) { if ($(id)) fields[id] = $(id).value; });
+    tcPublishSnapshot = {
+      draft: JSON.parse(JSON.stringify(draft)),
+      options: JSON.parse(JSON.stringify(builderOptions)),
+      fields: fields
+    };
+  }
   tcPublish();
 };
 var tcPublishExisting = publishExisting;
@@ -1682,9 +1710,48 @@ function tcLiveJoin() {
     });
   }, 8000);
 }
+/* Secure mode shuffles the option texts, but serverOptionIds stayed
+   in the original order — a student's pick then mapped to the wrong
+   server option and marking was wrong. Realign the IDs to the
+   shuffled texts before the attempt starts. */
+var tcPrepareQuestions = prepareQuestions;
+prepareQuestions = function (t) {
+  var qs = tcPrepareQuestions(t);
+  var originals = {};
+  (t.questions || []).forEach(function (q) { originals[q.id] = q; });
+  qs.forEach(function (q) {
+    var orig = originals[q.id];
+    if (!orig || !Array.isArray(orig.serverOptionIds) ||
+        !orig.serverOptionIds.length || !Array.isArray(q.opts)) return;
+    var used = {};
+    q.serverOptionIds = q.opts.map(function (text) {
+      for (var j = 0; j < orig.opts.length; j++) {
+        if (!used[j] && orig.opts[j] === text) {
+          used[j] = true;
+          return orig.serverOptionIds[j];
+        }
+      }
+      return null;
+    });
+  });
+  return qs;
+};
 var tcBeginStudentTest = beginStudentTest;
 beginStudentTest = function () {
   var t = pendingStudent;
+  /* Shared device: an unfinished attempt belongs to the name that
+     started it. A different student must not resume (or see) it. */
+  if (t && attempt && !attempt.submitted && attempt.slug === t.slug) {
+    var entered = ($("stuName") && $("stuName").value.trim()) || "";
+    if (entered && attempt.studentName &&
+        entered.toLowerCase() !== attempt.studentName.trim().toLowerCase()) {
+      attempt = null;
+      if (typeof timerInt !== "undefined" && timerInt) {
+        clearInterval(timerInt); timerInt = null;
+      }
+      try { window.localStorage.removeItem(TC_ATTEMPT_KEY); } catch (e) {}
+    }
+  }
   if (t) {
     var o = optOf(t);
     var roll = ($("stuRoll") && $("stuRoll").value.trim()) || "";
@@ -1844,6 +1911,9 @@ submitTest = function (auto) {
     if (r.ok && r.data && r.data.submission) {
       tcAutoSubmitFailed = false;
       tcApplyEvaluations(r.data.submission);
+      window.__tcServerPct = (!r.data.submission.resultHidden &&
+        typeof r.data.submission.percentage === "number")
+        ? r.data.submission.percentage : null;
       submitConfirmed = true;
       tcSubmitTest(auto);
       submitConfirmed = false;
@@ -2565,6 +2635,7 @@ if (tcAuth) {
 ["published", "reports"].forEach(function (key) {
   var b = document.querySelector('[data-notify="' + key + '"]');
   if (b) { var row = b.closest(".switch-row"); if (row) row.remove(); }
+  if (typeof notificationPrefs !== "undefined") notificationPrefs[key] = false;
 });
 var tcNotifyHint = document.querySelector("#view-settings .panel .hint:last-child");
 

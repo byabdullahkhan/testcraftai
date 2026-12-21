@@ -176,6 +176,50 @@ STATIC_REPLACEMENTS = [
      "this switch will show on your submitted paper."),
 ]
 
+DYNAMIC_REPLACEMENTS = [
+    # student/teacher visible copy from the browser-only duplicate
+    ("No attempts yet in this browser. Open the link as a student and submit — the marked attempt will appear here, under this test only.",
+     "No attempts yet. Share the link with your class — marked attempts will appear here, under this test only."),
+    ("it will show on the submitted paper in this browser",
+     "it will show on your submitted paper"),
+    ("Result saved under this test in this browser — email reports need the live site account",
+     "Result saved under this test"),
+    ("No attempt is running in this browser right now.",
+     "No student is attempting right now."),
+    ("<b>No students yet.</b><br>When a student submits a test in this browser, they will appear here with their roll number and average. Attempts from other devices are collected by the live site.",
+     "<b>No students yet.</b><br>When a student submits one of your tests, they will appear here with their roll number and average."),
+    ("No topic data yet. Submit an attempt in this browser and topic strength will be calculated from its marked answers.",
+     "No topic data yet. When students submit, topic strength will be calculated from their marked answers."),
+    ("<b>No attempts yet.</b><br>Open a test link as a student and submit in this browser — the marked result, average and topic weakness will appear here from that real attempt.",
+     "<b>No attempts yet.</b><br>Share a test link with your class — marked results, averages and topic weaknesses will appear here as students submit."),
+    ("That submission's paper is not stored in this browser",
+     "That submission's paper could not be loaded"),
+    ("Copy access code", "Copy test link"),
+    ("Publish this draft to generate its access code.",
+     "Publish this draft to generate its test link."),
+    ('copyText(checkingCode(modalTest),"Access code copied")',
+     'copyText(checkingCode(modalTest),"Test link copied")'),
+    ("Sample reference copied — publish a test to get its sealed access code",
+     "Sample reference copied — publish a test to get its link"),
+    ("Paste a test link or access code first", "Paste a test link first"),
+    ("That link was not recognised — paste the access code shown when the test was published",
+     "That link was not recognised — paste the full test link"),
+    ("That test link was not recognised — check the link your teacher sent, or paste its access code after signing in",
+     "That test link was not recognised — check the link your teacher sent"),
+    ("will show on your submitted paper in this browser. The timer kept running.",
+     "will show on your submitted paper. The timer kept running."),
+    ("publish it, and share its access code with your class. Your work is saved in this browser.",
+     "publish it, and share its link with your class. Your work is saved to your account."),
+    (" attempts are saved in this browser right now.",
+     " attempts are saved to your account."),
+    ('toast("Settings saved in this browser"', 'toast("Settings saved"'),
+    ("No attempts in this browser yet — nothing to export",
+     "No attempts yet — nothing to export"),
+    # result score animation must count to the server percentage
+    ("$(\"resArc\").style.strokeDashoffset=402-(402*pct/100);\n    var start=null;(function step(t){if(!start)start=t;var p=Math.min(1,(t-start)/1100);\n      $(\"resPct\").textContent=Math.round(pct*(1-Math.pow(1-p,3)))+\"%\";if(p<1)requestAnimationFrame(step)})(performance.now());",
+     "var tcPct=(window.__tcServerPct!=null?window.__tcServerPct:pct);\n    $(\"resArc\").style.strokeDashoffset=402-(402*tcPct/100);\n    var start=null;(function step(t){if(!start)start=t;var p=Math.min(1,(t-start)/1100);\n      $(\"resPct\").textContent=Math.round(tcPct*(1-Math.pow(1-p,3)))+\"%\";if(p<1)requestAnimationFrame(step)})(performance.now());"),
+]
+
 LOGO_REVEAL_CSS = """
 <style>
 /* Logo reveal: logo rises, then the site shows (~1.9s, once per
@@ -291,6 +335,18 @@ def main() -> int:
                   ("apiKey", "authDomain", "projectId", "storageBucket",
                    "messagingSenderId", "appId") if cfg.get(k)}
     bridge = bridge.replace("__TC_FIREBASE_CONFIG__", json.dumps(public_cfg))
+
+    missing_dyn = []
+    for old, new in DYNAMIC_REPLACEMENTS:
+        if old in rest:
+            rest = rest.replace(old, new)
+        else:
+            missing_dyn.append(old[:70])
+    if missing_dyn:
+        print("DYNAMIC REPLACEMENTS NOT FOUND:", file=sys.stderr)
+        for m in missing_dyn:
+            print("  -", m, file=sys.stderr)
+        return 1
 
     init_marker = "/* each setup step is isolated:"
     if init_marker not in rest:

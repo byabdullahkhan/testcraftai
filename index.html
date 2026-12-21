@@ -3038,7 +3038,7 @@ function go(v){closeMenu();
   syncResumeBar();
 }
 function copyPreviewLink(btn){
-  copyText("#test=cell-structure-biology","Sample reference copied — publish a test to get its sealed access code");
+  copyText("#test=cell-structure-biology","Sample reference copied — publish a test to get its link");
   if(btn){var orig=btn.textContent;btn.textContent="Copied \u2713";
     setTimeout(function(){btn.textContent=orig},2200)}
 }
@@ -4387,7 +4387,7 @@ function showLinkModal(t){
 }
 function closeLinkModal(){closeModalEl("linkModal")}
 function copyModalLink(){if(modalTest)copyText(liveLink(modalTest.slug),"Test link copied")}
-function copyModalCode(){if(modalTest)copyText(checkingCode(modalTest),"Access code copied")}
+function copyModalCode(){if(modalTest)copyText(checkingCode(modalTest),"Test link copied")}
 function openModalStudent(){var t=modalTest;closeLinkModal();if(t)openStudentTest(t)}
 function copyCheckingCode(slug){var t=findTest(slug);if(t)copyText(checkingCode(t),"Access code copied")}
 function openStudentTest(t){
@@ -4475,13 +4475,13 @@ function beginStudentTest(){
 }
 function openPastedLink(){
   var raw=$("linkCheckInput").value.trim();
-  if(!raw){toast("Paste a test link or access code first");$("linkCheckInput").focus();return}
+  if(!raw){toast("Paste a test link first");$("linkCheckInput").focus();return}
   var decoded=decodeTest(raw);
   if(decoded){openStudentTest(decoded);return}
   var m=raw.match(/[?&#]test=([a-z0-9-]+)/i);
   var slug=m?m[1].toLowerCase():slugify(raw.replace(/^https?:\/\/[^/]+\/?/i,""));
   var t=findTest(slug);
-  if(!t){toast("That link was not recognised — paste the access code shown when the test was published");return}
+  if(!t){toast("That link was not recognised — paste the full test link");return}
   openStudentTest(t);
 }
 function openAudience(slug,keepScroll){
@@ -4499,7 +4499,7 @@ function openAudience(slug,keepScroll){
   $("detailLiveLink").value=t.live?liveLink(t.slug):"";
   $("detailLiveLink").placeholder=t.live?"":"Publish this draft to generate its link";
   $("detailRefCode").textContent=t.live?referenceCode(t):"\u2014";
-  $("detailCheckCode").value=t.live?checkingCode(t):"Publish this draft to generate its access code.";
+  $("detailCheckCode").value=t.live?checkingCode(t):"Publish this draft to generate its test link.";
   var primary=t.live
     ?'<button class="btn grad" data-act="editTest" data-arg="'+t.id+'">Edit test</button>'+
      '<button class="btn" data-act="copyLink" data-arg="'+t.slug+'">Copy test link</button>'+
@@ -4507,7 +4507,7 @@ function openAudience(slug,keepScroll){
     :'<button class="btn grad" data-act="publishExisting" data-arg="'+t.id+'">Publish &amp; get link</button>'+
      '<button class="btn" data-act="editTest" data-arg="'+t.id+'">Edit test</button>';
   var secondary=(t.live
-      ?'<button class="btn ghost" data-act="copyCheckingCode" data-arg="'+t.slug+'">Copy access code</button>':"")+
+      ?'<button class="btn ghost" data-act="copyCheckingCode" data-arg="'+t.slug+'">Copy test link</button>':"")+
     '<button class="btn ghost" data-act="duplicateTest" data-arg="'+t.id+'">Duplicate test</button>'+
     '<button class="btn ghost" data-act="downloadPaper" data-arg="'+t.slug+'" data-arg2="false">Download paper (PDF)</button>'+
     '<button class="btn ghost" data-act="downloadPaper" data-arg="'+t.slug+'" data-arg2="true">Download with answer key (PDF)</button>'+
@@ -4524,7 +4524,7 @@ function openAudience(slug,keepScroll){
       chip:'<span class="chip '+(a.pct>=60?"c":"a")+'">'+a.pct+'%</span>'})});
   $("detailAudience").innerHTML='<div id="detailMonitor">'+liveMonitorHTML(t.slug)+'</div>'+
     (rows.length?rows.join("")
-      :'<div class="empty">No attempts yet in this browser. Open the link as a student and submit — the marked attempt will appear here, under this test only.</div>');
+      :'<div class="empty">No attempts yet. Share the link with your class — marked attempts will appear here, under this test only.</div>');
   if(!keepScroll){go("testdetail");try{window.scrollTo(0,0)}catch(e){}}
 }
 function publishExisting(id){
@@ -4555,7 +4555,7 @@ function handleHashLink(){
   var m=h.match(/test=([a-z0-9-]+)/i);
   if(m&&findTest(m[1].toLowerCase())){openStudentTest(findTest(m[1].toLowerCase()));return}
   go("home");
-  toast("That test link was not recognised — check the link your teacher sent, or paste its access code after signing in");
+  toast("That test link was not recognised — check the link your teacher sent");
 }
 
 /* ================= hero scenes ================= */
@@ -5595,7 +5595,7 @@ document.addEventListener("visibilitychange",function(){
   if(!attempt||attempt.submitted||!attempt.secure)return;
   if(document.hidden){attempt.tabSwitches++}
   else if(attempt.tabSwitches>0&&$("view-take").classList.contains("on")){
-    toast("Secure mode: tab switch noted ("+attempt.tabSwitches+") — it will show on the submitted paper in this browser");
+    toast("Secure mode: tab switch noted ("+attempt.tabSwitches+") — it will show on your submitted paper");
   }
 });
 function answeredCount(){
@@ -5757,7 +5757,7 @@ function submitTest(auto){
   $("attemptAgainBtn").hidden=!!attempt.oneAttempt||!!(linked&&!isTestOpen(linked));
   syncResumeBar();
   if(user&&notificationPrefs.reports)
-    setTimeout(function(){toast("Result saved under this test in this browser — email reports need the live site account")},900);
+    setTimeout(function(){toast("Result saved under this test")},900);
   $("resScoreRow").style.display=attempt.instantResult?"":"none";
   $("resReviewTitle").style.display=attempt.instantResult?"":"none";
   $("resReview").style.display=attempt.instantResult?"":"none";
@@ -5797,9 +5797,10 @@ function submitTest(auto){
     return;
   }
   requestAnimationFrame(function(){setTimeout(function(){
-    $("resArc").style.strokeDashoffset=402-(402*pct/100);
+    var tcPct=(window.__tcServerPct!=null?window.__tcServerPct:pct);
+    $("resArc").style.strokeDashoffset=402-(402*tcPct/100);
     var start=null;(function step(t){if(!start)start=t;var p=Math.min(1,(t-start)/1100);
-      $("resPct").textContent=Math.round(pct*(1-Math.pow(1-p,3)))+"%";if(p<1)requestAnimationFrame(step)})(performance.now());
+      $("resPct").textContent=Math.round(tcPct*(1-Math.pow(1-p,3)))+"%";if(p<1)requestAnimationFrame(step)})(performance.now());
     document.querySelectorAll("#resBars .bar i").forEach(function(b){b.style.width=b.style.getPropertyValue("--w")});
   },80)});
 }
@@ -5872,7 +5873,7 @@ function liveMonitorHTML(slug){
      '<span>On question '+(attempt.i+1)+'</span>'+
      '<span>'+(attempt.left==null?"Untimed":fmtTime(attempt.left)+" left")+'</span>'+
      '<span>Tab switches: '+(attempt.tabSwitches||0)+'</span></div>'
-    :'<div class="mon-grid"><span>No attempt is running in this browser right now.</span></div>';
+    :'<div class="mon-grid"><span>No student is attempting right now.</span></div>';
   return '<div class="monitor-panel"><div class="mon-head"><span class="dot-live" aria-hidden="true"></span>'+
     '<b>Live monitor</b><span class="device-note">This device only — students on other phones are monitored through the live site, not this page.</span></div>'+
     live+
@@ -5912,7 +5913,7 @@ function renderStudents(){
       score:'<div class="score">'+st.avg+'%<span>Average</span></div>'})}).join("")
     :all.length
       ?'<div class="empty">No student matches that search. Clear the search to see everyone.</div>'
-      :'<div class="empty"><b>No students yet.</b><br>When a student submits a test in this browser, they will appear here with their roll number and average. Attempts from other devices are collected by the live site.</div>';
+      :'<div class="empty"><b>No students yet.</b><br>When a student submits one of your tests, they will appear here with their roll number and average.</div>';
 }
 function renderAnalytics(){
   var attempts=allAttempts();
@@ -5934,7 +5935,7 @@ function renderAnalytics(){
   $("anaBars").innerHTML=topicStrength.length?topicStrength.map(function(t){
     return '<div class="bar-row"><div class="bl"><span>'+esc(t[0])+'</span><span>'+t[1]+'%</span></div>'+
       '<div class="bar"><i style="--w:'+t[1]+'%;width:'+t[1]+'%"></i></div></div>'}).join("")
-    :'<div class="empty">No topic data yet. Submit an attempt in this browser and topic strength will be calculated from its marked answers.</div>';
+    :'<div class="empty">No topic data yet. When students submit, topic strength will be calculated from their marked answers.</div>';
   $("anaWeak").innerHTML=topicStrength.length?topicStrength.slice().sort(function(a,b){return a[1]-b[1]}).slice(0,3).map(function(t){
     return '<div class="srow"><div><h3>'+esc(t[0])+'</h3><p class="meta">Average '+t[1]+'% here — reteach before the next paper</p></div>'+
       '<div class="sp"></div><button class="btn" data-act="askBot" data-arg="Make a revision test on '+esc(t[0]).toLowerCase()+'">Revision test</button></div>'}).join("")
@@ -5946,7 +5947,7 @@ function renderAnalytics(){
       meta:esc(x.test.title)+' · '+fmtMarks(a.earned)+' of '+fmtMarks(a.totalMarks)+' marks · '+esc(a.when)+
         (a.tabSwitches?' · Tab switches: '+a.tabSwitches:""),
       chip:'<span class="chip '+(a.pct>=60?"c":"a")+'">'+a.pct+'%</span>'})}).join("")
-    :'<div class="empty"><b>No attempts yet.</b><br>Open a test link as a student and submit in this browser — the marked result, average and topic weakness will appear here from that real attempt.</div>';
+    :'<div class="empty"><b>No attempts yet.</b><br>Share a test link with your class — marked results, averages and topic weaknesses will appear here as students submit.</div>';
 }
 /* ================= one student's marked paper =================
    Every student card — dashboard activity, Results, Students, and a
@@ -6029,7 +6030,7 @@ function openPaper(arg){
   if(kind==="attempt"){
     var t=findTest(parts[1]),a=t&&(t.attemptLog||[])[+parts[2]];
     if(!t||!a){toast("That submission is no longer here");return}
-    if(!a.paper){toast("That submission's paper is not stored in this browser");return}
+    if(!a.paper){toast("That submission's paper could not be loaded");return}
     p={name:a.name,roll:a.roll,avatar:a.avatar,slug:t.slug,title:a.paper.title,
       subject:a.paper.subject,when:a.when,tabSwitches:a.tabSwitches,
       qs:a.paper.questions,answers:a.paper.answers,marksPer:a.paper.marksPer};
@@ -6453,7 +6454,7 @@ function publishFromChat(id,btn){
     '<p style="margin-top:6px">'+esc(optionsSummary(t))+'. Change these on the test\'s page.</p>'+
     '<div class="row"><button class="btn primary" data-act="openStudentLink" data-arg="'+slug+'">Open link as student</button>'+
     '<button class="btn" data-act="copyLink" data-arg="'+slug+'">Copy test link</button>'+
-    '<button class="btn" data-act="copyCheckingCode" data-arg="'+slug+'">Copy access code</button>'+
+    '<button class="btn" data-act="copyCheckingCode" data-arg="'+slug+'">Copy test link</button>'+
     '<button class="btn" data-act="openAudience" data-arg="'+slug+'">Results for this test</button></div></div>');
   pt.published=true;
   if(btn){btn.disabled=true;btn.textContent="Published \u2713"}
@@ -7325,7 +7326,7 @@ document.addEventListener("visibilitychange",function(){
     $("secureOverlay").hidden=false;
     $("secureOverlayBody").textContent="You left the test tab ("+attempt.tabSwitches+
       " switch"+(attempt.tabSwitches===1?"":"es")+" noted). The question is hidden and this "+
-      "will show on your submitted paper in this browser. The timer kept running.";
+      "will show on your submitted paper. The timer kept running.";
     saveState();
   }
 });
@@ -7520,7 +7521,7 @@ renderDash=function(){
     var note=document.createElement("div");
     note.className="launch-note";note.style.gridColumn="1/-1";
     note.innerHTML="<b>No tests of your own yet.</b> Build your first paper with the Builder, "+
-      "publish it, and share its access code with your class. Your work is saved in this browser.";
+      "publish it, and share its link with your class. Your work is saved to your account.";
     var box=$("dashCards");
     box.insertBefore(note,box.firstChild);
   }
@@ -7585,7 +7586,7 @@ function resultsCsv(slug){
   return rows.map(function(r){return r.map(csvCell).join(",")}).join("\n");
 }
 ACTIONS.exportResultsCsv=function(){
-  if(!allAttempts().length){toast("No attempts in this browser yet — nothing to export");return}
+  if(!allAttempts().length){toast("No attempts yet — nothing to export");return}
   downloadBlob("testcraft-results.csv",
     new Blob(["\ufeff"+resultsCsv(null)],{type:"text/csv;charset=utf-8"}));
   toast("Results exported as CSV");
@@ -7702,14 +7703,14 @@ renderSettings=function(){
   var note=$("dataNote");
   if(note)note.textContent=tests.filter(function(t){return !t.sample}).length+
     " of your tests and "+allAttempts().length+
-    " attempts are saved in this browser right now.";
+    " attempts are saved to your account.";
 };
 var _saveSettings=saveSettings;
 saveSettings=function(){
   _saveSettings();
   if(user)user.email=$("setEmail").value.trim();
   saveState();syncNav();
-  toast("Settings saved in this browser"+(workspaceName?" — workspace: "+workspaceName:""));
+  toast("Settings saved"+(workspaceName?" — workspace: "+workspaceName:""));
 };
 ACTIONS.exportBackup=function(){
   saveState();
@@ -9369,12 +9370,14 @@ function tcSyncTest(t) {
     toast("Could not save “" + t.title + "” to the server — " +
       tcErrText(r, "please try again"));
     if (isNew) t.live = false;
+    tcRestorePublishDraft(t, isNew);
     tcRefreshViews();
     return false;
   }).catch(function () {
     delete tcPendingPublishes[t.id];
     toast("Could not reach the server to save “" + t.title + "” — check your connection");
     if (isNew) t.live = false;
+    tcRestorePublishDraft(t, isNew);
     tcRefreshViews();
     return false;
   });
@@ -9398,9 +9401,35 @@ showLinkModal = function (t) {
     tcRefreshViews();
   });
 };
+/* If publishing a new test fails on the server, the Builder draft
+   must come back — the duplicate clears it before the server reply,
+   and a reload would otherwise lose the teacher's work. */
+var tcPublishSnapshot = null;
+function tcRestorePublishDraft(t, isNew) {
+  if (!isNew || !tcPublishSnapshot || (draft && draft.length)) return;
+  draft = tcPublishSnapshot.draft;
+  builderOptions = tcPublishSnapshot.options;
+  Object.keys(tcPublishSnapshot.fields).forEach(function (id) {
+    if ($(id)) $(id).value = tcPublishSnapshot.fields[id];
+  });
+  tcPublishSnapshot = null;
+  if (typeof renderDraft === "function") renderDraft();
+  if (typeof syncBuilderOptionsUI === "function") syncBuilderOptionsUI();
+  toast("Your draft is back in the Builder — nothing was lost");
+}
 var tcPublish = publish;
 publish = function () {
   if (!tcRequireTeacher("publishing")) return;
+  if (!editingTestId && draft && draft.length) {
+    var fields = {};
+    ["bTitle", "bSubject", "bInstructions", "bMarks", "bTime", "bLevel"]
+      .forEach(function (id) { if ($(id)) fields[id] = $(id).value; });
+    tcPublishSnapshot = {
+      draft: JSON.parse(JSON.stringify(draft)),
+      options: JSON.parse(JSON.stringify(builderOptions)),
+      fields: fields
+    };
+  }
   tcPublish();
 };
 var tcPublishExisting = publishExisting;
@@ -9898,9 +9927,48 @@ function tcLiveJoin() {
     });
   }, 8000);
 }
+/* Secure mode shuffles the option texts, but serverOptionIds stayed
+   in the original order — a student's pick then mapped to the wrong
+   server option and marking was wrong. Realign the IDs to the
+   shuffled texts before the attempt starts. */
+var tcPrepareQuestions = prepareQuestions;
+prepareQuestions = function (t) {
+  var qs = tcPrepareQuestions(t);
+  var originals = {};
+  (t.questions || []).forEach(function (q) { originals[q.id] = q; });
+  qs.forEach(function (q) {
+    var orig = originals[q.id];
+    if (!orig || !Array.isArray(orig.serverOptionIds) ||
+        !orig.serverOptionIds.length || !Array.isArray(q.opts)) return;
+    var used = {};
+    q.serverOptionIds = q.opts.map(function (text) {
+      for (var j = 0; j < orig.opts.length; j++) {
+        if (!used[j] && orig.opts[j] === text) {
+          used[j] = true;
+          return orig.serverOptionIds[j];
+        }
+      }
+      return null;
+    });
+  });
+  return qs;
+};
 var tcBeginStudentTest = beginStudentTest;
 beginStudentTest = function () {
   var t = pendingStudent;
+  /* Shared device: an unfinished attempt belongs to the name that
+     started it. A different student must not resume (or see) it. */
+  if (t && attempt && !attempt.submitted && attempt.slug === t.slug) {
+    var entered = ($("stuName") && $("stuName").value.trim()) || "";
+    if (entered && attempt.studentName &&
+        entered.toLowerCase() !== attempt.studentName.trim().toLowerCase()) {
+      attempt = null;
+      if (typeof timerInt !== "undefined" && timerInt) {
+        clearInterval(timerInt); timerInt = null;
+      }
+      try { window.localStorage.removeItem(TC_ATTEMPT_KEY); } catch (e) {}
+    }
+  }
   if (t) {
     var o = optOf(t);
     var roll = ($("stuRoll") && $("stuRoll").value.trim()) || "";
@@ -10060,6 +10128,9 @@ submitTest = function (auto) {
     if (r.ok && r.data && r.data.submission) {
       tcAutoSubmitFailed = false;
       tcApplyEvaluations(r.data.submission);
+      window.__tcServerPct = (!r.data.submission.resultHidden &&
+        typeof r.data.submission.percentage === "number")
+        ? r.data.submission.percentage : null;
       submitConfirmed = true;
       tcSubmitTest(auto);
       submitConfirmed = false;
@@ -10781,6 +10852,7 @@ if (tcAuth) {
 ["published", "reports"].forEach(function (key) {
   var b = document.querySelector('[data-notify="' + key + '"]');
   if (b) { var row = b.closest(".switch-row"); if (row) row.remove(); }
+  if (typeof notificationPrefs !== "undefined") notificationPrefs[key] = false;
 });
 var tcNotifyHint = document.querySelector("#view-settings .panel .hint:last-child");
 
