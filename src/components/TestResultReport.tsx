@@ -34,12 +34,12 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
   };
 
   return (
-    <div className="max-w-4xl mx-auto py-8 sm:py-10 px-4 sm:px-6 lg:px-8">
+    <div className="tc-app-narrow">
       {/* Top Report Header Sheet */}
-      <div className="bg-white rounded-2xl p-6 sm:p-9 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] mb-8">
+      <div className="tc-panel mb-8">
         <div className="flex flex-wrap items-start justify-between gap-4 mb-6 pb-6 border-b border-slate-200/80">
           <div>
-            <div className="flex items-center gap-2 text-xs font-bold text-blue-700 mb-1.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 mb-1.5">
               <Award className="w-4 h-4" aria-hidden="true" />
               <span>Official Assessment Report</span>
             </div>
@@ -58,7 +58,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
           </div>
 
           {/* Candidate Summary Strip */}
-          <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl px-4 py-3 text-left sm:text-right">
+          <div className="bg-[#f4f5f3] border border-slate-200 rounded-xl px-4 py-3 text-left sm:text-right">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 block">
               Candidate
             </span>
@@ -77,7 +77,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
               </span>
             )}
             {submission.accuracyRank && (
-              <span className="text-xs font-bold text-blue-700 flex items-center gap-1 sm:justify-end mt-1 font-mono tabular-nums">
+              <span className="text-xs font-bold text-emerald-700 flex items-center gap-1 sm:justify-end mt-1 font-mono tabular-nums">
                 <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
                 Position #{submission.accuracyRank}
                 {submission.competitionRank ? ` · Speed #${submission.competitionRank}` : ''}
@@ -131,7 +131,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                   <>
                     {' '}
                     <span aria-hidden="true">·</span> Speed Score:{' '}
-                    <strong className="text-blue-700">{Math.round(submission.competitionScore)} pts</strong>
+                    <strong className="text-emerald-700">{Math.round(submission.competitionScore)} pts</strong>
                   </>
                 ) : null}
               </p>
@@ -188,7 +188,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
             type="button"
             id="btn-download-student-result-top"
             onClick={handleDownloadResult}
-            className="flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm tc-primary text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             <span>Download Full Result</span>
@@ -385,13 +385,13 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
 
                 {/* AI Theory Conceptual Evaluation Box */}
                 {!isUnderReview && evalItem.theoryFeedback && (
-                  <div className="mt-4 p-4 sm:p-5 rounded-xl bg-[#F8FAFC] border border-slate-200 text-xs sm:text-sm">
+                  <div className="mt-4 p-4 sm:p-5 rounded-xl bg-[#f4f5f3] border border-slate-200 text-xs sm:text-sm">
                     <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-200">
                       <div className="flex items-center gap-1.5 font-bold text-slate-900 text-sm">
-                        <Sparkles className="w-4 h-4 text-blue-700" aria-hidden="true" />
+                        <Sparkles className="w-4 h-4 text-emerald-700" aria-hidden="true" />
                         <span>AI Conceptual Grading Assessment</span>
                       </div>
-                      <span className="font-bold font-mono tabular-nums text-blue-700 text-xs">
+                      <span className="font-bold font-mono tabular-nums text-emerald-700 text-xs">
                         {evalItem.theoryFeedback.conceptMatchPercentage}% Concept Match
                       </span>
                     </div>
@@ -414,7 +414,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
                         )}
                       {evalItem.theoryFeedback.teacherExplanation && (
                         <div>
-                          <strong className="text-blue-800">Teacher Explanation: </strong>
+                          <strong className="text-emerald-800">Teacher Explanation: </strong>
                           <span>{evalItem.theoryFeedback.teacherExplanation}</span>
                         </div>
                       )}
@@ -428,7 +428,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
       </div>
 
       {/* Bottom Download & Return Section */}
-      <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] text-center space-y-4">
+      <div className="tc-panel text-center space-y-4">
         <h4 className="text-lg font-extrabold text-slate-950 font-display">
           Save Your Full Test Result
         </h4>
@@ -440,7 +440,7 @@ export const TestResultReport: React.FC<TestResultReportProps> = ({
             type="button"
             id="btn-download-student-result-bottom"
             onClick={handleDownloadResult}
-            className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl font-bold text-sm bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl font-bold text-sm tc-primary text-white shadow-xs transition-colors cursor-pointer"
           >
             <Download className="w-4 h-4" />
             <span>Download Full Result</span>

@@ -448,7 +448,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
     : tests;
 
   return (
-    <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div className="tc-app relative">
       {/* Unauthenticated overlay */}
       {!user && (
         <div
@@ -472,7 +472,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   e.stopPropagation();
                   openAuthModal('signin');
                 }}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                className="flex-1 py-2.5 px-4 rounded-xl tc-primary text-white font-bold text-xs shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Sign In</span>
@@ -493,7 +493,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
       )}
 
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-7 pb-5 border-b border-slate-200">
+      <div className="tc-head flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200">
         <div className="flex items-center gap-3.5">
           <button
             id="btn-back-to-home"
@@ -543,7 +543,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
           id="btn-make-another-test"
           type="button"
           onClick={onMakeNewTest}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs sm:text-sm shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl tc-primary text-white font-bold text-xs sm:text-sm shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <PlusCircle className="w-4 h-4" />
           <span>Make a Test</span>
@@ -556,13 +556,13 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
       {viewMode === 'list' && (
         <>
           {loadingTests ? (
-            <div className="bg-white rounded-2xl p-12 text-center border border-slate-200">
-              <div className="w-8 h-8 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <div className="tc-empty">
+              <div className="w-8 h-8 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
               <p className="text-sm text-slate-500 font-medium">Loading your projects...</p>
             </div>
           ) : tests.length === 0 ? (
-            <div className="bg-white rounded-2xl p-12 sm:p-16 text-center border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] max-w-2xl mx-auto my-8">
-              <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-700 border border-blue-100 mx-auto flex items-center justify-center mb-5">
+            <div className="tc-empty max-w-2xl mx-auto my-8">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-100 mx-auto flex items-center justify-center mb-5">
                 <FolderOpen className="w-7 h-7" />
               </div>
               <h2 className="text-2xl font-extrabold text-slate-950 font-display mb-2">
@@ -574,7 +574,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
               <button
                 type="button"
                 onClick={onMakeNewTest}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl tc-primary text-white font-bold text-sm shadow-xs transition-colors cursor-pointer"
               >
                 <PlusCircle className="w-4 h-4" />
                 <span>Make Your First Test</span>
@@ -591,7 +591,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
                     placeholder="Search projects by title or subject..."
-                    className="w-full h-10 pl-10 pr-4 rounded-xl bg-white border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-sm text-slate-900 placeholder:text-slate-400 transition-all"
+                    className="w-full h-10 pl-10 pr-4 rounded-xl bg-white border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-sm text-slate-900 placeholder:text-slate-400 transition-all"
                   />
                 </div>
                 <span className="text-xs font-mono tabular-nums text-slate-500">
@@ -600,7 +600,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
               </div>
 
               {filteredTests.length === 0 ? (
-                <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 text-sm text-slate-500">
+                <div className="tc-empty text-sm">
                   No projects match "{searchQuery}".
                 </div>
               ) : (
@@ -616,11 +616,11 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                         key={test.id}
                         id={`project-card-${test.id}`}
                         onClick={() => handleOpenProjectDetails(test.id)}
-                        className="group bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 hover:border-blue-400 hover:shadow-md transition-all cursor-pointer flex items-center justify-between gap-4"
+                        className="tc-card tc-card-hover group p-5 sm:p-6 cursor-pointer flex items-center justify-between gap-4"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 text-xs mb-1">
-                            <span className="font-bold text-blue-700 truncate">
+                            <span className="font-bold text-emerald-700 truncate">
                               {test.subject || 'General'}
                             </span>
                             {test.expiresAt && (
@@ -628,7 +628,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                                 <span aria-hidden="true" className="text-slate-300">·</span>
                                 <span
                                   className={`font-semibold whitespace-nowrap ${
-                                    isWindowClosed ? 'text-rose-600' : 'text-blue-700'
+                                    isWindowClosed ? 'text-rose-600' : 'text-emerald-700'
                                   }`}
                                 >
                                   {isWindowClosed ? 'Window closed' : 'Timed link'}
@@ -637,7 +637,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             )}
                           </div>
 
-                          <h3 className="text-base sm:text-lg font-extrabold text-slate-950 font-display group-hover:text-blue-700 transition-colors truncate">
+                          <h3 className="text-base sm:text-lg font-extrabold text-slate-950 font-display group-hover:text-emerald-700 transition-colors truncate">
                             {test.title}
                           </h3>
 
@@ -660,7 +660,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                               isCopied
                                 ? 'bg-emerald-600 border-emerald-600 text-white'
-                                : 'bg-[#F8FAFC] border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700'
+                                : 'bg-[#f4f5f3] border-slate-200 text-slate-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700'
                             }`}
                           >
                             {isCopied ? (
@@ -681,13 +681,13 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             onClick={e => handleDuplicateTest(test.id, e)}
                             disabled={duplicatingTestId === test.id}
                             title="Duplicate this test"
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border border-slate-200 bg-[#F8FAFC] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border border-slate-200 bg-[#f4f5f3] text-slate-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <Copy className="w-3.5 h-3.5" />
                             <span className="hidden sm:inline">{duplicatingTestId === test.id ? 'Duplicating...' : 'Duplicate'}</span>
                           </button>
 
-                          <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] group-hover:bg-blue-700 text-slate-400 group-hover:text-white flex items-center justify-center transition-colors">
+                          <div className="w-9 h-9 rounded-lg bg-[#f4f5f3] group-hover:bg-emerald-700 text-slate-400 group-hover:text-white flex items-center justify-center transition-colors">
                             <ChevronRight className="w-4 h-4" />
                           </div>
                         </div>
@@ -707,10 +707,10 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
       {viewMode === 'details' && selectedTest && (
         <div className="space-y-6">
           {/* Project Header & Link Card */}
-          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-6">
+          <div className="tc-panel space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <span className="inline-block text-xs font-bold text-blue-700 mb-1">
+                <span className="inline-block text-xs font-bold text-emerald-700 mb-1">
                   {selectedTest.subject || 'General'}
                 </span>
                 <h2 className="text-2xl font-extrabold text-slate-950 font-display tracking-tight [text-wrap:balance]">
@@ -724,7 +724,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   type="button"
                   id="btn-see-the-test"
                   onClick={() => handleOpenSeeTest(selectedTest.id)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm tc-primary text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Eye className="w-4 h-4" />
                   <span>See &amp; Edit Test</span>
@@ -735,7 +735,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   id="btn-duplicate-test"
                   onClick={() => handleDuplicateTest(selectedTest.id)}
                   disabled={duplicatingTestId === selectedTest.id}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm bg-[#F8FAFC] hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm bg-[#f4f5f3] hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Copy className="w-4 h-4" />
                   <span>{duplicatingTestId === selectedTest.id ? 'Duplicating...' : 'Duplicate Test'}</span>
@@ -754,7 +754,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
             </div>
 
             {/* Test Link Section */}
-            <div className="p-4 sm:p-5 rounded-xl bg-[#F8FAFC] border border-slate-200">
+            <div className="p-4 sm:p-5 rounded-xl bg-[#f4f5f3] border border-slate-200">
               <label className="block text-xs font-bold text-slate-700 mb-2">
                 Shareable Student Exam Link
               </label>
@@ -810,7 +810,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
           />
 
           {/* Student Report Section */}
-          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="tc-panel">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
               <div>
                 <h3 className="text-lg font-extrabold text-slate-950 font-display">
@@ -849,11 +849,11 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
 
             {loadingSubmissions ? (
               <div className="p-10 text-center">
-                <div className="w-7 h-7 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+                <div className="w-7 h-7 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                 <p className="text-xs text-slate-500">Loading student reports...</p>
               </div>
             ) : submissions.length === 0 ? (
-              <div className="p-10 text-center bg-[#F8FAFC] rounded-xl border border-slate-200/80">
+              <div className="p-10 text-center bg-[#f4f5f3] rounded-xl border border-slate-200/80">
                 <Users className="w-9 h-9 text-slate-300 mx-auto mb-2" />
                 <h4 className="font-bold text-slate-900 text-sm">No Student Submissions Yet</h4>
                 <p className="text-xs text-slate-500 mt-1">
@@ -872,7 +872,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                       key={sub.id}
                       id={`student-report-row-${sub.id}`}
                       onClick={() => setSelectedSubmission(sub)}
-                      className="p-4 sm:px-5 bg-white hover:bg-blue-50/40 transition-colors cursor-pointer flex flex-wrap items-center justify-between gap-4"
+                      className="p-4 sm:px-5 bg-white hover:bg-emerald-50/40 transition-colors cursor-pointer flex flex-wrap items-center justify-between gap-4"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-10 h-10 rounded-xl bg-[#F3F6FA] border border-slate-200 text-xl flex items-center justify-center shrink-0 select-none">
@@ -919,9 +919,9 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
             ) : (
               /* Selected Student Full Report */
               <div className="space-y-6">
-                <div className="p-5 rounded-xl bg-[#F8FAFC] border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+                <div className="p-5 rounded-xl bg-[#f4f5f3] border border-slate-200 flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <span className="text-xs font-bold text-blue-700 block">
+                    <span className="text-xs font-bold text-emerald-700 block">
                       Candidate full report
                     </span>
                     <h4 className="text-xl font-extrabold text-slate-950 font-display mt-0.5 flex items-center gap-2">
@@ -939,7 +939,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                         Marks: <strong className="text-slate-950">{selectedSubmission.totalScore} / {selectedSubmission.maxScore}</strong> ({selectedSubmission.percentage}% · Grade {selectedSubmission.grade})
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
                         <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
                         Position #{selectedSubmission.accuracyRank || 1}
                       </span>
@@ -976,7 +976,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     type="button"
                     id="btn-download-student-report-top"
                     onClick={() => downloadSubmissionAsImage(selectedSubmission)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm tc-primary text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-4 h-4" />
                     <span>Download</span>
@@ -1085,7 +1085,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                         </div>
 
                         {ev.theoryFeedback?.teacherExplanation && (
-                          <div className="mt-3 p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-950">
+                          <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950">
                             <span className="font-bold block mb-1">Teacher explanation:</span>
                             <span>{ev.theoryFeedback.teacherExplanation}</span>
                           </div>
@@ -1123,7 +1123,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                                       [reviewKey]: { ...reviewDraft, marks: e.target.value },
                                     }))
                                   }
-                                  className="mt-1 w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-blue-700"
+                                  className="mt-1 w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-emerald-700"
                                 />
                               </label>
                               <label className="text-xs font-bold text-slate-700">
@@ -1138,7 +1138,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                                     }))
                                   }
                                   placeholder="Explain why these marks are correct for the student."
-                                  className="mt-1 w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-blue-700"
+                                  className="mt-1 w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-emerald-700"
                                 />
                               </label>
                             </div>
@@ -1173,7 +1173,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     type="button"
                     id="btn-download-student-report-bottom"
                     onClick={() => downloadSubmissionAsImage(selectedSubmission)}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-sm bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-sm tc-primary text-white shadow-xs transition-colors cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     <span>Download Student Test Image</span>
@@ -1235,14 +1235,14 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
           )}
 
           {loadingFullTest ? (
-            <div className="bg-white rounded-2xl p-12 text-center border border-slate-200">
-              <div className="w-8 h-8 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <div className="tc-empty">
+              <div className="w-8 h-8 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
               <p className="text-sm text-slate-500">Loading full test paper...</p>
             </div>
           ) : (
-            <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-6">
+            <div className="tc-panel space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
-                <div className="flex items-center gap-2 text-blue-700 font-bold text-sm">
+                <div className="flex items-center gap-2 text-emerald-700 font-bold text-sm">
                   <Edit3 className="w-4 h-4" aria-hidden="true" />
                   <span>Full Test View &amp; Editor (edit anything and click Save Changes)</span>
                 </div>
@@ -1273,7 +1273,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     type="text"
                     value={editTitle}
                     onChange={e => setEditTitle(e.target.value)}
-                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm font-bold text-slate-950 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none"
+                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm font-bold text-slate-950 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none"
                   />
                 </div>
                 <div>
@@ -1284,7 +1284,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     type="text"
                     value={editSubject}
                     onChange={e => setEditSubject(e.target.value)}
-                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm font-medium text-slate-950 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none"
+                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm font-medium text-slate-950 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none"
                   />
                 </div>
               </div>
@@ -1299,7 +1299,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                     value={editInstructions}
                     onChange={e => setEditInstructions(e.target.value)}
                     placeholder="Instructions for students..."
-                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm text-slate-900 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none"
+                    className="w-full h-11 px-4 rounded-xl border border-slate-300 text-sm text-slate-900 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none"
                   />
                 </div>
 
@@ -1313,7 +1313,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                         type="checkbox"
                         checked={editHasTimeLimit}
                         onChange={e => setEditHasTimeLimit(e.target.checked)}
-                        className="rounded border-slate-300 text-blue-700"
+                        className="rounded border-slate-300 text-emerald-700"
                       />
                       <span>Enable Timer</span>
                     </label>
@@ -1332,15 +1332,15 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
 
               {/* Timed Link Window & Competitive Speed Mode */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="p-4 rounded-xl bg-[#f4f5f3] border border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={editHasLinkWindow}
                       onChange={e => setEditHasLinkWindow(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-700"
+                      className="rounded border-slate-300 text-emerald-700"
                     />
-                    <Lock className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                    <Lock className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                     <span>Auto-Close Link After (Mins):</span>
                   </label>
                   {editHasLinkWindow && (
@@ -1358,26 +1358,26 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   )}
                 </div>
 
-                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 flex items-center justify-between gap-3">
+                <div className="p-4 rounded-xl bg-[#f4f5f3] border border-slate-200 flex items-center justify-between gap-3">
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={editEnableCompetitiveScoring}
                       onChange={e => setEditEnableCompetitiveScoring(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-700"
+                      className="rounded border-slate-300 text-emerald-700"
                     />
-                    <Zap className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                    <Zap className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                     <span>Enable Competitive Speed + Accuracy Grading</span>
                   </label>
                 </div>
 
-                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 flex items-center justify-between gap-3">
+                <div className="p-4 rounded-xl bg-[#f4f5f3] border border-slate-200 flex items-center justify-between gap-3">
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={editShowCreatorName}
                       onChange={e => setEditShowCreatorName(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-700"
+                      className="rounded border-slate-300 text-emerald-700"
                     />
                     <span>Show my name to students on the test page</span>
                   </label>
@@ -1393,10 +1393,10 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                 {editQuestions.map((q, qIdx) => (
                   <div
                     key={q.id}
-                    className="p-5 rounded-xl bg-[#F8FAFC] border border-slate-200 space-y-4"
+                    className="p-5 rounded-xl bg-[#f4f5f3] border border-slate-200 space-y-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold font-mono text-blue-700 tabular-nums">
+                      <span className="text-xs font-extrabold font-mono text-emerald-700 tabular-nums">
                         Question {qIdx + 1} ·{' '}
                         {q.type === 'true_false'
                           ? 'True / False'
@@ -1446,7 +1446,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                             questionText: e.target.value,
                           }))
                         }
-                        className="w-full p-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-950 outline-none focus:border-blue-700"
+                        className="w-full p-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-950 outline-none focus:border-emerald-700"
                       />
                     </div>
 
@@ -1528,7 +1528,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                               ],
                             }))
                           }
-                          className="text-xs font-bold text-blue-700 hover:text-blue-900 inline-flex items-center gap-1 pt-1 cursor-pointer"
+                          className="text-xs font-bold text-emerald-700 hover:text-emerald-900 inline-flex items-center gap-1 pt-1 cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" /> Add Option
                         </button>
@@ -1589,7 +1589,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                               modelAnswer: e.target.value,
                             }))
                           }
-                          className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 outline-none focus:border-blue-700"
+                          className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 outline-none focus:border-emerald-700"
                         />
                         <p className="text-xs text-slate-500 mt-2">
                           Marking profile is analyzed automatically from the subject, question, and model answer.
@@ -1604,21 +1604,21 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   <button
                     type="button"
                     onClick={() => handleAddQuestion('mcq')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add MCQ
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddQuestion('true_false')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add True/False
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddQuestion('theory')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#F3F6FA] hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Theory Question
                   </button>
@@ -1641,7 +1641,7 @@ export const PreviousProjects: React.FC<PreviousProjectsProps> = ({
                   id="btn-upload-edited-test"
                   disabled={uploadingEditedTest}
                   onClick={handleUploadEditedTest}
-                  className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl font-bold text-sm bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl font-bold text-sm bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Upload className="w-4 h-4" />
                   <span>

@@ -103,7 +103,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
                 Automated Email Center
               </h3>
               <p className="text-xs text-slate-500">
-                Dispatched to <span className="font-mono text-blue-700">{user?.email}</span>
+                Dispatched to <span className="font-mono text-emerald-700">{user?.email}</span>
               </p>
             </div>
           </div>
@@ -119,7 +119,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
         </div>
 
         {/* Status bar */}
-        <div className="px-5 py-3.5 bg-blue-50/50 border-b border-blue-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="px-5 py-3.5 bg-emerald-50/50 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
             <span className="font-semibold text-slate-700">
@@ -131,7 +131,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
             type="button"
             onClick={handleSendTestSummary}
             disabled={isSendingTestMail}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 font-bold transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-700 hover:bg-emerald-50 font-bold transition-colors cursor-pointer"
           >
             {isSendingTestMail ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -150,7 +150,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
         )}
 
         {isSuperAdmin(userProfile) && (
-          <div className="m-4 mb-0 p-4 bg-white border border-blue-200 rounded-xl space-y-3">
+          <div className="m-4 mb-0 p-4 bg-white border border-emerald-200 rounded-xl space-y-3">
             <h4 className="font-bold text-slate-900 text-sm">Sab members ko update email bhejein</h4>
             <input
               type="text"
@@ -170,7 +170,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
               type="button"
               onClick={handleSendBroadcast}
               disabled={isSendingBroadcast || !broadcastSubject.trim() || !broadcastBody.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 text-white font-bold text-xs hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 text-white font-bold text-xs hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
             >
               {isSendingBroadcast ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               <span>Sab members ko bhejein</span>
@@ -191,7 +191,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
               <button
                 type="button"
                 onClick={handleSendTestSummary}
-                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 text-white font-bold text-xs hover:bg-blue-800 cursor-pointer"
+                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 text-white font-bold text-xs hover:bg-emerald-800 cursor-pointer"
               >
                 Send Welcome Digest
               </button>
@@ -209,7 +209,7 @@ export const AutomatedEmailDrawer: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2 text-[11px]">
-                      <span className="font-bold text-blue-700">
+                      <span className="font-bold text-emerald-700">
                         TestCraft AI Official
                       </span>
                       <span className="text-slate-300" aria-hidden="true">·</span>

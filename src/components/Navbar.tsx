@@ -60,7 +60,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-white/92 backdrop-blur-md border-b border-slate-200/80">
-      <div className="max-w-7xl mx-auto px-5 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
+      <div className="max-w-[1240px] mx-auto px-4 sm:px-7 h-[72px] flex items-center justify-between gap-6">
         {/* Zone 1: Brand Logo */}
         <button
           type="button"
@@ -74,20 +74,20 @@ export const Navbar: React.FC<NavbarProps> = ({
         </button>
 
         {/* Zone 2: Clean Single-Line Text Navigation */}
-        <nav aria-label="Primary" className="hidden md:flex items-center gap-8">
+        <nav aria-label="Primary" className="tc-appnav hidden md:flex items-center">
           {onMakeTest && (
             <button
               type="button"
               onClick={() => handleNavClick(onMakeTest)}
-              className={`relative py-2 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative px-4 py-2.5 rounded-[11px] text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 currentView === 'creator'
-                  ? 'text-blue-700'
+                  ? 'bg-[#101613] text-white'
                   : 'text-slate-600 hover:text-slate-950'
               }`}
             >
               Make Test
               {currentView === 'creator' && (
-                <span className="absolute inset-x-0 -bottom-[13px] h-0.5 bg-blue-700 rounded-full" />
+                <span className="hidden" />
               )}
             </button>
           )}
@@ -97,15 +97,15 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               id="btn-nav-previous-projects"
               onClick={() => handleNavClick(onViewProjects)}
-              className={`relative py-2 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative px-4 py-2.5 rounded-[11px] text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 currentView === 'projects'
-                  ? 'text-blue-700'
+                  ? 'bg-[#101613] text-white'
                   : 'text-slate-600 hover:text-slate-950'
               }`}
             >
               Previous Projects
               {currentView === 'projects' && (
-                <span className="absolute inset-x-0 -bottom-[13px] h-0.5 bg-blue-700 rounded-full" />
+                <span className="hidden" />
               )}
             </button>
           )}
@@ -128,7 +128,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 id="btn-nav-get-started"
                 onClick={() => openAuthModal('get_started')}
-                className="px-4 py-2 rounded-lg text-xs sm:text-sm font-bold text-white bg-blue-700 hover:bg-blue-800 shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="px-4 py-2 rounded-lg text-xs sm:text-sm font-bold tc-primary text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Get Started
               </button>
@@ -158,7 +158,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="w-7 h-7 rounded-lg object-cover"
                   />
                 ) : (
-                  <div className="w-7 h-7 rounded-lg bg-blue-700 text-white font-bold text-xs flex items-center justify-center uppercase">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-700 text-white font-bold text-xs flex items-center justify-center uppercase">
                     {(user.displayName || user.username || 'U').charAt(0)}
                   </div>
                 )}
@@ -183,7 +183,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                         Instructor Account
                       </span>
-                      <span className="text-blue-700 font-mono">
+                      <span className="text-emerald-700 font-mono">
                         {formatUsername(userProfile?.username || user.username)}
                       </span>
                     </div>
@@ -200,13 +200,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setMenuOpen(false);
                         setEditProfileModalOpen(true);
                       }}
-                      className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-blue-700 transition-colors text-left cursor-pointer"
+                      className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-emerald-700 transition-colors text-left cursor-pointer"
                     >
                       <span className="flex items-center gap-2 font-semibold">
                         <User className="w-4 h-4 text-slate-500" />
                         Profile Settings
                       </span>
-                      <span className="text-[11px] text-blue-700 font-mono">
+                      <span className="text-[11px] text-emerald-700 font-mono">
                         {formatUsername(userProfile?.username || user.username)}
                       </span>
                     </button>
@@ -218,7 +218,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           setMenuOpen(false);
                           onMakeTest();
                         }}
-                        className="md:hidden w-full flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-blue-700 transition-colors text-left cursor-pointer"
+                        className="md:hidden w-full flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-emerald-700 transition-colors text-left cursor-pointer"
                       >
                         <PlusCircle className="w-4 h-4 text-slate-500" aria-hidden="true" />
                         Make Test
@@ -232,7 +232,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           setMenuOpen(false);
                           onViewProjects();
                         }}
-                        className="w-full flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-blue-700 transition-colors text-left cursor-pointer"
+                        className="w-full flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-emerald-700 transition-colors text-left cursor-pointer"
                       >
                         <FolderOpen className="w-4 h-4 text-slate-500" aria-hidden="true" />
                         Previous Projects
@@ -268,7 +268,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => handleNavClick(onMakeTest)}
-              className="w-full text-left py-2.5 text-sm font-semibold text-slate-700 hover:text-blue-700 cursor-pointer"
+              className="w-full text-left py-2.5 text-sm font-semibold text-slate-700 hover:text-emerald-700 cursor-pointer"
             >
               Make Test
             </button>
@@ -277,7 +277,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => handleNavClick(onViewProjects)}
-              className="w-full text-left py-2.5 text-sm font-semibold text-slate-700 hover:text-blue-700 cursor-pointer"
+              className="w-full text-left py-2.5 text-sm font-semibold text-slate-700 hover:text-emerald-700 cursor-pointer"
             >
               Previous Projects
             </button>

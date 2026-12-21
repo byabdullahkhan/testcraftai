@@ -6,6 +6,7 @@ import { TestTaker } from './components/TestTaker';
 import { TestResultReport } from './components/TestResultReport';
 import { Navbar } from './components/Navbar';
 import { Logo } from './components/Logo';
+import { LogoReveal } from './components/LogoReveal';
 import { AuthModal } from './components/AuthModal';
 import { AutomatedEmailDrawer } from './components/AutomatedEmailDrawer';
 import { UserProfileModal } from './components/UserProfileModal';
@@ -201,7 +202,7 @@ function AppContent() {
   // ==========================================
   if (currentView === 'taker' && activeTestId) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] text-slate-900 antialiased selection:bg-blue-100">
+      <div className="min-h-screen bg-[#f4f5f3] text-slate-900 antialiased selection:bg-emerald-100">
         <main className="py-6">
           {currentSubmission ? (
             <TestResultReport submission={currentSubmission} />
@@ -222,7 +223,8 @@ function AppContent() {
   // 2. MAIN TEACHER / CREATOR WORKSPACE
   // ==========================================
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col antialiased selection:bg-blue-100">
+    <div className="min-h-screen bg-[#f4f5f3] text-slate-900 flex flex-col antialiased selection:bg-emerald-100">
+      <LogoReveal />
       <Navbar
         onGoHome={handleBackToHome}
         onMakeTest={handleMakeTest}
@@ -277,7 +279,7 @@ function AppContent() {
               </p>
               <a
                 href="mailto:byabdullahkhan@gmail.com"
-                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-600 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-600 shadow-xs transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700"
               >
                 <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                 byabdullahkhan@gmail.com
@@ -294,7 +296,7 @@ function AppContent() {
                   setLegalTab('privacy');
                   setLegalModalOpen(true);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700"
               >
                 <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                 Privacy Policy
@@ -305,7 +307,7 @@ function AppContent() {
                   setLegalTab('terms');
                   setLegalModalOpen(true);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700"
               >
                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                 Terms of Service
@@ -316,7 +318,7 @@ function AppContent() {
                   setLegalTab('security');
                   setLegalModalOpen(true);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700"
               >
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 Security &amp; Safety
@@ -327,7 +329,7 @@ function AppContent() {
                   setLegalTab('about');
                   setLegalModalOpen(true);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3.5 py-2 shadow-xs transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700"
               >
                 <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
                 About &amp; Contact

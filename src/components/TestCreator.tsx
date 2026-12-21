@@ -687,7 +687,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
           <div className="flex justify-center mb-5">
             <Logo size="lg" />
           </div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 font-mono block mb-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 font-mono block mb-2">
             Authentication Required
           </span>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-display mb-2">
@@ -700,7 +700,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
             <button
               type="button"
               onClick={() => openAuthModal('signin')}
-              className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm transition-colors cursor-pointer"
+              className="w-full h-12 rounded-xl tc-primary text-white font-bold text-sm transition-colors cursor-pointer"
             >
               Sign In or Get Started
             </button>
@@ -724,7 +724,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
     const shareUrl = getShareableUrl(createdTest.id);
 
     return (
-      <div className="max-w-3xl mx-auto py-12 px-4 sm:px-6">
+      <div className="tc-app-narrow">
         <div className="bg-white rounded-2xl p-7 sm:p-10 shadow-[0_18px_48px_-16px_rgba(15,23,42,0.08)] border border-slate-200 text-center">
           <div className="w-14 h-14 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-xl flex items-center justify-center mx-auto mb-5">
             <CheckSquare className="w-7 h-7" />
@@ -746,7 +746,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500 font-mono">
                 Assessment Overview
               </span>
-              <span className="text-xs font-semibold text-blue-700 font-mono truncate">
+              <span className="text-xs font-semibold text-emerald-700 font-mono truncate">
                 /test/{createdTest.slug || createdTest.id}
               </span>
             </div>
@@ -765,7 +765,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               </div>
               <div>
                 <span className="text-slate-500 block text-xs">Total Marks</span>
-                <span className="font-bold text-blue-700 tabular-nums">{createdTest.totalMarks} Marks</span>
+                <span className="font-bold text-emerald-700 tabular-nums">{createdTest.totalMarks} Marks</span>
               </div>
               <div>
                 <span className="text-slate-500 block text-xs">Time Limit</span>
@@ -786,7 +786,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               </div>
               <div>
                 <span className="text-slate-500 block text-xs">Grading Mode</span>
-                <span className="font-semibold text-blue-700">
+                <span className="font-semibold text-emerald-700">
                   {createdTest.enableCompetitiveScoring
                     ? 'Accuracy + Speed'
                     : 'Standard Accuracy'}
@@ -806,7 +806,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
             <label className="block text-left text-xs font-semibold text-slate-700 mb-1.5">
               Student test link (copy &amp; share)
             </label>
-            <div className="flex items-center gap-2 bg-white border border-blue-300 rounded-xl p-1.5 shadow-2xs">
+            <div className="flex items-center gap-2 bg-white border border-emerald-300 rounded-xl p-1.5 shadow-2xs">
               <input
                 type="text"
                 readOnly
@@ -820,7 +820,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 className={`flex items-center gap-2 px-4 h-10 rounded-lg font-bold text-xs sm:text-sm transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                   copiedLink
                     ? 'bg-emerald-600 text-white'
-                    : 'bg-blue-700 text-white hover:bg-blue-800'
+                    : 'bg-emerald-700 text-white hover:bg-emerald-800'
                 }`}
               >
                 {copiedLink ? (
@@ -859,7 +859,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 type="button"
                 id="btn-view-previous-projects"
                 onClick={onGoToPreviousProjects}
-                className="flex items-center justify-center gap-2 px-5 h-11 rounded-xl font-bold text-sm bg-blue-700 text-white hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+                className="flex items-center justify-center gap-2 px-5 h-11 rounded-xl font-bold text-sm bg-emerald-700 text-white hover:bg-emerald-800 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <FolderClock className="w-4 h-4" />
                 Previous Projects
@@ -904,7 +904,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
   // CHOOSER SCREEN: Unified Architectural Split
   if (creatorStep === 'choose') {
     return (
-      <div className="max-w-5xl mx-auto py-10 sm:py-14 px-5 sm:px-6 lg:px-8">
+      <div className="tc-app">
         <div className="mb-8">
           {onBackToHome && (
             <button
@@ -917,7 +917,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               Back to Home
             </button>
           )}
-          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 font-mono block mb-1.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 font-mono block mb-1.5">
             Test Creation Studio
           </span>
           <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-950 tracking-tight font-display [text-wrap:balance]">
@@ -928,7 +928,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_12px_36px_-14px_rgba(15,23,42,0.08)] grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 overflow-hidden">
+        <div className="tc-card grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 overflow-hidden">
           {/* Option 1: Upload Test / Document */}
           <button
             id="btn-choose-upload-test"
@@ -941,15 +941,15 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
           >
             <div>
               <div className="flex items-center justify-between gap-3 mb-5">
-                <div className="w-11 h-11 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
                   <Upload className="w-5 h-5" aria-hidden="true" />
                 </div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 font-mono">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 font-mono">
                   Recommended · AI Builder
                 </span>
               </div>
 
-              <h2 className="text-xl font-extrabold text-slate-950 font-display group-hover:text-blue-700 transition-colors">
+              <h2 className="text-xl font-extrabold text-slate-950 font-display group-hover:text-emerald-700 transition-colors">
                 Upload Test or Document
               </h2>
               <p className="text-sm text-slate-600 mt-2 leading-relaxed">
@@ -972,7 +972,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               </ul>
             </div>
 
-            <div className="inline-flex items-center gap-2 text-sm font-bold text-blue-700 group-hover:translate-x-0.5 transition-transform">
+            <div className="inline-flex items-center gap-2 text-sm font-bold text-emerald-700 group-hover:translate-x-0.5 transition-transform">
               <span>Open Upload Studio</span>
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </div>
@@ -998,7 +998,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 </span>
               </div>
 
-              <h2 className="text-xl font-extrabold text-slate-950 font-display group-hover:text-blue-700 transition-colors">
+              <h2 className="text-xl font-extrabold text-slate-950 font-display group-hover:text-emerald-700 transition-colors">
                 Make Test Manually
               </h2>
               <p className="text-sm text-slate-600 mt-2 leading-relaxed">
@@ -1034,9 +1034,9 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
   const isUploadMode = creatorStep === 'upload';
 
   return (
-    <div className="max-w-5xl mx-auto pt-8 pb-32 px-5 sm:px-6 lg:px-8">
+    <div className="tc-app">
       {/* Top Studio Header */}
-      <div className="mb-8 pb-6 border-b border-slate-200">
+      <div className="tc-head pb-6 border-b border-slate-200">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-3">
@@ -1065,7 +1065,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   }}
                   className={`px-3 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     isUploadMode
-                      ? 'bg-white text-blue-700 shadow-2xs'
+                      ? 'bg-white text-emerald-700 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1079,7 +1079,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   }}
                   className={`px-3 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     !isUploadMode
-                      ? 'bg-white text-blue-700 shadow-2xs'
+                      ? 'bg-white text-emerald-700 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1106,18 +1106,18 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 type="button"
                 id="btn-preset-all-mcq"
                 onClick={() => handleApplyPreset('all_mcq')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-700 border border-slate-200 hover:border-blue-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-emerald-50 text-slate-800 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <CheckSquare className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                <CheckSquare className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                 Whole MCQs
               </button>
               <button
                 type="button"
                 id="btn-preset-mixed"
                 onClick={() => handleApplyPreset('mixed')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-700 border border-slate-200 hover:border-blue-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-emerald-50 text-slate-800 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                <Sparkles className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                 Mixed Exam
               </button>
             </div>
@@ -1134,11 +1134,11 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
       {/* Dedicated Zero-Question AI Document & Image Upload Section (Upload mode only) */}
       {isUploadMode && (
-        <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-2xs mb-8">
+        <div className="tc-panel mb-8">
           <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
             <div>
               <h2 className="text-lg font-extrabold text-slate-950 font-display flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-blue-700" aria-hidden="true" />
+                <Sparkles className="w-5 h-5 text-emerald-700" aria-hidden="true" />
                 <span>Upload Any Exam Paper, Document, or Photo</span>
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
@@ -1173,15 +1173,15 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
             }}
             className={`rounded-xl border-2 border-dashed p-5 sm:p-7 transition-colors ${
               isDraggingDoc
-                ? 'border-blue-600 bg-blue-50/50'
+                ? 'border-emerald-600 bg-emerald-50/50'
                 : selectedDocFile
                 ? 'border-slate-300 bg-[#FAFBFD]'
-                : 'border-slate-300 bg-[#FAFBFD] hover:border-blue-500 hover:bg-blue-50/20'
+                : 'border-slate-300 bg-[#FAFBFD] hover:border-emerald-500 hover:bg-emerald-50/20'
             }`}
           >
             {!selectedDocFile ? (
               <label className="flex flex-col items-center justify-center text-center cursor-pointer py-5">
-                <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-3 border border-blue-200">
+                <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mb-3 border border-emerald-200">
                   <Upload className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <span className="text-sm font-bold text-slate-950">
@@ -1215,7 +1215,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                       className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
                     />
                   ) : (
-                    <div className="w-14 h-14 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center shrink-0">
+                    <div className="w-14 h-14 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
                       {selectedDocFile.type.startsWith('image/') ? (
                         <ImageIcon className="w-6 h-6" aria-hidden="true" />
                       ) : (
@@ -1257,7 +1257,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     className={`h-11 px-5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
                       isAnalyzingDoc || isSubmitting
                         ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                        : 'bg-blue-700 hover:bg-blue-800 text-white'
+                        : 'tc-primary text-white'
                     }`}
                   >
                     {isAnalyzingDoc ? (
@@ -1279,11 +1279,11 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
           {/* Analyzing Status Banner */}
           {isAnalyzingDoc && (
-            <div className="mt-4 p-4 rounded-xl bg-blue-50/70 border border-blue-200 flex items-center gap-3.5">
-              <Loader2 className="w-5 h-5 text-blue-700 animate-spin shrink-0" aria-hidden="true" />
-              <div className="text-xs text-blue-950 space-y-0.5">
+            <div className="mt-4 p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center gap-3.5">
+              <Loader2 className="w-5 h-5 text-emerald-700 animate-spin shrink-0" aria-hidden="true" />
+              <div className="text-xs text-emerald-950 space-y-0.5">
                 <p className="font-bold">Deep Word-by-Word Document Inspection in Progress</p>
-                <p className="text-blue-800">
+                <p className="text-emerald-800">
                   Reading every line, detecting question formats, verifying answers, and preparing editable question cards...
                 </p>
               </div>
@@ -1335,9 +1335,9 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
       {(!isUploadMode || questions.length > 0) && (
         <>
           {/* Test General Settings Card */}
-          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-2xs mb-8">
+          <div className="tc-panel mb-8">
             <h2 className="text-lg font-extrabold text-slate-950 font-display mb-5 flex items-center gap-2">
-              <Settings2 className="w-5 h-5 text-blue-700" />
+              <Settings2 className="w-5 h-5 text-emerald-700" />
               Test Details &amp; Parameters
             </h2>
 
@@ -1352,7 +1352,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g. Physics Chapter 4 Quiz, Computer Science Midterm"
-                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
+                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-slate-900 text-sm font-medium transition-colors"
                 />
               </div>
 
@@ -1366,7 +1366,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g. Science, Mathematics, History, English"
-                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
+                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-slate-900 text-sm font-medium transition-colors"
                 />
               </div>
 
@@ -1376,7 +1376,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     Teacher or instructor name
                   </label>
                   {userProfile?.username && (
-                    <span className="text-xs font-mono font-semibold text-blue-700">
+                    <span className="text-xs font-mono font-semibold text-emerald-700">
                       @{userProfile.username.replace(/^@/, '')}
                     </span>
                   )}
@@ -1387,14 +1387,14 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   value={creatorName}
                   onChange={(e) => setCreatorName(e.target.value)}
                   placeholder="e.g. Prof. Anderson"
-                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
+                  className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-slate-900 text-sm font-medium transition-colors"
                 />
                 <label className="flex items-center gap-2 mt-2 text-xs font-medium text-slate-600 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={showCreatorName}
                     onChange={(e) => setShowCreatorName(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 accent-blue-700"
+                    className="h-4 w-4 rounded border-slate-300 accent-emerald-700"
                   />
                   Show my name to students on the test page
                 </label>
@@ -1412,7 +1412,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     onClick={() => setHasTimeLimit(!hasTimeLimit)}
                     className={`h-11 px-4 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
                       hasTimeLimit
-                        ? 'bg-blue-50 border-blue-300 text-blue-700'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
                         : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
                     }`}
                   >
@@ -1421,7 +1421,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   </button>
 
                   {hasTimeLimit ? (
-                    <div className="flex-1 flex items-center justify-between h-11 px-3.5 rounded-xl border border-slate-300 bg-white focus-within:border-blue-700 focus-within:ring-3 focus-within:ring-blue-100 transition-colors">
+                    <div className="flex-1 flex items-center justify-between h-11 px-3.5 rounded-xl border border-slate-300 bg-white focus-within:border-emerald-700 focus-within:ring-3 focus-within:ring-emerald-100 transition-colors">
                       <input
                         id="input-time-limit"
                         type="number"
@@ -1453,7 +1453,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
                 placeholder="Important guidelines for students before taking the test..."
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm transition-colors resize-none"
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-slate-900 text-sm transition-colors resize-none"
               />
             </div>
 
@@ -1463,7 +1463,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               <div className="p-4 rounded-xl bg-[#FAFBFD] border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Lock className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                    <Lock className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
                     <span className="text-sm font-bold text-slate-900">
                       Link Expiration Window
                     </span>
@@ -1474,7 +1474,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     onClick={() => setHasLinkWindow(!hasLinkWindow)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                       hasLinkWindow
-                        ? 'bg-blue-700 border-blue-700 text-white'
+                        ? 'bg-emerald-700 border-emerald-700 text-white'
                         : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
@@ -1492,7 +1492,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                           onClick={() => setLinkDurationMinutes(mins)}
                           className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer whitespace-nowrap font-mono ${
                             linkDurationMinutes === mins
-                              ? 'bg-blue-50 border-blue-500 text-blue-700'
+                              ? 'bg-emerald-50 border-emerald-500 text-emerald-700'
                               : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
                           }`}
                         >
@@ -1529,7 +1529,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               <div className="p-4 rounded-xl bg-[#FAFBFD] border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                    <Zap className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
                     <span className="text-sm font-bold text-slate-900">
                       Competitive Speed Grading
                     </span>
@@ -1540,7 +1540,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     onClick={() => setEnableCompetitiveScoring(!enableCompetitiveScoring)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                       enableCompetitiveScoring
-                        ? 'bg-blue-700 border-blue-700 text-white'
+                        ? 'bg-emerald-700 border-emerald-700 text-white'
                         : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
@@ -1557,7 +1557,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
             {/* Always-On Security Note */}
             <div className="mt-4 flex items-center gap-2.5 pt-4 border-t border-slate-100 text-xs text-slate-600">
-              <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
               <span>
                 <strong className="text-slate-900">Mandatory Exam Security Active:</strong> Copy/paste prevention, print/screenshot blocking, focus blur shield, and live tab-switch alerts are automatically enabled.
               </span>
@@ -1573,7 +1573,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     ? `Selected Questions (${selectedQuestions.length} of ${questions.length})`
                     : `Questions (${questions.length})`}
                 </h2>
-                <span className="text-xs font-bold text-blue-700 font-mono tabular-nums">
+                <span className="text-xs font-bold text-emerald-700 font-mono tabular-nums">
                   Total: {totalCalculatedMarks} Marks
                 </span>
               </div>
@@ -1606,8 +1606,8 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
             {/* Empty state */}
             {questions.length === 0 && (
-              <div className="bg-white rounded-2xl p-10 border border-dashed border-slate-300 text-center mb-6">
-                <div className="w-12 h-12 bg-blue-50 text-blue-700 border border-blue-200 rounded-xl flex items-center justify-center mx-auto mb-4">
+              <div className="tc-empty mb-6">
+                <div className="w-12 h-12 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl flex items-center justify-center mx-auto mb-4">
                   <FileCheck className="w-6 h-6" />
                 </div>
                 <h3 className="text-lg font-extrabold text-slate-950 font-display mb-1">
@@ -1623,9 +1623,9 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                     id="btn-add-initial-mcq"
                     type="button"
                     onClick={() => handleAddQuestion('mcq')}
-                    className="inline-flex items-center gap-2 px-4 h-10 rounded-xl text-xs font-bold bg-white text-blue-700 border border-blue-200 hover:border-blue-500 hover:bg-blue-50/40 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-4 h-10 rounded-xl text-xs font-bold bg-white text-emerald-700 border border-emerald-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <CheckSquare className="w-4 h-4 text-blue-700" aria-hidden="true" />
+                    <CheckSquare className="w-4 h-4 text-emerald-700" aria-hidden="true" />
                     <span>+ Multiple Choice (MCQ)</span>
                   </button>
                   <button
@@ -1680,7 +1680,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                               type="checkbox"
                               checked={isIncluded}
                               onChange={() => handleToggleQuestionIncluded(question.id)}
-                              className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-500"
+                              className="w-4 h-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-500"
                             />
                             <span>{isIncluded ? 'Included' : 'Excluded'}</span>
                           </label>
@@ -1692,7 +1692,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
 
                         <span
                           className={`inline-flex items-center gap-1.5 text-xs font-bold ${
-                            isMcq ? 'text-blue-700' : isTf ? 'text-emerald-700' : 'text-purple-700'
+                            isMcq ? 'text-emerald-700' : isTf ? 'text-emerald-700' : 'text-purple-700'
                           }`}
                         >
                           {isMcq && <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -1723,7 +1723,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                             max="50"
                             value={question.marks}
                             onChange={(e) => handleUpdateQuestion(qIndex, { marks: Math.max(1, Number(e.target.value)) })}
-                            className="w-16 px-2.5 py-1 rounded-lg border border-slate-300 font-bold text-sm text-center outline-none focus:border-blue-700 tabular-nums font-mono"
+                            className="w-16 px-2.5 py-1 rounded-lg border border-slate-300 font-bold text-sm text-center outline-none focus:border-emerald-700 tabular-nums font-mono"
                           />
                         </div>
 
@@ -1748,7 +1748,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                         value={question.questionText}
                         onChange={(e) => handleUpdateQuestion(qIndex, { questionText: e.target.value })}
                         placeholder="Enter question text here..."
-                        className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-900 text-sm font-medium transition-colors"
+                        className="w-full h-11 px-4 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-slate-900 text-sm font-medium transition-colors"
                       />
                     </div>
 
@@ -1766,7 +1766,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                                   onClick={() => handleSetOptionsCount(qIndex, num)}
                                   className={`px-2.5 py-1 rounded-md font-bold font-mono transition-colors cursor-pointer ${
                                     (question.options || []).length === num
-                                      ? 'bg-white text-blue-700 shadow-2xs'
+                                      ? 'bg-white text-emerald-700 shadow-2xs'
                                       : 'text-slate-600 hover:text-slate-900'
                                   }`}
                                 >
@@ -1779,7 +1779,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                           <button
                             type="button"
                             onClick={() => handleSetOptionsCount(qIndex, (question.options || []).length + 1)}
-                            className="text-blue-700 font-bold hover:underline cursor-pointer"
+                            className="text-emerald-700 font-bold hover:underline cursor-pointer"
                           >
                             + Add Option
                           </button>
@@ -1845,7 +1845,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                                     handleUpdateQuestion(qIndex, { options: newOpts });
                                   }}
                                   placeholder={`Option ${optIndex + 1} text`}
-                                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 outline-none focus:border-blue-700"
+                                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 outline-none focus:border-emerald-700"
                                 />
 
                                 {isCorrect && (
@@ -1952,9 +1952,9 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   type="button"
                   id="btn-add-mcq"
                   onClick={() => handleAddQuestion('mcq')}
-                  className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl text-xs font-bold bg-[#FAFBFD] text-blue-700 border border-blue-200 hover:border-blue-500 hover:bg-blue-50/40 transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl text-xs font-bold bg-[#FAFBFD] text-emerald-700 border border-emerald-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <CheckSquare className="w-4 h-4 text-blue-700" aria-hidden="true" />
+                  <CheckSquare className="w-4 h-4 text-emerald-700" aria-hidden="true" />
                   <span>+ Multiple Choice</span>
                 </button>
 
@@ -1989,7 +1989,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
                   {selectedQuestions.length} Question{selectedQuestions.length === 1 ? '' : 's'}
                 </span>
                 <span className="text-slate-300">·</span>
-                <span className="text-blue-700 font-bold text-sm font-mono">
+                <span className="text-emerald-700 font-bold text-sm font-mono">
                   {totalCalculatedMarks} Marks
                 </span>
                 <span className="text-slate-300 hidden sm:inline">·</span>
@@ -2014,7 +2014,7 @@ export const TestCreator: React.FC<TestCreatorProps> = ({
               className={`flex items-center gap-2 px-5 h-11 rounded-xl font-bold text-sm transition-colors whitespace-nowrap shrink-0 ${
                 selectedQuestions.length === 0 || isSubmitting
                   ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                  : 'bg-blue-700 hover:bg-blue-800 text-white cursor-pointer'
+                  : 'tc-primary text-white cursor-pointer'
               }`}
             >
               {isSubmitting ? (

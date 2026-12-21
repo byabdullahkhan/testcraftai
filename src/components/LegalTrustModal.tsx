@@ -46,7 +46,7 @@ function SummaryCard({
       ? 'bg-emerald-50 text-emerald-600'
       : tone === 'amber'
         ? 'bg-amber-50 text-amber-600'
-        : 'bg-blue-50 text-blue-700';
+        : 'bg-emerald-50 text-emerald-700';
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -73,7 +73,7 @@ function LegalSection({
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
       <div className="mb-2 flex items-center gap-2.5">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-700 text-[11px] font-extrabold text-white">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-[11px] font-extrabold text-white">
           {number}
         </span>
         <h4 className="text-sm font-extrabold text-slate-950">{title}</h4>
@@ -105,20 +105,20 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
         className="relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-[28px] border border-white/70 bg-white shadow-[0_28px_80px_-24px_rgba(15,23,42,0.45)]"
         onClick={e => e.stopPropagation()}
       >
-        <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-cyan-500 px-5 py-5 text-white sm:px-7">
+        <div className="bg-gradient-to-r from-emerald-700 via-emerald-600 to-emerald-500 px-5 py-5 text-white sm:px-7">
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <div className="rounded-2xl bg-white p-1.5 shadow-sm">
                 <Logo size="sm" />
               </div>
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-blue-100">
+                <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-100">
                   TestCraft AI
                 </p>
                 <h3 className="font-display text-lg font-extrabold leading-tight sm:text-xl">
                   Trust, Privacy &amp; Legal Center
                 </h3>
-                <p className="mt-1 max-w-xl text-xs leading-relaxed text-blue-100">
+                <p className="mt-1 max-w-xl text-xs leading-relaxed text-emerald-100">
                   Clear information about student data, teacher responsibility, security, and contact details.
                 </p>
               </div>
@@ -146,8 +146,8 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
                   onClick={() => setActiveTab(tab.id)}
                   className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold transition-all ${
                     isActive
-                      ? 'bg-blue-700 text-white shadow-sm'
-                      : 'border border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
+                      ? 'bg-emerald-700 text-white shadow-sm'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" aria-hidden={true} />
@@ -158,7 +158,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto bg-[#F8FAFC] p-4 text-xs text-slate-600 sm:p-6">
+        <div className="flex-1 overflow-y-auto bg-[#f4f5f3] p-4 text-xs text-slate-600 sm:p-6">
           {activeTab === 'privacy' && (
             <div className="space-y-4">
               <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950 shadow-xs">
@@ -232,7 +232,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
               <LegalSection number="7" title="Contact Information">
                 <p>
                   For privacy inquiries or deletion requests, contact us at{' '}
-                  <a href="mailto:byabdullahkhan@gmail.com" className="font-bold text-blue-700 underline">
+                  <a href="mailto:byabdullahkhan@gmail.com" className="font-bold text-emerald-700 underline">
                     byabdullahkhan@gmail.com
                   </a>.
                 </p>
@@ -242,14 +242,14 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
 
           {activeTab === 'terms' && (
             <div className="space-y-4">
-              <div className="rounded-3xl border border-blue-200 bg-blue-50 p-5 text-blue-950 shadow-xs">
+              <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950 shadow-xs">
                 <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-blue-700 shadow-xs">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-emerald-700 shadow-xs">
                     <FileText className="h-5 w-5" aria-hidden={true} />
                   </span>
                   <div>
                     <h4 className="text-sm font-extrabold">Use TestCraft AI responsibly</h4>
-                    <p className="mt-1 leading-relaxed text-blue-800">
+                    <p className="mt-1 leading-relaxed text-emerald-800">
                       These terms keep testing fair, protect student information, and make upload responsibility clear.
                     </p>
                   </div>
@@ -290,14 +290,14 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
 
           {activeTab === 'security' && (
             <div className="space-y-4">
-              <div className="rounded-3xl border border-blue-200 bg-blue-50 p-5 text-blue-950 shadow-xs">
+              <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950 shadow-xs">
                 <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-blue-700 shadow-xs">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-emerald-700 shadow-xs">
                     <ShieldCheck className="h-5 w-5" aria-hidden={true} />
                   </span>
                   <div>
                     <h4 className="text-sm font-extrabold">Legitimate Educational Service</h4>
-                    <p className="mt-1 leading-relaxed text-blue-800">
+                    <p className="mt-1 leading-relaxed text-emerald-800">
                       TestCraft AI is built for teachers, schools, and students to create and run online tests with clear access controls and teacher review.
                     </p>
                   </div>
@@ -333,7 +333,7 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
             <div className="space-y-4">
               <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs">
                 <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-700">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
                     <HelpCircle className="h-5 w-5" aria-hidden={true} />
                   </span>
                   <div>
@@ -347,10 +347,10 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <SummaryCard icon={CheckCircle} title="Website" tone="emerald">
-                  <span className="font-mono font-bold text-blue-700">testcraftai.online</span>
+                  <span className="font-mono font-bold text-emerald-700">testcraftai.online</span>
                 </SummaryCard>
                 <SummaryCard icon={Mail} title="Contact">
-                  <a href="mailto:byabdullahkhan@gmail.com" className="font-bold text-blue-700 underline">
+                  <a href="mailto:byabdullahkhan@gmail.com" className="font-bold text-emerald-700 underline">
                     byabdullahkhan@gmail.com
                   </a>
                 </SummaryCard>
@@ -365,14 +365,14 @@ export const LegalTrustModal: React.FC<LegalTrustModalProps> = ({
         <div className="flex flex-col gap-3 border-t border-slate-200 bg-white px-5 py-4 text-[11px] text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>Last Updated: December 2026 • TestCraft AI</span>
-            <a href="mailto:byabdullahkhan@gmail.com" className="font-bold text-blue-700 hover:underline">
+            <a href="mailto:byabdullahkhan@gmail.com" className="font-bold text-emerald-700 hover:underline">
               byabdullahkhan@gmail.com
             </a>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full bg-blue-700 px-5 py-2 font-bold text-white shadow-sm transition-colors hover:bg-blue-800"
+            className="rounded-full bg-emerald-700 px-5 py-2 font-bold text-white shadow-sm transition-colors hover:bg-emerald-800"
           >
             Close
           </button>

@@ -142,7 +142,7 @@ export const AuthModal: React.FC = () => {
       >
         {/* Top Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2 text-blue-700 font-semibold text-xs">
+          <div className="flex items-center gap-2 text-emerald-700 font-semibold text-xs">
             <Logo size="xs" />
             <span>TestCraft AI Workspace</span>
           </div>
@@ -186,11 +186,11 @@ export const AuthModal: React.FC = () => {
             id="btn-google-signin"
             disabled={googleLoading || emailLoading}
             onClick={handleGoogleSignIn}
-            className="w-full h-11 px-5 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 font-bold text-sm border border-slate-300 hover:border-blue-500 transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            className="w-full h-11 px-5 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 font-bold text-sm border border-slate-300 hover:border-emerald-500 transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             {googleLoading ? (
               <>
-                <div className="w-4 h-4 border-2 border-slate-300 border-t-blue-700 rounded-full animate-spin" />
+                <div className="w-4 h-4 border-2 border-slate-300 border-t-emerald-700 rounded-full animate-spin" />
                 <span>Connecting to Google...</span>
               </>
             ) : (
@@ -239,7 +239,7 @@ export const AuthModal: React.FC = () => {
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full h-11 pl-10 pr-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-sm text-slate-900 transition-colors"
+                  className="w-full h-11 pl-10 pr-4 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-sm text-slate-900 transition-colors"
                 />
               </div>
             </div>
@@ -251,7 +251,7 @@ export const AuthModal: React.FC = () => {
                   type="button"
                   disabled={resetLoading}
                   onClick={handleForgotPassword}
-                  className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+                  className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
                 >
                   {resetLoading ? 'Sending...' : 'Forgot password?'}
                 </button>
@@ -265,7 +265,7 @@ export const AuthModal: React.FC = () => {
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-sm text-slate-900 transition-colors"
+                  className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-sm text-slate-900 transition-colors"
                 />
                 <button
                   type="button"
@@ -281,7 +281,7 @@ export const AuthModal: React.FC = () => {
             <button
               type="submit"
               disabled={emailLoading || googleLoading}
-              className="w-full h-11 px-5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="w-full h-11 px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {emailLoading ? (
                 <>

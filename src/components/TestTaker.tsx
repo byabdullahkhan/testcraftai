@@ -649,7 +649,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
   if (loadingTest) {
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center">
-        <div className="w-10 h-10 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+        <div className="w-10 h-10 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
         <h3 className="text-lg font-bold text-slate-950 font-display">Loading Exam Paper...</h3>
         <p className="text-slate-500 text-sm mt-1">Preparing question sheets and timer settings.</p>
       </div>
@@ -660,7 +660,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
   if (expiredInfo) {
     return (
       <div className="max-w-lg mx-auto py-16 px-4 text-center">
-        <div className="bg-white rounded-2xl p-8 sm:p-10 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="tc-panel">
           <div className="w-12 h-12 bg-rose-50 text-rose-600 border border-rose-200 rounded-xl flex items-center justify-center mx-auto mb-4">
             <Lock className="w-6 h-6" aria-hidden="true" />
           </div>
@@ -668,7 +668,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
             Test Link Permanently Closed
           </h2>
           {expiredInfo.testTitle && (
-            <p className="text-sm font-bold text-blue-700 mb-2">{expiredInfo.testTitle}</p>
+            <p className="text-sm font-bold text-emerald-700 mb-2">{expiredInfo.testTitle}</p>
           )}
           <p className="text-slate-600 text-sm leading-relaxed mb-4">
             {expiredInfo.message ||
@@ -699,10 +699,10 @@ export const TestTaker: React.FC<TestTakerProps> = ({
   // SCREEN 1: Distraction-Free Exam Cover Sheet
   if (!hasStarted) {
     return (
-      <div className="max-w-2xl mx-auto py-10 sm:py-14 px-4 sm:px-6">
-        <div className="bg-white rounded-2xl p-7 sm:p-10 border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <div className="tc-app-narrow">
+        <div className="tc-panel">
           <div className="text-center mb-7">
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 mb-2">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 mb-2">
               <FileText className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{testData.subject || 'Academic Assessment'}</span>
             </div>
@@ -720,7 +720,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
           </div>
 
           {/* Hairline 3-column Exam Metadata Strip */}
-          <div className="grid grid-cols-3 divide-x divide-slate-200 bg-[#F8FAFC] border border-slate-200 rounded-xl mb-6 text-center overflow-hidden">
+          <div className="grid grid-cols-3 divide-x divide-slate-200 bg-[#f4f5f3] border border-slate-200 rounded-xl mb-6 text-center overflow-hidden">
             <div className="py-3.5 px-2">
               <span className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider block">
                 Questions
@@ -733,7 +733,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
               <span className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider block">
                 Total Marks
               </span>
-              <span className="text-lg font-extrabold text-blue-700 font-mono tabular-nums mt-0.5 block">
+              <span className="text-lg font-extrabold text-emerald-700 font-mono tabular-nums mt-0.5 block">
                 {testData.totalMarks} Pts
               </span>
             </div>
@@ -803,7 +803,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                   value={studentName}
                   onChange={(e) => setStudentName(e.target.value)}
                   placeholder="Enter your full name"
-                  className="w-full h-12 pl-11 pr-28 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-950 font-medium text-sm transition-all"
+                  className="w-full h-12 pl-11 pr-28 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-slate-950 font-medium text-sm transition-all"
                 />
                 {studentName.trim().length >= 2 && (
                   <span
@@ -829,13 +829,13 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                 value={studentId}
                 onChange={(e) => setStudentId(e.target.value)}
                 placeholder="Enter your roll number or student ID (optional)"
-                className="w-full h-12 px-4 rounded-xl border border-slate-300 focus:border-blue-700 focus:ring-3 focus:ring-blue-100 outline-none text-slate-950 font-medium text-sm transition-all"
+                className="w-full h-12 px-4 rounded-xl border border-slate-300 focus:border-emerald-700 focus:ring-3 focus:ring-emerald-100 outline-none text-slate-950 font-medium text-sm transition-all"
               />
             </div>
 
-            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200 text-xs text-slate-700 space-y-1.5">
+            <div className="p-4 rounded-xl bg-[#f4f5f3] border border-slate-200 text-xs text-slate-700 space-y-1.5">
               <p className="font-bold text-slate-900 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-blue-700" />
+                <ShieldCheck className="w-4 h-4 text-emerald-700" />
                 Examination Guidelines &amp; Active Security
               </p>
               <ul className="list-disc list-inside space-y-1 text-slate-600 leading-relaxed">
@@ -853,7 +853,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
               id="btn-start-test"
               type="submit"
               disabled={checkingStudent}
-              className="w-full mt-2 flex items-center justify-center gap-2 px-6 py-4 rounded-xl font-bold text-base bg-blue-700 hover:bg-blue-800 text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+              className="w-full mt-2 flex items-center justify-center gap-2 px-6 py-4 rounded-xl font-bold text-base tc-primary text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap"
             >
               {checkingStudent ? (
                 <>
@@ -892,7 +892,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
         Printing or saving screenshots of this exam paper is disabled by Exam Security.
       </div>
 
-      <div className="exam-secure-surface select-none max-w-4xl mx-auto py-6 px-4 sm:px-6 lg:px-8 relative">
+      <div className="exam-secure-surface select-none tc-app-narrow relative">
         {/* Focus Loss / Screenshot Shield Overlay */}
         {isWindowBlurred && (
           <div className="fixed inset-0 z-50 bg-slate-900/90 backdrop-blur-md flex items-center justify-center p-6 text-center">
@@ -912,7 +912,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
               <button
                 type="button"
                 onClick={() => setIsWindowBlurred(false)}
-                className="w-full min-h-[44px] py-3 px-6 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm cursor-pointer whitespace-nowrap"
+                className="w-full min-h-[44px] py-3 px-6 rounded-xl tc-primary text-white font-bold text-sm cursor-pointer whitespace-nowrap"
               >
                 Return to Exam Paper
               </button>
@@ -923,7 +923,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
         {/* Calm Sticky Exam Bar */}
         <div className="sticky top-3 z-30 bg-white/95 backdrop-blur-md rounded-2xl p-3.5 sm:p-4 border border-slate-200 shadow-xs mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-blue-700 font-bold">
+            <div className="flex items-center gap-2 text-xs text-emerald-700 font-bold">
               <span>Test in Progress</span>
               <span aria-hidden="true" className="text-slate-300">·</span>
               <span className="inline-flex items-center gap-1 text-slate-600 font-semibold">
@@ -955,10 +955,10 @@ export const TestTaker: React.FC<TestTakerProps> = ({
             {/* Live Position Indicator */}
             {liveRank && (
               <div
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs font-bold font-mono text-blue-900 tabular-nums whitespace-nowrap"
+                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold font-mono text-emerald-900 tabular-nums whitespace-nowrap"
                 title="Your live position updated in real time"
               >
-                <Trophy className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                <Trophy className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
                 <span>
                   #{activeCompetitive ? liveRank.rankByCompetition : liveRank.rankByAccuracy} of{' '}
                   {liveRank.totalParticipants}
@@ -974,11 +974,11 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                 className={`flex items-center gap-2 px-4 py-2 rounded-xl font-mono text-base font-extrabold border transition-all tabular-nums ${
                   secondsRemaining < 120
                     ? 'bg-rose-50 border-rose-300 text-rose-700'
-                    : 'bg-[#F8FAFC] border-slate-300 text-slate-950'
+                    : 'bg-[#f4f5f3] border-slate-300 text-slate-950'
                 }`}
               >
                 <Clock
-                  className={`w-4 h-4 ${secondsRemaining < 120 ? 'text-rose-600' : 'text-blue-700'}`}
+                  className={`w-4 h-4 ${secondsRemaining < 120 ? 'text-rose-600' : 'text-emerald-700'}`}
                 />
                 <span>{formatTimer(secondsRemaining)}</span>
               </div>
@@ -1043,7 +1043,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                     isAnswered
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
                       : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                  } ${isCurrent ? 'ring-2 ring-blue-700 ring-offset-1' : ''}`}
+                  } ${isCurrent ? 'ring-2 ring-emerald-700 ring-offset-1' : ''}`}
                 >
                   {idx + 1}
                 </button>
@@ -1079,7 +1079,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                   studentAns.isLocked
                     ? 'border-emerald-200 bg-slate-50/40'
                     : currentQuestionIndex === qIndex
-                    ? 'border-blue-300 shadow-xs'
+                    ? 'border-emerald-300 shadow-xs'
                     : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
@@ -1128,16 +1128,16 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                           onClick={() =>
                             handleSelectOption(question.id, qIndex, opt.id, requiredCount)
                           }
-                          className={`w-full min-h-[48px] text-left px-4 py-3 rounded-xl border flex items-center gap-3.5 transition-all text-sm font-medium cursor-pointer ${
+                          className={`tc-opt w-full min-h-[48px] text-left px-4 py-3 border flex items-center gap-3.5 transition-all text-sm font-medium cursor-pointer ${
                             isSelected
-                              ? 'bg-blue-700 text-white border-blue-700 shadow-xs font-semibold'
-                              : 'bg-white border-slate-200 text-slate-900 hover:border-blue-400 hover:bg-blue-50/40'
+                              ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs font-semibold'
+                              : 'bg-white border-slate-200 text-slate-900 hover:border-emerald-400 hover:bg-emerald-50/40'
                           }`}
                         >
                           <div
                             className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold font-mono transition-colors shrink-0 ${
                               isSelected
-                                ? 'bg-white text-blue-700'
+                                ? 'bg-white text-emerald-700'
                                 : 'bg-slate-100 text-slate-700 border border-slate-300'
                             }`}
                           >
@@ -1151,7 +1151,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                           <span className="flex-1 leading-snug">{opt.text}</span>
 
                           {isSelected && (
-                            <span className="text-[11px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-blue-800 text-white shrink-0">
+                            <span className="text-[11px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-emerald-800 text-white shrink-0">
                               Selected
                             </span>
                           )}
@@ -1180,10 +1180,10 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                           type="button"
                           id={`btn-q${qIndex + 1}-tf-${boolVal}`}
                           onClick={() => handleSelectTrueFalse(question.id, qIndex, boolVal)}
-                          className={`min-h-[48px] px-4 py-3 rounded-xl border text-center font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                          className={`tc-opt min-h-[48px] px-4 py-3 border text-center font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
                             isSelected
-                              ? 'bg-blue-700 text-white border-blue-700 shadow-xs'
-                              : 'bg-white border-slate-200 text-slate-900 hover:border-blue-400 hover:bg-blue-50/40'
+                              ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                              : 'bg-white border-slate-200 text-slate-900 hover:border-emerald-400 hover:bg-emerald-50/40'
                           }`}
                         >
                           {isSelected && <Check className="w-4 h-4 stroke-[3]" />}
@@ -1201,7 +1201,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
                       <label className="block text-xs font-bold text-slate-700">
                         Your conceptual response
                       </label>
-                      <span className="text-xs text-blue-700 font-semibold flex items-center gap-1">
+                      <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
                         <Sparkles className="w-3.5 h-3.5" /> Evaluated conceptually by AI
                       </span>
                     </div>
@@ -1245,7 +1245,7 @@ export const TestTaker: React.FC<TestTakerProps> = ({
             className={`flex items-center justify-center gap-2 px-7 py-3.5 rounded-xl font-bold text-sm sm:text-base transition-colors shadow-xs cursor-pointer whitespace-nowrap ${
               isSubmitting
                 ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                : 'bg-blue-700 hover:bg-blue-800 text-white'
+                : 'tc-primary text-white'
             }`}
           >
             {isSubmitting ? (

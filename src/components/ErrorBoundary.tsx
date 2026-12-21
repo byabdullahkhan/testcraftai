@@ -41,7 +41,7 @@ export class ErrorBoundary extends React.Component<
       return (
         <div className="min-h-screen bg-[#F7F9FC] text-slate-900 flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl shadow-sm p-6 sm:p-8 text-center space-y-4">
-            <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto font-bold text-xl">
+            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto font-bold text-xl">
               !
             </div>
             <h1 className="text-xl font-bold text-slate-900">Something went wrong</h1>
@@ -57,7 +57,7 @@ export class ErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer"
               >
                 Reload Page
               </button>
