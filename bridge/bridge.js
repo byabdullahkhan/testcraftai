@@ -742,9 +742,9 @@ function tcLoadDashStats(uid) {
     return (d && typeof d.tests === "number") ? d : null;
   } catch (e) { return null; }
 }
-var tcRenderDash = renderDash;
+var tcRenderDashBase = renderDash;
 renderDash = function () {
-  tcRenderDash();
+  tcRenderDashBase();
   if (!tcFbUser) return;
   if (tcHydratedFor === tcFbUser.uid) { tcSaveDashStats(); return; }
   /* Server data for this account has not landed yet: never show the
