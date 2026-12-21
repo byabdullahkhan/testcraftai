@@ -5344,14 +5344,16 @@ async function resubscribeMemberEmail(emailRaw: string) {
 function buildMemberEmailText(
   bodyText: string,
   recipient: MemberEmailRecipient,
-  includeUnsubscribe: boolean
+  includeUnsubscribe: boolean,
+  cta?: EmailCta
 ): string {
   const greeting = recipient.name ? `Hello ${recipient.name},` : 'Hello,';
   const unsubscribeUrl = includeUnsubscribe ? getEmailUnsubscribeUrl(recipient.email) : '';
+  const ctaText = cta ? `\n\n${cta.label}: ${cta.url}` : '';
   const footer = includeUnsubscribe
     ? `\n\nYou received this email because you have a TestCraft AI account.${unsubscribeUrl ? `\nUnsubscribe from member update emails: ${unsubscribeUrl}` : ''}\nPrivacy contact: byabdullahkhan@gmail.com`
     : '';
-  return `${greeting}\n\n${bodyText}${footer}`;
+  return `${greeting}\n\n${bodyText}${ctaText}\n\nBest regards,\nThe TestCraft AI Team\n\n—\nTestCraft AI · ${EMAIL_SITE_URL}${footer}`;
 }
 
 async function sendViaResend(
@@ -5359,7 +5361,8 @@ async function sendViaResend(
   recipient: MemberEmailRecipient,
   subject: string,
   bodyText: string,
-  includeUnsubscribe = true
+  includeUnsubscribe = true,
+  cta?: EmailCta
 ): Promise<void> {
   const unsubscribeUrl = includeUnsubscribe ? getEmailUnsubscribeUrl(recipient.email) : '';
   const response = await fetch('https://api.resend.com/emails', {
@@ -5372,8 +5375,8 @@ async function sendViaResend(
       from: `TestCraft AI <${config.from}>`,
       to: [recipient.email],
       subject,
-      text: buildMemberEmailText(bodyText, recipient, includeUnsubscribe),
-      html: buildMemberEmailHtml(subject, bodyText, recipient.name, unsubscribeUrl),
+      text: buildMemberEmailText(bodyText, recipient, includeUnsubscribe, cta),
+      html: buildMemberEmailHtml(subject, bodyText, recipient.name, unsubscribeUrl, cta),
       ...(unsubscribeUrl
         ? {
             headers: {
@@ -5399,42 +5402,120 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+const EMAIL_SITE_URL = 'https://testcraftai.online';
+const EMAIL_LOGO_URL = 'https://testcraftai.online/logo-email.png';
+
+interface EmailCta {
+  label: string;
+  url: string;
+}
+
+function normalizeEmailSubject(subject: string): string {
+  return subject.replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+function emailParagraphsHtml(text: string): string {
+  return text
+    .split(/\n{2,}/)
+    .map(paragraph => paragraph.trim())
+    .filter(Boolean)
+    .map(paragraph => {
+      const linked = escapeHtml(paragraph)
+        .replace(
+          /(https?:\/\/[^\s<]+)/g,
+          '<a href="$1" style="color:#0e7a5f;text-decoration:underline;word-break:break-all">$1</a>'
+        )
+        .replace(/\n/g, '<br>');
+      return `<p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:#1f2937">${linked}</p>`;
+    })
+    .join('');
+}
+
+function buildEmailShellHtml(options: {
+  subject: string;
+  preheader: string;
+  contentHtml: string;
+  footerHtml: string;
+}): string {
+  const subject = escapeHtml(normalizeEmailSubject(options.subject));
+  const preheader = escapeHtml(options.preheader.replace(/\s+/g, ' ').trim().slice(0, 140));
+  return `<!doctype html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="supported-color-schemes" content="light">
+    <title>${subject}</title>
+    <style>
+      @media only screen and (max-width:620px) {
+        .email-outer { padding:12px 0 !important; }
+        .email-card { border-radius:0 !important; border-left:0 !important; border-right:0 !important; }
+        .email-pad { padding:22px 18px !important; }
+        .email-footer { padding:18px !important; }
+        .email-title { font-size:19px !important; }
+      }
+    </style>
+  </head>
+  <body style="margin:0;padding:0;background:#eef1ee;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,Helvetica,sans-serif;color:#0f172a">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0">${preheader}</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef1ee">
+      <tr>
+        <td class="email-outer" align="center" style="padding:28px 12px">
+          <table role="presentation" class="email-card" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #dfe5e0;border-radius:16px;overflow:hidden">
+            <tr>
+              <td class="email-pad" style="padding:22px 28px;border-bottom:3px solid #0e7a5f;background:#ffffff">
+                <table role="presentation" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td style="vertical-align:middle"><img src="${EMAIL_LOGO_URL}" alt="TestCraft AI" width="46" height="46" style="display:block;border-radius:11px"></td>
+                    <td style="vertical-align:middle;padding-left:13px">
+                      <div style="font-size:20px;font-weight:800;line-height:1.2;color:#0a1512;letter-spacing:-.02em">TestCraft <span style="color:#0e7a5f">AI</span></div>
+                      <div style="font-size:12px;line-height:1.4;color:#5b6b62">Tests that write, mark and report themselves</div>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td class="email-pad" style="padding:28px 28px 24px">
+                <h1 class="email-title" style="font-size:21px;line-height:1.35;font-weight:700;color:#0a1512;margin:0 0 16px">${subject}</h1>
+                ${options.contentHtml}
+              </td>
+            </tr>
+            <tr>
+              <td class="email-footer" style="padding:18px 28px;background:#f8faf8;border-top:1px solid #e3e9e4">
+                <p style="margin:0 0 6px;font-size:12px;line-height:1.6;color:#475569"><strong style="color:#0a1512">TestCraft AI</strong> · <a href="${EMAIL_SITE_URL}" style="color:#0e7a5f;text-decoration:none">testcraftai.online</a></p>
+                ${options.footerHtml}
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
 function buildMemberEmailHtml(
   subject: string,
   bodyText: string,
   recipientName?: string,
-  unsubscribeUrl = ''
+  unsubscribeUrl = '',
+  cta?: EmailCta
 ): string {
   const greeting = recipientName ? `Hello ${recipientName},` : 'Hello,';
-  const paragraphs = `${greeting}\n\n${bodyText}`
-    .split(/\n{2,}/)
-    .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
-    .join('');
-  const footer = unsubscribeUrl
-    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">You received this email because you have a TestCraft AI account. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#0e7a5f">Unsubscribe from member update emails</a>. Privacy contact: byabdullahkhan@gmail.com</p>`
+  const ctaHtml = cta
+    ? `<p style="margin:20px 0 4px"><a href="${escapeHtml(cta.url)}" style="display:inline-block;background:#0e7a5f;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;padding:12px 22px;border-radius:10px">${escapeHtml(cta.label)}</a></p>`
     : '';
-  return `<!doctype html>
-<html>
-  <body style="margin:0;padding:24px;background:#f4f5f3;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
-    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dfe5e0;border-radius:18px;overflow:hidden">
-      <div style="padding:20px 24px;border-bottom:3px solid #0e7a5f;background:#ffffff">
-        <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-          <td style="vertical-align:middle"><img src="https://testcraftai.online/logo-email.png" alt="TestCraft AI" width="52" height="52" style="display:block;border-radius:12px"></td>
-          <td style="vertical-align:middle;padding-left:14px">
-            <div style="font-size:21px;font-weight:800;color:#0a1512;letter-spacing:-.02em">TestCraft <span style="color:#0e7a5f">AI</span></div>
-            <div style="font-size:12px;color:#5b6b62">Tests that write, mark and report themselves</div>
-          </td>
-        </tr></table>
-      </div>
-      <div style="padding:24px">
-        <h1 style="font-size:18px;margin:0 0 14px">${escapeHtml(subject)}</h1>
-        ${paragraphs}
-        <p style="margin:18px 0 0;line-height:1.6">Thank you,<br><strong>Team TestCraft AI</strong></p>
-        ${footer}
-      </div>
-    </div>
-  </body>
-</html>`;
+  const contentHtml =
+    emailParagraphsHtml(`${greeting}\n\n${bodyText}`) +
+    ctaHtml +
+    `<p style="margin:20px 0 0;font-size:15px;line-height:1.65;color:#1f2937">Best regards,<br><strong>The TestCraft AI Team</strong></p>`;
+  const footerHtml = unsubscribeUrl
+    ? `<p style="margin:0;font-size:12px;line-height:1.6;color:#64748b">You received this email because you have a TestCraft AI account. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#0e7a5f">Unsubscribe from member update emails</a>. Privacy contact: byabdullahkhan@gmail.com</p>`
+    : `<p style="margin:0;font-size:12px;line-height:1.6;color:#64748b">You received this email because it relates to your TestCraft AI account.</p>`;
+  const firstLine = bodyText.split(/\n/).find(line => line.trim()) || subject;
+  return buildEmailShellHtml({ subject, preheader: firstLine, contentHtml, footerHtml });
 }
 
 interface MemberEmailRecipient {
@@ -5446,8 +5527,9 @@ async function sendMemberUpdateEmails(
   recipients: MemberEmailRecipient[],
   subject: string,
   bodyText: string,
-  options: { includeUnsubscribe?: boolean } = {}
+  options: { includeUnsubscribe?: boolean; cta?: EmailCta } = {}
 ): Promise<{ sent: number; failed: number; error?: string }> {
+  subject = normalizeEmailSubject(subject);
   const includeUnsubscribe = options.includeUnsubscribe !== false;
   const resend = getResendConfig();
   const smtp = resend ? null : getSmtpConfig();
@@ -5469,15 +5551,15 @@ async function sendMemberUpdateEmails(
   for (const recipient of recipients) {
     try {
       if (resend) {
-        await sendViaResend(resend, recipient, subject, bodyText, includeUnsubscribe);
+        await sendViaResend(resend, recipient, subject, bodyText, includeUnsubscribe, options.cta);
       } else {
         const unsubscribeUrl = includeUnsubscribe ? getEmailUnsubscribeUrl(recipient.email) : '';
         await transporter!.sendMail({
           from: `TestCraft AI <${smtp!.from}>`,
           to: recipient.email,
           subject,
-          text: buildMemberEmailText(bodyText, recipient, includeUnsubscribe),
-          html: buildMemberEmailHtml(subject, bodyText, recipient.name, unsubscribeUrl),
+          text: buildMemberEmailText(bodyText, recipient, includeUnsubscribe, options.cta),
+          html: buildMemberEmailHtml(subject, bodyText, recipient.name, unsubscribeUrl, options.cta),
           ...(unsubscribeUrl
             ? {
                 headers: {
@@ -5501,41 +5583,23 @@ async function sendMemberUpdateEmails(
 function buildMarketingEmailText(bodyText: string, recipient: MemberEmailRecipient): string {
   const unsubscribeUrl = getEmailUnsubscribeUrl(recipient.email);
   const footer = unsubscribeUrl
-    ? `\n\nDon't want emails like this? Unsubscribe: ${unsubscribeUrl}`
-    : '';
+    ? `\n\n—\nTestCraft AI · ${EMAIL_SITE_URL}\nYou received this email from TestCraft AI. Don't want emails like this? Unsubscribe: ${unsubscribeUrl}`
+    : `\n\n—\nTestCraft AI · ${EMAIL_SITE_URL}`;
   return `${bodyText}${footer}`;
 }
 
 function buildMarketingEmailHtml(subject: string, bodyText: string, recipient: MemberEmailRecipient): string {
   const unsubscribeUrl = getEmailUnsubscribeUrl(recipient.email);
-  const paragraphs = bodyText
-    .split(/\n{2,}/)
-    .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
-    .join('');
-  const footer = unsubscribeUrl
-    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">Don't want emails like this? <a href="${escapeHtml(unsubscribeUrl)}" style="color:#0e7a5f">Unsubscribe</a>.</p>`
-    : '';
-  return `<!doctype html>
-<html>
-  <body style="margin:0;padding:24px;background:#f4f5f3;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
-    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dfe5e0;border-radius:18px;overflow:hidden">
-      <div style="padding:20px 24px;border-bottom:3px solid #0e7a5f;background:#ffffff">
-        <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-          <td style="vertical-align:middle"><img src="https://testcraftai.online/logo-email.png" alt="TestCraft AI" width="52" height="52" style="display:block;border-radius:12px"></td>
-          <td style="vertical-align:middle;padding-left:14px">
-            <div style="font-size:21px;font-weight:800;color:#0a1512;letter-spacing:-.02em">TestCraft <span style="color:#0e7a5f">AI</span></div>
-            <div style="font-size:12px;color:#5b6b62">Tests that write, mark and report themselves</div>
-          </td>
-        </tr></table>
-      </div>
-      <div style="padding:24px">
-        <h1 style="font-size:18px;margin:0 0 14px">${escapeHtml(subject)}</h1>
-        ${paragraphs}
-        ${footer}
-      </div>
-    </div>
-  </body>
-</html>`;
+  const footerHtml = unsubscribeUrl
+    ? `<p style="margin:0;font-size:12px;line-height:1.6;color:#64748b">You received this email from TestCraft AI. Don't want emails like this? <a href="${escapeHtml(unsubscribeUrl)}" style="color:#0e7a5f">Unsubscribe</a>.</p>`
+    : `<p style="margin:0;font-size:12px;line-height:1.6;color:#64748b">You received this email from TestCraft AI.</p>`;
+  const firstLine = bodyText.split(/\n/).find(line => line.trim()) || subject;
+  return buildEmailShellHtml({
+    subject,
+    preheader: firstLine,
+    contentHtml: emailParagraphsHtml(bodyText),
+    footerHtml,
+  });
 }
 
 async function sendMarketingEmails(
@@ -5543,6 +5607,7 @@ async function sendMarketingEmails(
   subject: string,
   bodyText: string
 ): Promise<{ sent: number; failed: number; sentEmails: string[]; failures: Array<{ email: string; error: string }> }> {
+  subject = normalizeEmailSubject(subject);
   const resend = getResendConfig();
   const smtp = resend ? null : getSmtpConfig();
   const sentEmails: string[] = [];
@@ -5619,16 +5684,16 @@ async function notifyTeacherReviewNeeded(test: Test, submission: TestSubmission)
   if (pendingCount <= 0) return;
   const teacherEmail = String(test.creatorEmail || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(teacherEmail)) return;
-  const subject = `Teacher review needed: ${test.title}`;
+  const answerWord = pendingCount === 1 ? 'answer' : 'answers';
+  const subject = `Teacher review needed: ${pendingCount} ${answerWord} in "${test.title}"`;
   const bodyText = [
-    `A theory answer needs your review in "${test.title}".`,
+    `A student's theory ${answerWord} in "${test.title}" ${pendingCount === 1 ? 'needs' : 'need'} your review before the final marks can be confirmed.`,
     '',
     `Student: ${submission.studentName}${submission.studentIdentifier ? ` (${submission.studentIdentifier})` : ''}`,
     `Answers waiting for review: ${pendingCount}`,
     submission.pendingReviewMarks ? `Marks pending: ${submission.pendingReviewMarks}` : '',
     '',
-    'Open TestCraft AI, go to your projects, and review the submission to confirm the final marks.',
-    'https://testcraftai.online',
+    'Please open TestCraft AI, go to your projects, and review the submission to confirm the final marks. The student can see provisional marks until your review is complete.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -5636,7 +5701,7 @@ async function notifyTeacherReviewNeeded(test: Test, submission: TestSubmission)
     [{ email: teacherEmail, name: test.creatorName || undefined }],
     subject,
     bodyText,
-    { includeUnsubscribe: false }
+    { includeUnsubscribe: false, cta: { label: 'Review submission', url: EMAIL_SITE_URL } }
   );
   if (result.failed > 0) {
     console.warn('Teacher review notification email failed:', result.error || 'unknown error');
@@ -5667,15 +5732,23 @@ app.get('/api/admin/email-status', async (req, res) => {
 });
 
 function unsubscribePageHtml(title: string, body: string): string {
-  return '<!doctype html><html><head><meta charset="utf-8">' +
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<title>' + title + ' — TestCraft AI</title></head>' +
-    '<body style="font-family:Arial,sans-serif;background:#f4f5f3;margin:0;padding:32px 16px">' +
-    '<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:18px;padding:28px;border-top:3px solid #0e7a5f">' +
-    '<img src="https://testcraftai.online/logo-email.png" alt="TestCraft AI" width="52" height="52" style="display:block;border-radius:12px">' +
-    '<h1 style="color:#0a1512;font-size:22px;margin:16px 0 8px">' + title + '</h1>' +
-    '<p style="color:#334155;line-height:1.6;margin:0">' + body + '</p>' +
-    '</div></body></html>';
+    '<title>' + escapeHtml(title) + ' — TestCraft AI</title></head>' +
+    '<body style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif;background:#eef1ee;margin:0;padding:32px 16px">' +
+    '<div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #dfe5e0;border-radius:16px;overflow:hidden">' +
+    '<div style="padding:22px 28px;border-bottom:3px solid #0e7a5f">' +
+    '<img src="https://testcraftai.online/logo-email.png" alt="TestCraft AI" width="46" height="46" style="display:block;border-radius:11px">' +
+    '<div style="font-size:20px;font-weight:800;color:#0a1512;margin-top:10px">TestCraft <span style="color:#0e7a5f">AI</span></div>' +
+    '</div>' +
+    '<div style="padding:24px 28px 28px">' +
+    '<h1 style="color:#0a1512;font-size:21px;line-height:1.35;margin:0 0 10px">' + escapeHtml(title) + '</h1>' +
+    '<p style="color:#334155;font-size:15px;line-height:1.65;margin:0 0 20px">' + escapeHtml(body) + '</p>' +
+    '<a href="https://testcraftai.online" style="display:inline-block;background:#0e7a5f;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;padding:12px 22px;border-radius:10px">Open TestCraft AI</a>' +
+    '</div>' +
+    '<div style="padding:16px 28px;background:#f8faf8;border-top:1px solid #e3e9e4;font-size:12px;color:#64748b">' +
+    '<strong style="color:#0a1512">TestCraft AI</strong> · <a href="https://testcraftai.online" style="color:#0e7a5f;text-decoration:none">testcraftai.online</a>' +
+    '</div></div></body></html>';
 }
 
 async function handleEmailUnsubscribe(req: express.Request, res: express.Response) {
