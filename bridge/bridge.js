@@ -217,13 +217,6 @@ function tcRenderAccountNav() {
         return item;
       };
       addItem("Settings", function () { go("settings"); });
-      addItem("Profile settings", function () {
-        go("settings");
-        setTimeout(function () {
-          var f = $("setName");
-          if (f) { f.scrollIntoView({ block: "center" }); f.focus(); }
-        }, 80);
-      });
       if (tcIsAdmin)
         addItem("Admin panel", function () { tcOpenAdminPanel(); });
       var sep = document.createElement("div");
