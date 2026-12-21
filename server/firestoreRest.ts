@@ -360,6 +360,53 @@ async function firestoreFetch(
   });
 }
 
+// ----------------------------------------------------------------------------
+// Admin SDK path (Abdullah, 21 Dec 2026 — Firebase rules band karna).
+// Pehle server Firestore ko REST se bina token / user token ke saath
+// parhta-likhta tha, is liye firestore.rules public rakhni parti theen
+// aur seedha Firestore se answer key mil sakti thi. Ab jab service
+// account credentials mojood hon, saari fs* calls Admin SDK se jati
+// hain (rules bypass, sirf server) — phir rules band ki ja sakti hain
+// aur student/teacher raaste server se chalte rehte hain. Credentials
+// na hon to purana REST raasta waisa hi chalta hai, kuch tootta nahi.
+// ----------------------------------------------------------------------------
+function adminDbOrNull(): Firestore | null {
+  if (!hasFirebaseAdminCredentials()) return null;
+  try {
+    return getConnectorFirestoreDb();
+  } catch (err: any) {
+    console.warn('Admin Firestore unavailable, REST fallback:', err?.message || err);
+    return null;
+  }
+}
+
+function adminDocRef(db: Firestore, docPath: string) {
+  const segments = docPath.split('/').filter(Boolean);
+  let ref: any = db;
+  segments.forEach((seg, i) => {
+    ref = i % 2 === 0 ? ref.collection(seg) : ref.doc(seg);
+  });
+  return ref;
+}
+
+function adminCollectionRef(db: Firestore, collectionPath: string) {
+  const segments = collectionPath.split('/').filter(Boolean);
+  let ref: any = db;
+  segments.forEach((seg, i) => {
+    ref = i % 2 === 0 ? ref.collection(seg) : ref.doc(seg);
+  });
+  return ref;
+}
+
+function toFirestoreHttpError(err: any): any {
+  if (err instanceof FirestoreHttpError) return err;
+  // Admin SDK gRPC codes: 6 ALREADY_EXISTS, 5 NOT_FOUND, 7 PERMISSION_DENIED
+  if (err?.code === 6) return new FirestoreHttpError(409, 'Document already exists.', 'ALREADY_EXISTS');
+  if (err?.code === 5) return new FirestoreHttpError(404, 'Document not found.', 'NOT_FOUND');
+  if (err?.code === 7) return new FirestoreHttpError(403, 'Permission denied.', 'PERMISSION_DENIED');
+  return err;
+}
+
 async function parseFirestoreError(res: Response): Promise<FirestoreHttpError> {
   let msg = `Firestore request failed (${res.status})`;
   let code: string | undefined;
@@ -376,6 +423,15 @@ export async function fsGetDoc<T = Record<string, any>>(
   docPath: string,
   idToken?: string | null
 ): Promise<T | null> {
+  const adminDb = adminDbOrNull();
+  if (adminDb) {
+    try {
+      const snap = await adminDocRef(adminDb, docPath).get();
+      return snap.exists ? (snap.data() as T) : null;
+    } catch (err) {
+      throw toFirestoreHttpError(err);
+    }
+  }
   const url = `${FIRESTORE_DOCUMENTS_BASE}/${encodeDocPath(docPath)}`;
   const res = await firestoreFetch(url, { method: 'GET' }, idToken);
   if (res.status === 404) return null;
@@ -392,6 +448,17 @@ export async function fsCreateDoc<T = Record<string, any>>(
   data: Record<string, any>,
   idToken?: string | null
 ): Promise<T> {
+  const adminDb = adminDbOrNull();
+  if (adminDb) {
+    try {
+      await adminCollectionRef(adminDb, collectionPath)
+        .doc(docId)
+        .create(stripUndefined(data));
+      return data as T;
+    } catch (err) {
+      throw toFirestoreHttpError(err);
+    }
+  }
   const url = `${FIRESTORE_DOCUMENTS_BASE}/${encodeDocPath(
     collectionPath
   )}?documentId=${encodeURIComponent(docId)}`;
@@ -416,6 +483,23 @@ export async function fsPatchDoc<T = Record<string, any>>(
   idToken?: string | null,
   updateMaskFields?: string[]
 ): Promise<T> {
+  const adminDb = adminDbOrNull();
+  if (adminDb) {
+    try {
+      const clean = stripUndefined(data);
+      const patch: Record<string, any> = {};
+      const fields = updateMaskFields && updateMaskFields.length > 0
+        ? updateMaskFields
+        : Object.keys(clean);
+      fields.forEach(f => {
+        if (clean[f] !== undefined) patch[f] = clean[f];
+      });
+      await adminDocRef(adminDb, docPath).set(patch, { merge: true });
+      return data as T;
+    } catch (err) {
+      throw toFirestoreHttpError(err);
+    }
+  }
   const params = new URLSearchParams();
   if (updateMaskFields && updateMaskFields.length > 0) {
     updateMaskFields.forEach(f => params.append('updateMask.fieldPaths', f));
@@ -441,6 +525,18 @@ export async function fsDeleteDoc(
   docPath: string,
   idToken?: string | null
 ): Promise<boolean> {
+  const adminDb = adminDbOrNull();
+  if (adminDb) {
+    try {
+      const ref = adminDocRef(adminDb, docPath);
+      const snap = await ref.get();
+      if (!snap.exists) return false;
+      await ref.delete();
+      return true;
+    } catch (err) {
+      throw toFirestoreHttpError(err);
+    }
+  }
   const url = `${FIRESTORE_DOCUMENTS_BASE}/${encodeDocPath(docPath)}`;
   const res = await firestoreFetch(url, { method: 'DELETE' }, idToken);
   if (res.status === 404) return false;
@@ -474,6 +570,28 @@ export async function fsRunQuery<T = Record<string, any>>(
   idToken?: string | null,
   parentDocPath?: string
 ): Promise<T[]> {
+  const adminDb = adminDbOrNull();
+  if (adminDb) {
+    try {
+      const collectionId = structuredQuery?.from?.[0]?.collectionId;
+      if (!collectionId) return [];
+      let query: any = parentDocPath
+        ? adminDocRef(adminDb, parentDocPath).collection(collectionId)
+        : adminDb.collection(collectionId);
+      const filter = structuredQuery?.where?.fieldFilter;
+      if (filter?.field?.fieldPath && filter?.op === 'EQUAL') {
+        const value = fromFirestoreValue(filter.value);
+        query = query.where(filter.field.fieldPath, '==', value);
+      }
+      if (typeof structuredQuery?.limit === 'number') {
+        query = query.limit(structuredQuery.limit);
+      }
+      const snap = await query.get();
+      return snap.docs.map((d: any) => d.data() as T);
+    } catch (err) {
+      throw toFirestoreHttpError(err);
+    }
+  }
   const parentSuffix = parentDocPath ? `/${encodeDocPath(parentDocPath)}` : '';
   const url = `${FIRESTORE_DOCUMENTS_BASE}${parentSuffix}:runQuery`;
   const res = await firestoreFetch(

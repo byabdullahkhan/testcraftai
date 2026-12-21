@@ -379,7 +379,7 @@ function createTtlCache<T>(): TtlCache<T> {
 const TEACHER_TESTS_CACHE_TTL_MS = 5 * 60_000;
 const ADMIN_CACHE_TTL_MS = 5 * 60_000;
 const SUBMISSIONS_CACHE_TTL_MS = 2 * 60_000;
-const LIVE_MONITOR_CACHE_TTL_MS = 12_000;
+const LIVE_MONITOR_CACHE_TTL_MS = 4_000;
 const USER_SYNC_CACHE_TTL_MS = 5 * 60_000;
 
 const teacherTestsCache = createTtlCache<any>();
@@ -605,7 +605,14 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '35mb' }));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, aiConfigured: false, aiMode: 'teacher-key' });
+  res.json({
+    ok: true,
+    aiConfigured: false,
+    aiMode: 'teacher-key',
+    // Rules band karne se pehle ye true hona lazmi hai: server
+    // Admin SDK se Firestore parhta hai, public rules ki zaroorat nahi.
+    firestoreAdmin: hasFirebaseAdminCredentials(),
+  });
 });
 
 // Personal connector API (Abdullah only). These routes are additive: existing
@@ -2085,12 +2092,12 @@ async function listAllLiveSessions(test: Test, idToken?: string | null): Promise
         sessions = snap.docs.map(d => ({ ...(d.data() as any), sessionId: d.id }));
         adminAnswered = true;
       } catch (err: any) {
-        // Quota/unavailable: serve the in-memory sessions if we have any;
-        // otherwise let the caller serve its stale cache or a friendly 503
-        // instead of pretending nobody is in the test.
+        // Quota/unavailable: serve the in-memory sessions. The live
+        // monitor must never go blank because Firestore is busy —
+        // a student who just joined is in memory anyway, and the
+        // next poll retries Firestore (Abdullah, 21 Dec 2026).
         if (isTemporarilyUnavailableError(err)) {
-          if (byId.size > 0) return Array.from(byId.values());
-          throw err;
+          return Array.from(byId.values());
         }
       }
     }
@@ -2098,13 +2105,7 @@ async function listAllLiveSessions(test: Test, idToken?: string | null): Promise
       sessions = await fsListCollection<LiveParticipant>(
         `tests/${docId}/liveSessions`,
         idToken
-      ).catch((err: any) => {
-        if (isTemporarilyUnavailableError(err)) {
-          if (byId.size > 0) return [] as LiveParticipant[];
-          throw err;
-        }
-        return [] as LiveParticipant[];
-      });
+      ).catch(() => [] as LiveParticipant[]);
     }
     sessions.forEach(p => {
       if (!p?.sessionId) return;
@@ -2115,6 +2116,25 @@ async function listAllLiveSessions(test: Test, idToken?: string | null): Promise
     });
   }
   return Array.from(byId.values());
+}
+
+// Live sessions persist under the slug doc id (persistLiveSessionToFirestore)
+// while older sessions may sit under test.id. Cold reads must try both,
+// warna restart ke baad student monitor se gayab ho jata tha.
+async function readLiveSessionDoc(
+  test: Test,
+  sessionId: string
+): Promise<LiveParticipant | null> {
+  const docIds = Array.from(
+    new Set([test.id, toValidFirestoreId(test.slug || test.id, 'test')].filter(Boolean))
+  );
+  for (const docId of docIds) {
+    const found = await fsGetDoc<LiveParticipant>(
+      `tests/${docId}/liveSessions/${sessionId}`
+    ).catch(() => null);
+    if (found) return found;
+  }
+  return null;
 }
 
 // Helper to evaluate theory question using Gemini AI.
@@ -5638,13 +5658,25 @@ app.get('/api/admin/email-status', async (req, res) => {
   return res.json({ configured: emailSendingConfigured() });
 });
 
+function unsubscribePageHtml(title: string, body: string): string {
+  return '<!doctype html><html><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>' + title + ' — TestCraft AI</title></head>' +
+    '<body style="font-family:Arial,sans-serif;background:#f4f5f3;margin:0;padding:32px 16px">' +
+    '<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:18px;padding:28px;border-top:3px solid #0e7a5f">' +
+    '<img src="https://testcraftai.online/logo-email.png" alt="TestCraft AI" width="52" height="52" style="display:block;border-radius:12px">' +
+    '<h1 style="color:#0a1512;font-size:22px;margin:16px 0 8px">' + title + '</h1>' +
+    '<p style="color:#334155;line-height:1.6;margin:0">' + body + '</p>' +
+    '</div></body></html>';
+}
+
 async function handleEmailUnsubscribe(req: express.Request, res: express.Response) {
   const email = normalizeEmailAddress(req.query.email || req.body?.email);
   const token = String(req.query.token || req.body?.token || '');
   if (!email || !verifyEmailUnsubscribeToken(email, token)) {
     return res
       .status(400)
-      .send('<!doctype html><html><body style="font-family:Arial,sans-serif;padding:24px"><h1>Unsubscribe link invalid</h1><p>Please use the unsubscribe link from a recent TestCraft AI email.</p></body></html>');
+      .send(unsubscribePageHtml('Unsubscribe link invalid', 'Please use the unsubscribe link from a recent TestCraft AI email.'));
   }
   try {
     await recordEmailOptOut(email);
@@ -5652,13 +5684,13 @@ async function handleEmailUnsubscribe(req: express.Request, res: express.Respons
     if (isTemporarilyUnavailableError(err)) {
       return res
         .status(503)
-        .send('<!doctype html><html><body style="font-family:Arial,sans-serif;padding:24px"><h1>Service is busy right now</h1><p>Please try again in a few minutes.</p></body></html>');
+        .send(unsubscribePageHtml('Service is busy right now', 'Please try again in a few minutes.'));
     }
     throw err;
   }
   return res
     .status(200)
-    .send('<!doctype html><html><body style="font-family:Arial,sans-serif;padding:24px"><h1>You are unsubscribed</h1><p>You will no longer receive TestCraft AI member update emails. Important account or test review emails may still be sent when needed.</p></body></html>');
+    .send(unsubscribePageHtml('You are unsubscribed', 'You will no longer receive TestCraft AI member update emails. Important account or test review emails may still be sent when needed.'));
 }
 
 app.get('/api/email/unsubscribe', handleEmailUnsubscribe);
@@ -6958,11 +6990,10 @@ app.get('/api/tests/:id/live', async (req, res) => {
       // Lazy deadline finalization: expired attempts auto-submit on read, so
       // the monitor never shows them in-progress even after the backend slept.
       let firestoreSessions = await listAllLiveSessions(test, idToken);
+      // Quota busy ho to bhi monitor khula rahe: jo cache/memory
+      // mein hai wahi dikhao, agli poll phir koshish karegi.
       const finalized = await finalizeExpiredSessions(test, firestoreSessions).catch(
-        (err: any) => {
-          if (isTemporarilyUnavailableError(err)) throw err;
-          return [] as TestSubmission[];
-        }
+        () => [] as TestSubmission[]
       );
       if (finalized.length > 0) {
         firestoreSessions = await listAllLiveSessions(test, idToken).catch(
@@ -6975,9 +7006,8 @@ app.get('/api/tests/:id/live', async (req, res) => {
             `tests/${test.id}/submissions`,
             idToken
           );
-        } catch (err: any) {
-          if (isTemporarilyUnavailableError(err)) throw err;
-          // Unauthorized or offline -> fallback cleanly to ephemeral cache
+        } catch {
+          // Quota/unauthorized/offline -> ephemeral cache se monitor chalao
         }
       }
       if (idToken && submissions.length === 0 && hasFirebaseAdminCredentials()) {
@@ -6988,15 +7018,15 @@ app.get('/api/tests/:id/live', async (req, res) => {
             .collection('submissions')
             .get();
           submissions = snap.docs.map(d => ({ ...(d.data() as any), id: d.id }));
-        } catch (err: any) {
-          if (isTemporarilyUnavailableError(err)) throw err;
+        } catch {
+          // Quota busy: submissions agli poll par aa jayengi
         }
       }
 
       firestoreSessions.forEach(session =>
         scheduleDeadlineFinalize(test, session)
       );
-      const deletedSubmissions = await listSubmissionTombstones(test.id);
+      const deletedSubmissions = await listSubmissionTombstones(test.id).catch(() => []);
       const participants = mergeRankedLiveSnapshot(
         test,
         firestoreSessions,
@@ -7128,9 +7158,7 @@ app.post('/api/tests/:id/live/join', async (req, res) => {
   );
   const existingFs = existingCached
     ? null
-    : await fsGetDoc<LiveParticipant>(
-        `tests/${test.id}/liveSessions/${sessionId}`
-      ).catch(() => null);
+    : await readLiveSessionDoc(test, sessionId);
   const prev = existingCached || existingFs;
 
   if (prev && (prev.status === 'submitted' || isAttemptExpired(test, prev))) {
@@ -7224,9 +7252,7 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
   );
   const existingFs = existingCached
     ? null
-    : await fsGetDoc<LiveParticipant>(
-        `tests/${test.id}/liveSessions/${sessionId}`
-      ).catch(() => null);
+    : await readLiveSessionDoc(test, sessionId);
   const prev = existingCached || existingFs;
 
   if (prev && (prev.status === 'submitted' || isAttemptExpired(test, prev))) {
@@ -7390,9 +7416,7 @@ app.post('/api/tests/:id/live/tab-switch', async (req, res) => {
   );
   const existingFs = existingCached
     ? null
-    : await fsGetDoc<LiveParticipant>(
-        `tests/${test.id}/liveSessions/${sessionId}`
-      ).catch(() => null);
+    : await readLiveSessionDoc(test, sessionId);
   const prev = existingCached || existingFs;
 
   let session: LiveParticipant;

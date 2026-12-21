@@ -10308,7 +10308,16 @@ function tcAutoSubmitIfExpired() {
 function tcLiveProgress() {
   if (!tcServerAttempt()) return;
   if (tcAutoSubmitIfExpired()) return;
-  tcLivePost("/live/progress", tcLiveProgressBody());
+  tcLivePost("/live/progress", tcLiveProgressBody()).then(function (r) {
+    /* Ek heartbeat fail ho jaye (net/server busy) to foran dobara
+       bhejo — student live monitor se gayab na ho. */
+    if (!r || !r.ok) {
+      setTimeout(function () {
+        if (tcServerAttempt() && !tcAutoSubmitIfExpired())
+          tcLivePost("/live/progress", tcLiveProgressBody());
+      }, 2000);
+    }
+  });
 }
 /* Sawal badle ya jawab de to teacher monitor foran update ho,
    8-second heartbeat ka intezaar na kare (debounced, signature
@@ -10338,7 +10347,7 @@ function tcLiveJoin() {
   tcLiveTimer = setInterval(function () {
     if (!tcServerAttempt()) { clearInterval(tcLiveTimer); tcLiveTimer = null; return; }
     tcLiveProgress();
-  }, 8000);
+  }, 5000);
 }
 /* Secure mode shuffles the option texts, but serverOptionIds stayed
    in the original order — a student's pick then mapped to the wrong
@@ -10450,15 +10459,28 @@ resumeAttempt = function () {
 };
 
 /* The duplicate's 2-second local monitor must not overwrite the
-   server live monitor for a published test. */
+   server live monitor for a published test. Hydration race fix
+   (Abdullah, 21 Dec 2026 — "live mein banda aata hai chala jata
+   hai"): while the teacher's tests are still loading, findTest
+   can return a test without serverId (or nothing), and the local
+   monitor then wiped the server monitor every 2 seconds until the
+   5-second poll repainted it. The local monitor may only paint
+   the detail panel when hydration is finished AND the test is
+   definitely a local-only test. */
 var tcRefreshMonitors = refreshMonitors;
 refreshMonitors = function () {
   var t = currentDetailSlug ? findTest(currentDetailSlug) : null;
-  if (t && t.serverId) {
-    var am = $("anaMonitor");
-    if (am && $("view-analytics").classList.contains("on"))
-      am.innerHTML = liveMonitorHTML(null);
-    return;
+  var detailOn = $("view-testdetail") &&
+    $("view-testdetail").classList.contains("on");
+  if (detailOn && currentDetailSlug) {
+    var definitelyLocal = t && !t.serverId && tcFbUser &&
+      tcHydratedFor === tcFbUser.uid;
+    if (!definitelyLocal) {
+      var am = $("anaMonitor");
+      if (am && $("view-analytics").classList.contains("on"))
+        am.innerHTML = liveMonitorHTML(null);
+      return;
+    }
   }
   tcRefreshMonitors();
 };
@@ -10549,7 +10571,7 @@ function tcRenderLiveMonitor(slug) {
           '<div class="tc-mon-bar"><i style="width:' + pct + '%"></i></div>' +
           "</div>" + score + "</div>";
       }).join("");
-      box2.innerHTML = '<div class="monitor-panel"><div class="mon-head">' +
+      var monHTML = '<div class="monitor-panel"><div class="mon-head">' +
         '<span class="dot-live" aria-hidden="true"></span><b>Live monitor</b>' +
         '<span class="device-note">Live from every device — updates every few seconds.</span></div>' +
         (rows || '<div class="mon-grid"><span>No student is attempting right now.</span></div>') +
@@ -10557,6 +10579,13 @@ function tcRenderLiveMonitor(slug) {
         submitted.length + " submitted</span><span>" + active.length +
         " attempting now</span><span>Tab switches noted: " + switches +
         "</span></div></div>";
+      /* Sirf tab repaint karo jab asal mein kuch badla ho — har
+         poll par poora panel dobara banana hi "atak raha hai"
+         wala flicker tha. */
+      if (box2.__tcMonHTML !== monHTML) {
+        box2.__tcMonHTML = monHTML;
+        box2.innerHTML = monHTML;
+      }
     }).catch(function () {});
 }
 
@@ -11185,7 +11214,16 @@ renderDash = function () {
 };
 var tcOpenAudience = openAudience;
 openAudience = function (slug, keepScroll) {
+  /* Re-rendering the detail page (hydrate, options change) reset
+     the monitor to the local "No student is attempting" placeholder
+     until the next poll — the student appeared to come and go.
+     Keep the last server monitor paint across the re-render. */
+  var prevMon = $("detailMonitor");
+  var prevMonHTML = prevMon && prevMon.innerHTML.indexOf("tc-mon-") > -1
+    ? prevMon.innerHTML : null;
   tcOpenAudience(slug, keepScroll);
+  if (prevMonHTML && $("detailMonitor"))
+    $("detailMonitor").innerHTML = prevMonHTML;
   var t = findTest(slug);
   if (!t) return;
   if ($("detailCheckCode"))
@@ -11201,7 +11239,7 @@ openAudience = function (slug, keepScroll) {
       clearInterval(tcMonitorTimer); tcMonitorTimer = null; return;
     }
     tcRenderLiveMonitor(slug);
-  }, 5000);
+  }, 3000);
 };
 var tcLiveMonitorHTML = liveMonitorHTML;
 liveMonitorHTML = function (slug) {

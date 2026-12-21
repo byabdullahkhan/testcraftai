@@ -354,9 +354,14 @@ service cloud.firestore {
     }
 
     // Collection: /tests/{testId}
+    // BAND RULES (Abdullah, 21 Dec 2026): student/teacher ke saare
+    // raaste server se jate hain aur server Admin SDK se parhta hai
+    // (rules bypass). Seedha Firestore se test/answer key kisi ko
+    // nahi milegi. DEPLOY SE PEHLE lazmi check: live /api/health
+    // mein firestoreAdmin: true ho, warna student links tootenge.
     match /tests/{testId} {
-      // Students taking a test can read that single test document by ID/slug
-      allow get: if isValidId(testId);
+      allow get: if isSignedIn() && isValidId(testId)
+        && (isAdmin() || existing().creatorUid == request.auth.uid);
 
       // Teachers can list only their own tests; super-admin can list all
       allow list: if isAdmin() || (isSignedIn() && existing().creatorUid == request.auth.uid);
@@ -405,18 +410,19 @@ service cloud.firestore {
 
       // Subcollection: /tests/{testId}/submissions/{submissionId}
       match /submissions/{submissionId} {
-        allow get: if isValidId(testId) && isValidId(submissionId);
+        allow get: if isSignedIn() && isValidId(testId) && isValidId(submissionId)
+          && (isAdmin() || isTestOwner(testId));
 
         // Only the owning teacher or super-admin can list submissions for this test
         allow list: if isSignedIn()
           && isValidId(testId)
           && (isAdmin() || isTestOwner(testId));
 
-        // Students can submit once if parent test exists
-        allow create: if isValidId(testId)
+        // Submit server (Admin SDK) se hota hai; client seedha nahi likh sakta
+        allow create: if isSignedIn() && isValidId(testId)
           && isValidId(submissionId)
           && isValidSubmission(incoming(), testId)
-          && exists(/databases/$(database)/documents/tests/$(testId));
+          && (isAdmin() || isTestOwner(testId));
 
         // Submissions are immutable after creation except admin override or owning-teacher theory review
         allow update: if isValidId(testId)
@@ -455,19 +461,21 @@ service cloud.firestore {
 
       // Subcollection: /tests/{testId}/liveSessions/{sessionId}
       match /liveSessions/{sessionId} {
-        allow get: if isValidId(testId) && isValidId(sessionId);
+        allow get: if isSignedIn() && isValidId(testId) && isValidId(sessionId)
+          && (isAdmin() || isTestOwner(testId));
 
         allow list: if isSignedIn()
           && isValidId(testId)
           && (isAdmin() || isTestOwner(testId));
 
-        allow create: if isValidId(testId)
+        allow create: if isSignedIn() && isValidId(testId)
           && isValidId(sessionId)
           && isValidLiveSession(incoming(), testId, sessionId)
-          && exists(/databases/$(database)/documents/tests/$(testId));
+          && (isAdmin() || isTestOwner(testId));
 
-        allow update: if isValidId(testId)
+        allow update: if isSignedIn() && isValidId(testId)
           && isValidId(sessionId)
+          && (isAdmin() || isTestOwner(testId))
           && isValidLiveSession(incoming(), testId, sessionId)
           && (existing().status != 'submitted' || isAdmin())
           && incoming().sessionId == existing().sessionId
