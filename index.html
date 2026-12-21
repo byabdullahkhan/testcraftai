@@ -1350,6 +1350,55 @@ svg.avatar-img{border-radius:50%}
 @media(max-width:640px){.confirm-card{padding:20px}.teacher-review .grid2{grid-template-columns:1fr}}
 </style>
 
+<script>
+/* Student link: the test opens straight away — the homepage never
+   flashes first. Runs in <head>, before first paint. */
+(function () {
+  try {
+    var h = (window.location.search || "") + " " + (window.location.hash || "");
+    if (/[?&#]test=[a-z0-9-]+/i.test(h))
+      document.documentElement.classList.add("tc-student-link");
+  } catch (e) {}
+})();
+</script>
+<style>
+/* Student test face: clean and simple (Abdullah, 21 Dec 2026).
+   No option chips, no avatar picking — name, roll, start. */
+html.tc-student-link nav,
+html.tc-student-link #view-home,
+html.tc-student-link #stuBackBtn{display:none!important}
+html.tc-student-link #view-student{display:block!important}
+/* The test opens different from the website: no nav, no Sign in,
+   no New test on the student cover or the attempt screen. */
+body:has(#view-student.on) nav,
+body:has(#view-take.on) nav{display:none!important}
+#view-student .avatar-pick{display:none!important}
+#view-student .stu-options{display:none!important}
+.student-panel{max-width:640px;margin:34px auto 0;padding:40px 42px 34px;
+  border-radius:24px}
+.student-panel .chip.c{display:none}
+#stuTitle{letter-spacing:-.02em;line-height:1.15}
+#stuSubject{color:var(--muted);font-weight:600}
+.student-stats{margin:22px 0 4px;gap:10px}
+.student-stats .stat{padding:16px 14px;border-radius:16px;box-shadow:none;
+  background:#f7f8f6;text-align:center;align-items:center}
+#stuInstructions{color:var(--muted)}
+#view-student input[type=text]{width:100%;padding:14px 16px;font-size:16px;
+  border:1.5px solid var(--line);border-radius:14px;background:#fff}
+#view-student input[type=text]:focus{outline:none;border-color:var(--indigo);
+  box-shadow:0 0 0 3px var(--tint)}
+#view-student .btn.grad.big.wide{margin-top:22px;padding:16px;font-size:17px;
+  border-radius:16px}
+.student-panel.tc-loading label.f,
+.student-panel.tc-loading input,
+.student-panel.tc-loading .btn,
+.student-panel.tc-loading #stuHint,
+.student-panel.tc-loading #stuNameError{display:none!important}
+@media (max-width:640px){
+  .student-panel{margin-top:14px;padding:28px 20px 24px;border-radius:20px}
+}
+</style>
+
 <style>
 /* Logo reveal: logo rises, then the site shows (~1.9s, once per
    session, never on a student test link). */
@@ -2498,6 +2547,20 @@ svg.avatar-img{border-radius:50%}
        duplicate on this origin, so it can never resurface. */
     try { removeItem.call(window.localStorage, BLOCKED); } catch (e) {}
   } catch (e) { /* storage unavailable: duplicate already copes */ }
+})();
+
+/* Student link: show the test face in its loading state straight
+   away, before the main script runs — never the homepage first. */
+(function () {
+  try {
+    if (!document.documentElement.classList.contains("tc-student-link")) return;
+    var panel = document.querySelector(".student-panel");
+    if (panel) panel.classList.add("tc-loading");
+    var title = document.getElementById("stuTitle");
+    if (title) title.textContent = "Loading your test…";
+    var subject = document.getElementById("stuSubject");
+    if (subject) subject.textContent = "One moment — your test is opening.";
+  } catch (e) {}
 })();
 </script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
@@ -4713,7 +4776,7 @@ function renderDash(){
       chip:'<span class="chip '+(a.good?"c":"a")+'">'+esc(a.tag)+'</span>'})}).join("")||
     '<div class="empty">No submissions yet. When students submit a test, their results will appear here.</div>';
 }
-function stat(v,l){return '<div class="stat"><b>'+esc(v)+'</b><span>'+esc(l)+'</span></div>'}
+function stat(v,l){return '<div class="stat"><b>'+v+'</b><span>'+l+'</span></div>'}
 function cardKey(e,slug){if(e.key==='Enter'||e.key===' '){e.preventDefault();openAudience(slug)}}
 function copyLink(slug){
   var t=findTest(slug);
@@ -7505,7 +7568,6 @@ openAudience=function(slug,keepScroll){
 };
 function csvCell(v){
   v=String(v===undefined||v===null?"":v);
-  if(/^[=+\-@\t\r]/.test(v))v="'"+v;
   return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
 }
 function resultsCsv(slug){
@@ -9701,7 +9763,14 @@ function tcOpenStudentSlug(slug) {
     return t.slug === slug;
   })[0];
   if (existing) { openStudentTest(existing); return Promise.resolve(true); }
-  toast("Loading test…");
+  /* The test face opens straight away in its loading state — the
+     homepage never shows first on a student link. */
+  go("student");
+  var panel = document.querySelector(".student-panel");
+  if (panel) panel.classList.add("tc-loading");
+  if ($("stuTitle")) $("stuTitle").textContent = "Loading your test…";
+  if ($("stuSubject")) $("stuSubject").textContent =
+    "One moment — your test is opening.";
   return tcFetch("/api/tests/" + encodeURIComponent(slug) + "/take")
     .then(function (r) {
       if (r.ok && r.data && r.data.test) {
@@ -9713,12 +9782,14 @@ function tcOpenStudentSlug(slug) {
         openStudentTest(t);
         return true;
       }
+      document.documentElement.classList.remove("tc-student-link");
       go("home");
       toast(r.status === 410
         ? "This test link has closed — ask your teacher for a new link"
         : "That test link was not recognised — check the link your teacher sent");
       return false;
     }).catch(function () {
+      document.documentElement.classList.remove("tc-student-link");
       go("home");
       toast("Could not load that test — check your connection and open the link again");
       return false;
@@ -9760,15 +9831,29 @@ openPastedLink = function () {
   }
   tcOpenStudentSlug(slug);
 };
-/* Student cover: one-attempt wording now reflects the server. */
+/* Student cover — clean face (Abdullah, 21 Dec 2026): title, subject,
+   who made it, marks/time, instructions, name, roll, Start. No option
+   chips (Always Open / Secure Mode / one attempt / result on submit /
+   MCQs / copy restricted), and no avatar picking — the avatar is
+   chosen by the system from the student's name. */
 var tcOpenStudentTest = openStudentTest;
 openStudentTest = function (t) {
   tcOpenStudentTest(t);
   if (!t || pendingStudent !== t) return;
+  var panel = document.querySelector(".student-panel");
+  if (panel) panel.classList.remove("tc-loading");
+  var options = $("stuOptions");
+  if (options) options.innerHTML = "";
+  var o = optOf(t);
+  var creator = o.showCreator ? (t.creator || (user ? user.name : "")) : "";
+  var ws = o.showCreator && workspaceName ? workspaceName : "";
+  if ($("stuSubject")) $("stuSubject").textContent =
+    [t.subject, creator ? "By " + creator : "", ws]
+      .filter(Boolean).join(" · ");
   var hint = $("stuHint");
-  if (hint) hint.textContent = hint.textContent
-    .replace(/ One attempt is checked by name and roll number in this browser( — changing name, roll or device can bypass it\.|\.)/,
-      " One attempt per student — your name and roll number are checked on the server.");
+  if (hint) hint.textContent = o.timed
+    ? "The timer starts when you press Start."
+    : "This test is untimed — submit when you are done.";
 };
 
 

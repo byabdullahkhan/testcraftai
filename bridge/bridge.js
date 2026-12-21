@@ -1547,7 +1547,14 @@ function tcOpenStudentSlug(slug) {
     return t.slug === slug;
   })[0];
   if (existing) { openStudentTest(existing); return Promise.resolve(true); }
-  toast("Loading test…");
+  /* The test face opens straight away in its loading state — the
+     homepage never shows first on a student link. */
+  go("student");
+  var panel = document.querySelector(".student-panel");
+  if (panel) panel.classList.add("tc-loading");
+  if ($("stuTitle")) $("stuTitle").textContent = "Loading your test…";
+  if ($("stuSubject")) $("stuSubject").textContent =
+    "One moment — your test is opening.";
   return tcFetch("/api/tests/" + encodeURIComponent(slug) + "/take")
     .then(function (r) {
       if (r.ok && r.data && r.data.test) {
@@ -1559,12 +1566,14 @@ function tcOpenStudentSlug(slug) {
         openStudentTest(t);
         return true;
       }
+      document.documentElement.classList.remove("tc-student-link");
       go("home");
       toast(r.status === 410
         ? "This test link has closed — ask your teacher for a new link"
         : "That test link was not recognised — check the link your teacher sent");
       return false;
     }).catch(function () {
+      document.documentElement.classList.remove("tc-student-link");
       go("home");
       toast("Could not load that test — check your connection and open the link again");
       return false;
@@ -1606,15 +1615,29 @@ openPastedLink = function () {
   }
   tcOpenStudentSlug(slug);
 };
-/* Student cover: one-attempt wording now reflects the server. */
+/* Student cover — clean face (Abdullah, 21 Dec 2026): title, subject,
+   who made it, marks/time, instructions, name, roll, Start. No option
+   chips (Always Open / Secure Mode / one attempt / result on submit /
+   MCQs / copy restricted), and no avatar picking — the avatar is
+   chosen by the system from the student's name. */
 var tcOpenStudentTest = openStudentTest;
 openStudentTest = function (t) {
   tcOpenStudentTest(t);
   if (!t || pendingStudent !== t) return;
+  var panel = document.querySelector(".student-panel");
+  if (panel) panel.classList.remove("tc-loading");
+  var options = $("stuOptions");
+  if (options) options.innerHTML = "";
+  var o = optOf(t);
+  var creator = o.showCreator ? (t.creator || (user ? user.name : "")) : "";
+  var ws = o.showCreator && workspaceName ? workspaceName : "";
+  if ($("stuSubject")) $("stuSubject").textContent =
+    [t.subject, creator ? "By " + creator : "", ws]
+      .filter(Boolean).join(" · ");
   var hint = $("stuHint");
-  if (hint) hint.textContent = hint.textContent
-    .replace(/ One attempt is checked by name and roll number in this browser( — changing name, roll or device can bypass it\.|\.)/,
-      " One attempt per student — your name and roll number are checked on the server.");
+  if (hint) hint.textContent = o.timed
+    ? "The timer starts when you press Start."
+    : "This test is untimed — submit when you are done.";
 };
 
 

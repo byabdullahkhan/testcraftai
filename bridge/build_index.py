@@ -201,6 +201,57 @@ LOGO_REVEAL_CSS = """
 </style>
 """
 
+STUDENT_FACE_HEAD = """
+<script>
+/* Student link: the test opens straight away — the homepage never
+   flashes first. Runs in <head>, before first paint. */
+(function () {
+  try {
+    var h = (window.location.search || "") + " " + (window.location.hash || "");
+    if (/[?&#]test=[a-z0-9-]+/i.test(h))
+      document.documentElement.classList.add("tc-student-link");
+  } catch (e) {}
+})();
+</script>
+<style>
+/* Student test face: clean and simple (Abdullah, 21 Dec 2026).
+   No option chips, no avatar picking — name, roll, start. */
+html.tc-student-link nav,
+html.tc-student-link #view-home,
+html.tc-student-link #stuBackBtn{display:none!important}
+html.tc-student-link #view-student{display:block!important}
+/* The test opens different from the website: no nav, no Sign in,
+   no New test on the student cover or the attempt screen. */
+body:has(#view-student.on) nav,
+body:has(#view-take.on) nav{display:none!important}
+#view-student .avatar-pick{display:none!important}
+#view-student .stu-options{display:none!important}
+.student-panel{max-width:640px;margin:34px auto 0;padding:40px 42px 34px;
+  border-radius:24px}
+.student-panel .chip.c{display:none}
+#stuTitle{letter-spacing:-.02em;line-height:1.15}
+#stuSubject{color:var(--muted);font-weight:600}
+.student-stats{margin:22px 0 4px;gap:10px}
+.student-stats .stat{padding:16px 14px;border-radius:16px;box-shadow:none;
+  background:#f7f8f6;text-align:center;align-items:center}
+#stuInstructions{color:var(--muted)}
+#view-student input[type=text]{width:100%;padding:14px 16px;font-size:16px;
+  border:1.5px solid var(--line);border-radius:14px;background:#fff}
+#view-student input[type=text]:focus{outline:none;border-color:var(--indigo);
+  box-shadow:0 0 0 3px var(--tint)}
+#view-student .btn.grad.big.wide{margin-top:22px;padding:16px;font-size:17px;
+  border-radius:16px}
+.student-panel.tc-loading label.f,
+.student-panel.tc-loading input,
+.student-panel.tc-loading .btn,
+.student-panel.tc-loading #stuHint,
+.student-panel.tc-loading #stuNameError{display:none!important}
+@media (max-width:640px){
+  .student-panel{margin-top:14px;padding:28px 20px 24px;border-radius:20px}
+}
+</style>
+"""
+
 CLARITY = """<script type="text/javascript">
 (function(c,l,a,r,i,t,y){
   c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
@@ -230,7 +281,7 @@ def main() -> int:
             print("  -", m, file=sys.stderr)
         return 1
     head_static = head_static.replace(
-        "</head>", LOGO_REVEAL_CSS + CLARITY + "</head>", 1)
+        "</head>", STUDENT_FACE_HEAD + LOGO_REVEAL_CSS + CLARITY + "</head>", 1)
 
     guard = (ROOT / "bridge/guard.js").read_text(encoding="utf-8")
     avatars = (ROOT / "bridge/avatars.js").read_text(encoding="utf-8")

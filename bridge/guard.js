@@ -34,3 +34,17 @@
     try { removeItem.call(window.localStorage, BLOCKED); } catch (e) {}
   } catch (e) { /* storage unavailable: duplicate already copes */ }
 })();
+
+/* Student link: show the test face in its loading state straight
+   away, before the main script runs — never the homepage first. */
+(function () {
+  try {
+    if (!document.documentElement.classList.contains("tc-student-link")) return;
+    var panel = document.querySelector(".student-panel");
+    if (panel) panel.classList.add("tc-loading");
+    var title = document.getElementById("stuTitle");
+    if (title) title.textContent = "Loading your test…";
+    var subject = document.getElementById("stuSubject");
+    if (subject) subject.textContent = "One moment — your test is opening.";
+  } catch (e) {}
+})();
