@@ -1599,6 +1599,33 @@ html{scroll-padding-bottom:130px}
 @keyframes tcRevealOut{to{opacity:0;visibility:hidden}}
 @media (prefers-reduced-motion:reduce){.tc-logo-reveal{display:none}}
 </style>
+
+<style>
+/* Sign-in: professional, quiet motion (Abdullah, 21 Dec 2026).
+   Card rises gently with a clean fade, soft light behind the art
+   side, buttons only shift colour on hover. No bouncing, no
+   endless floating. */
+#view-signin.on .split{animation:tcSigninIn .55s cubic-bezier(.22,1,.36,1) both}
+@keyframes tcSigninIn{from{opacity:0;transform:translateY(14px)}
+  to{opacity:1;transform:translateY(0)}}
+#view-signin .art-side::before{content:"";position:absolute;inset:0;
+  background:radial-gradient(420px 300px at 78% 12%,rgba(52,211,153,.20),transparent 65%),
+             radial-gradient(360px 280px at 12% 92%,rgba(18,128,92,.16),transparent 65%);
+  pointer-events:none}
+#view-signin .mini-scene .qcard{animation:tcSigninCard .6s cubic-bezier(.22,1,.36,1) both}
+#view-signin .mini-scene .qcard:nth-child(2){animation-delay:.12s}
+#view-signin .mini-scene .qcard:nth-child(3){animation-delay:.24s}
+@keyframes tcSigninCard{from{opacity:0;transform:translateY(10px)}
+  to{opacity:1;transform:translateY(0)}}
+#view-signin .btn{transition:background-color .2s ease,border-color .2s ease,
+  color .2s ease,box-shadow .2s ease}
+#view-signin .btn:hover{transform:none}
+#view-signin .form-side .btn:not(.grad):hover{background:var(--tint)!important;
+  border-color:var(--indigo);color:var(--ink);box-shadow:none}
+#view-signin .btn.grad:hover{background:#22302a;color:#fff;box-shadow:none}
+@media (prefers-reduced-motion:reduce){
+  #view-signin.on .split,#view-signin .mini-scene .qcard{animation:none}}
+</style>
 <script type="text/javascript">
 (function(c,l,a,r,i,t,y){
   c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
