@@ -264,6 +264,18 @@ html.tc-student-link nav,
 html.tc-student-link #view-home,
 html.tc-student-link #stuBackBtn{display:none!important}
 html.tc-student-link #view-student{display:block!important}
+/* Start test dabate hi naam wala panel gayab — saamne sirf test
+   (Abdullah, 21 Dec 2026). Result par bhi panel wapas na aaye. */
+html.tc-student-link body:has(.view.on:not(#view-student):not(#view-home)) #view-student{display:none!important}
+/* Test ka font: halka, balanced, parhne mein asaan — heading wala
+   bold font sawal par nahi (Abdullah, 21 Dec 2026). */
+#takeTitle{font-size:clamp(22px,3vw,28px);font-weight:700}
+#view-take .take-q{font-family:'Source Sans 3',system-ui,sans-serif;
+  font-size:clamp(18px,2.4vw,21px);font-weight:600;line-height:1.55;
+  letter-spacing:0;margin-bottom:22px}
+#view-take .take-opt{font-size:15.5px;font-weight:500;line-height:1.5;
+  padding:16px 18px}
+#view-take .take-opt .key{font-weight:700}
 /* The test opens different from the website: no nav, no Sign in,
    no New test on the student cover or the attempt screen. */
 body:has(#view-student.on) nav,
