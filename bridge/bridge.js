@@ -2210,3 +2210,7 @@ document.addEventListener("keyup", function (e) {
     });
   }
 });
+/* Honest label: this clears only the builder draft and assistant
+   chat on this device, not account data. */
+var tcClearBtn = document.querySelector('[data-act="clearSavedData"]');
+if (tcClearBtn) tcClearBtn.textContent = "Clear draft & chat (this device)";
