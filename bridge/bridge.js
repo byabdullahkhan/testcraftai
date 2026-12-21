@@ -28,6 +28,9 @@ var tcStudentLinkTests = []; /* tests opened from a student link; never
                                 part of the teacher's own list */
 var tcAdminData = null;    /* /api/admin/overview payload */
 var tcAdminLoading = false;
+var tcAuthFirstCallback = true; /* first onAuthStateChanged = page load */
+var tcAuthClicked = false;      /* visitor pressed Sign in themselves */
+var tcPendingAppView = null;    /* app page asked for before auth resolved */
 
 /* Abdullah's selected duplicate avatars (ten girl + ten boy cartoon
    faces in bridge/avatars.js), matched from the student's name.
@@ -767,11 +770,70 @@ signOut = function () {
   if (tcAuth) tcAuth.signOut().then(finish).catch(finish);
   else finish();
 };
+
+/* ---------- page shift: common-sense landing ----------
+   Refresh / first open: clean homepage first. Sign in click opens
+   the sign-in page. The moment sign-in succeeds the dashboard
+   opens — it must not wait for the server sync/hydrate, and the
+   sign-in page must not stay open. A saved login refreshed on the
+   homepage or sign-in page goes straight to the dashboard.
+   Student links (?test=slug) and explicit pages (help, legal)
+   are never hijacked. */
+function tcHasStudentLink() {
+  var h = (window.location.hash || "") + " " + (window.location.search || "");
+  return /[?&#](test|d)=/.test(h);
+}
+function tcCurrentView() {
+  var el = document.querySelector(".view.on");
+  return el ? el.id.replace(/^view-/, "") : "home";
+}
+var tcOpenAuth = openAuth;
+openAuth = function (asSignup) {
+  tcAuthClicked = true;
+  if (tcFbUser || user) { go("dashboard"); return; }
+  tcOpenAuth(asSignup);
+};
+function tcEnterAppAfterAuth() {
+  if (tcHasStudentLink()) return;
+  var v = tcCurrentView();
+  if (v === "signin" || v === "home") {
+    var target = tcPendingAppView || "dashboard";
+    tcPendingAppView = null;
+    go(target);
+  }
+}
+/* Before Firebase answers, an app route (#/dashboard on refresh)
+   must not bounce to the sign-in page with a toast: show the clean
+   homepage, remember the page, and let the auth answer decide —
+   saved login opens that page/dashboard, no login stays home. */
+var tcGo = go;
+go = function (v) {
+  var appViews = ["dashboard", "builder", "assistant", "analytics",
+    "students", "settings", "testdetail", "paper"];
+  if (tcAuthFirstCallback && !user && appViews.indexOf(v) > -1 &&
+      !tcHasStudentLink()) {
+    tcPendingAppView = v;
+    return tcGo("home");
+  }
+  return tcGo(v);
+};
 function tcOnAuthUser(fbUser) {
   tcFbUser = fbUser;
+  var firstCallback = tcAuthFirstCallback;
+  tcAuthFirstCallback = false;
   if (!fbUser) {
     user = null; tcProfile = null; tcIsAdmin = false; tcAdminData = null;
     syncNav(); renderAiStatus();
+    /* Logged-out refresh lands on the clean homepage, not on a
+       sign-in/app page the router guessed at before auth resolved.
+       An explicit #/sign-in link or a Sign in click stays put. */
+    tcPendingAppView = null;
+    if (firstCallback && !tcAuthClicked && !tcHasStudentLink() &&
+        (window.location.hash || "").indexOf("sign-in") === -1) {
+      var v = tcCurrentView();
+      if (v !== "home" && v !== "help" && v !== "legal" &&
+          v !== "take" && v !== "results") go("home");
+    }
     return;
   }
   var email = fbUser.email || "";
@@ -786,7 +848,9 @@ function tcOnAuthUser(fbUser) {
   };
   user = { name: displayName, email: email };
   syncNav(); renderAiStatus();
-  var wasOnSignin = $("view-signin").classList.contains("on");
+  /* Dashboard NOW, before any server round-trip. Data fills in
+     behind it via sync + hydrate below. */
+  tcEnterAppAfterAuth();
   tcFetch("/api/users/sync", {
     method: "POST",
     body: {
@@ -811,20 +875,20 @@ function tcOnAuthUser(fbUser) {
     return tcHydrate();
   }).then(function () {
     tcFetchAiLimit();
-    if (wasOnSignin) go("dashboard");
-    else tcRefreshViews();
+    tcRefreshViews();
   });
 }
 function tcInitAuth() {
   if (typeof firebase === "undefined" || !firebase.auth) {
     /* CDN blocked/offline: page still works for student links. */
+    tcAuthFirstCallback = false;
     return;
   }
   try {
     if (!firebase.apps.length) firebase.initializeApp(TC_FIREBASE_CONFIG);
     tcAuth = firebase.auth();
     tcAuth.onAuthStateChanged(tcOnAuthUser);
-  } catch (e) { tcAuth = null; }
+  } catch (e) { tcAuth = null; tcAuthFirstCallback = false; }
 }
 
 /* ---------- mutations: publish / duplicate / delete / options ---------- */
