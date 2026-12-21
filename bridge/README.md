@@ -32,11 +32,14 @@ npx vite build --base=/
 ```
 
 Deploy path is unchanged: push to `main` → GitHub Pages workflow →
-vite build → `dist/`. Logo PNGs are generated at deploy time by
-`bridge/make_logos.py` (binary files cannot ride the snapshot push,
-and the workflow previously regenerated the OLD blue-T favicons over
-the dart logo — that block is removed): tab icons borderless dart on
-transparency, `logo-bordered.png` bordered for og:image and email.
+vite build → `dist/`. Logo PNGs are generated at build time by the dart-logo plugin in
+`vite.config.ts` (binary files cannot ride the snapshot push, the
+GitHub App cannot edit the workflow, and the workflow still
+regenerates the OLD blue-T icons into public/ before building — the
+plugin overwrites dist/ after the bundle): tab icons borderless
+dart on transparency, `logo-bordered.png` bordered for og:image
+and email. `bridge/make_logos.py` is the same generator for local
+use.
 Sign-in nav state is driven only by the Firebase user (bridge wraps
 `syncNav`); signed out always shows Sign in, never Sign out.
 
