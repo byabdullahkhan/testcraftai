@@ -8864,6 +8864,64 @@ function tcRefreshViews() {
       findTest(currentDetailSlug))
     openAudience(currentDetailSlug, true);
 }
+/* Dashboard numbers must never flash 0/0 while the server answers.
+   The last real numbers for this account are kept on this device and
+   shown the moment the dashboard opens (login or refresh); the server
+   numbers replace them as soon as they arrive. With no cache yet,
+   a loading placeholder shows instead of a wrong zero. */
+function tcDashStatsKey(uid) { return "testcraft-dash-stats-" + uid; }
+function tcComputeDashStats() {
+  var attempts = tests.reduce(function (a, t) { return a + (t.attempts || 0); }, 0);
+  var avgs = tests.filter(function (t) { return t.avg != null && t.attempts; });
+  var avg = avgs.length ? Math.round(
+    avgs.reduce(function (a, t) { return a + t.avg * t.attempts; }, 0) /
+    avgs.reduce(function (a, t) { return a + t.attempts; }, 0)) : null;
+  return {
+    tests: tests.length, attempts: attempts, avg: avg,
+    open: tests.filter(isTestOpen).length
+  };
+}
+function tcSaveDashStats() {
+  if (!tcFbUser || tcHydratedFor !== tcFbUser.uid) return;
+  try {
+    window.localStorage.setItem(tcDashStatsKey(tcFbUser.uid),
+      JSON.stringify(tcComputeDashStats()));
+  } catch (e) {}
+}
+function tcLoadDashStats(uid) {
+  try {
+    var raw = window.localStorage.getItem(tcDashStatsKey(uid));
+    var d = raw ? JSON.parse(raw) : null;
+    return (d && typeof d.tests === "number") ? d : null;
+  } catch (e) { return null; }
+}
+var tcRenderDash = renderDash;
+renderDash = function () {
+  tcRenderDash();
+  if (!tcFbUser) return;
+  if (tcHydratedFor === tcFbUser.uid) { tcSaveDashStats(); return; }
+  /* Server data for this account has not landed yet: never show the
+     empty-list zeros. Cached real numbers first, else loading. */
+  var cached = tcLoadDashStats(tcFbUser.uid);
+  var box = $("dashStats");
+  if (box) {
+    box.innerHTML = cached
+      ? stat(cached.tests, "Tests built") +
+        stat(cached.attempts, "Student attempts") +
+        stat(cached.avg != null ? cached.avg + "%" : "—", "Average score") +
+        stat(cached.open, "Open right now")
+      : stat("…", "Tests built") + stat("…", "Student attempts") +
+        stat("…", "Average score") + stat("…", "Open right now");
+  }
+  if (!tests.length) {
+    var cards = $("dashCards");
+    if (cards) cards.innerHTML =
+      '<div class="empty" style="grid-column:1/-1"><b>Loading your tests…</b></div>';
+    var act = $("dashActivity");
+    if (act) act.innerHTML = '<div class="empty">Loading…</div>';
+  }
+};
+
 /* Load the signed-in teacher's real tests + submissions. Sample tests
    from the duplicate are dropped: the dashboard shows only real data. */
 function tcHydrate() {
@@ -8902,6 +8960,7 @@ function tcHydrate() {
         if (tcHydratedFor !== uid) return;
         tcRebuildActivity();
         tcRefreshViews();
+        tcSaveDashStats();
       });
   }).catch(function (err) {
     toast("Could not load your tests from the server — " +
@@ -9035,6 +9094,10 @@ forgotPassword = function () {
   }).catch(function (err) { authFail(tcAuthErrorText(err)); });
 };
 signOut = function () {
+  if (tcFbUser) {
+    try { window.localStorage.removeItem(tcDashStatsKey(tcFbUser.uid)); }
+    catch (e) {}
+  }
   var finish = function () {
     tcFbUser = null; tcProfile = null; tcHydratedFor = null; tcAiLimit = null;
     tcIsAdmin = false; tcAdminData = null;
@@ -9142,9 +9205,13 @@ function tcOnAuthUser(fbUser) {
   };
   user = { name: displayName, email: email };
   syncNav(); renderAiStatus();
-  /* Dashboard NOW, before any server round-trip. Data fills in
-     behind it via sync + hydrate below. */
+  /* Dashboard NOW, before any server round-trip. Cached numbers show
+     instantly; sync and hydrate run side by side (hydrate must not
+     wait behind sync) so the real numbers land as fast as possible. */
   tcEnterAppAfterAuth();
+  var tcHydratePromise = tcProcessPendingDeletes().then(function () {
+    return tcHydrate();
+  });
   tcFetch("/api/users/sync", {
     method: "POST",
     body: {
@@ -9166,7 +9233,7 @@ function tcOnAuthUser(fbUser) {
       syncNav();
     }
   }).catch(function () {}).then(function () {
-    return tcHydrate();
+    return tcHydratePromise;
   }).then(function () {
     tcFetchAiLimit();
     tcRefreshViews();
@@ -9319,6 +9386,52 @@ duplicateTest = function (id) {
     }
   });
 };
+/* Delete means delete everywhere: the server copy goes, so the test
+   is gone on every device the teacher logs in on. The Undo toast
+   lives ~6 seconds; the pending delete is written to this device
+   immediately, so closing the tab or refreshing inside that window
+   cannot resurrect the test — the next login finishes the delete
+   before the dashboard loads. Undo inside the window cancels it. */
+var TC_PENDING_DELETES_KEY = "testcraft-pending-deletes-v1";
+function tcPendingDeletes() {
+  try {
+    var d = JSON.parse(window.localStorage.getItem(TC_PENDING_DELETES_KEY) || "[]");
+    return Array.isArray(d) ? d : [];
+  } catch (e) { return []; }
+}
+function tcSetPendingDeletes(list) {
+  try {
+    if (list.length)
+      window.localStorage.setItem(TC_PENDING_DELETES_KEY, JSON.stringify(list));
+    else
+      window.localStorage.removeItem(TC_PENDING_DELETES_KEY);
+  } catch (e) {}
+}
+function tcQueuePendingDelete(serverId, uid) {
+  var list = tcPendingDeletes().filter(function (x) {
+    return x.serverId !== serverId;
+  });
+  list.push({ serverId: serverId, uid: uid, at: Date.now() });
+  tcSetPendingDeletes(list);
+}
+function tcDropPendingDelete(serverId) {
+  tcSetPendingDeletes(tcPendingDeletes().filter(function (x) {
+    return x.serverId !== serverId;
+  }));
+}
+function tcProcessPendingDeletes() {
+  if (!tcFbUser) return Promise.resolve();
+  var uid = tcFbUser.uid;
+  var mine = tcPendingDeletes().filter(function (x) { return x.uid === uid; });
+  if (!mine.length) return Promise.resolve();
+  return Promise.all(mine.map(function (x) {
+    return tcFetch("/api/tests/" + encodeURIComponent(x.serverId),
+      { method: "DELETE" }).then(function (r) {
+        /* 404 = already gone on the server; either way it is deleted. */
+        if (r.ok || r.status === 404) tcDropPendingDelete(x.serverId);
+      }).catch(function () { /* stays queued for the next login */ });
+  }));
+}
 var tcDeleteTest = deleteTest;
 deleteTest = function (id, btn) {
   var t = tests.filter(function (x) { return x.id === id; })[0];
@@ -9327,25 +9440,43 @@ deleteTest = function (id, btn) {
   if (!t || !wasArmed || !t.serverId) return;
   if (tests.some(function (x) { return x.id === id; })) return; /* not removed */
   var serverId = t.serverId;
+  if (tcFbUser) tcQueuePendingDelete(serverId, tcFbUser.uid);
   clearTimeout(tcDeleteTimers[id]);
-  /* The duplicate's Undo toast lives for 6 seconds; only delete on the
-     server once that window has passed without an undo. */
+  /* Only delete on the server once the Undo window has passed. */
   tcDeleteTimers[id] = setTimeout(function () {
     delete tcDeleteTimers[id];
-    if (tests.some(function (x) { return x.id === id; })) return; /* undone */
+    if (tests.some(function (x) { return x.id === id; })) {
+      tcDropPendingDelete(serverId); /* undone */
+      return;
+    }
     tcFetch("/api/tests/" + encodeURIComponent(serverId), { method: "DELETE" })
       .then(function (r) {
-        if (r.ok) return;
+        if (r.ok || r.status === 404) {
+          tcDropPendingDelete(serverId);
+          tcSaveDashStats();
+          return;
+        }
+        tcDropPendingDelete(serverId);
         tests.unshift(t);
         tcRebuildActivity(); tcRefreshViews();
         toast("Could not delete “" + t.title + "” on the server — it has been restored. " +
           tcErrText(r, ""));
       }).catch(function () {
-        tests.unshift(t);
-        tcRebuildActivity(); tcRefreshViews();
-        toast("Could not reach the server to delete “" + t.title + "” — it has been restored");
+        /* Offline: keep it queued; the next login finishes the delete
+           instead of the test quietly coming back. */
+        toast("“" + t.title + "” will be deleted from the server as soon as " +
+          "the connection is back");
       });
   }, 6500);
+};
+/* Undo pressed: cancel the queued server delete at once, so an undo
+   followed by a refresh can never delete a restored test. */
+var tcRunToastUndo = runToastUndo;
+runToastUndo = function () {
+  tcRunToastUndo();
+  tcSetPendingDeletes(tcPendingDeletes().filter(function (x) {
+    return !tests.some(function (t) { return t.serverId === x.serverId; });
+  }));
 };
 var TC_SERVER_OPTION_KEYS = {
   availability: 1, closesAt: 1, lengthType: 1, time: 1,
@@ -10245,16 +10376,17 @@ geminiGenerate = async function (prompt, options) {
   throw lastErr || geminiError("unknown", "Gemini model was not available for this key.");
 };
 
-/* ---------- logo reveal (once per session, never on student links) ---------- */
+/* ---------- logo reveal (every refresh, never on student links) ----------
+   Abdullah: har refresh par logo aaye, oopar jaye, phir site khule.
+   Student test links never get it — bachcha test dene aaya hai. */
 function tcLogoReveal() {
   try {
     var params = new URLSearchParams(window.location.search);
     if (params.has("test") || params.has("d") ||
-        /\/test\//.test(window.location.pathname)) return;
+        /\/test\//.test(window.location.pathname) ||
+        (typeof tcHasStudentLink === "function" && tcHasStudentLink())) return;
     if (window.matchMedia &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    if (sessionStorage.getItem("tc_logo_reveal_seen")) return;
-    sessionStorage.setItem("tc_logo_reveal_seen", "1");
     var el = document.createElement("div");
     el.className = "tc-logo-reveal";
     el.setAttribute("aria-hidden", "true");
