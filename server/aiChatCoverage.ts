@@ -350,7 +350,7 @@ export function buildConceptExtractionPrompt(chunkText: string, chunkIndex: numb
 ${chunkTotal > 1 ? `This is part ${chunkIndex + 1} of ${chunkTotal} of the document. Extract concepts from THIS part only; other parts are handled separately and merged.\n` : ''}Read the document text below carefully from start to end. Extract a structured concept map:
 - "subject": the academic subject of the document.
 - "topics": every topic/heading in the document, in document order. Under each topic, "concepts": every distinct concept, sub-topic, definition, rule, formula, process, classification, date/event, or worked-example idea a student could be tested on.
-- For each concept: "name" (short, specific), "importance" (1-5: 5 = core concept the whole topic depends on / most exam-worthy, 1 = minor supporting detail), and "keyFacts" (the exact facts, definitions, formulas, rules, values, and example details from the document needed to write and answer a question on this concept — be specific and complete, include numbers/formulas verbatim).
+- For each concept: "name" (short, specific), "importance" (1-5: 5 = core concept the whole topic depends on / most exam-worthy, 1 = minor supporting detail), and "keyFacts" (the exact facts, definitions, formulas, rules, values, and example details from the document needed to write and answer a question on this concept — be specific and complete, include numbers/formulas verbatim, and keep the document's line breaks inside keyFacts with newline characters where lines end, especially lists, tables and worked steps).
 - Do not merge distinct concepts into one, and do not skip small sections, tables, lists, footnotes, or examples — if it is in the document, it belongs in the map.
 - Do not invent concepts or facts that are not in the document.
 - Write names and keyFacts in English (keep technical terms, formulas, and proper nouns as in the document).
@@ -404,6 +404,7 @@ function questionMixLabel(questionTypes: string): string {
 }
 
 const QUESTION_QUALITY_RULES = `QUESTION QUALITY AND ACCURACY RULES:
+- LINE BREAKS ARE PART OF THE QUESTION: where a line ends in the source (lists, tables, multi-line statements, worked steps, journal entries, calculations), keep that exact line break inside questionText, every option and the modelAnswer, using a newline character. Never join separate source lines into one running line, and never flatten a list/table into a sentence.
 - Every question must be answerable FROM the teacher's document (or the stated topic) alone. Do not import outside facts the document does not contain.
 - Clear, unambiguous stems. For MCQs, distractors must be plausible to a student who has not understood, but clearly wrong to one who has. Avoid trick wording, double negatives, and "all of the above" unless the source clearly supports it.
 - For numerical questions, show clean numbers and make sure the calculation and final answer are exactly correct.

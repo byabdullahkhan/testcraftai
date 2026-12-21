@@ -3905,6 +3905,7 @@ REQUIREMENTS:
 - Write the questions, options, instructions, and model answers in English only, even if the teacher chatted in Roman Urdu (keep the exact test title above unchanged).
 
 ACCURACY RULES:
+- LINE BREAKS ARE PART OF THE QUESTION: where a line ends in the source notes (lists, tables, multi-line statements, worked steps, journal entries, calculations), keep that exact line break inside questionText, every option and the modelAnswer, using a newline character. Never join separate source lines into one running line, and never flatten a list/table into a sentence.
 - Only use concepts supported by the notes or the stated topic. Do not import unrelated syllabus facts.
 - For EVERY question, write a brief 1-sentence "verificationReason" stating the key fact that proves the answer.
 - Marks are awarded only when an answer matches the exact question with the correct concept and valid logic: for every "mcq", put the EXACT verbatim correct option string(s) from "options" in "correctAnswers" and the matching 0-based index in "correctOptionIndices".
@@ -3917,7 +3918,7 @@ ACCURACY RULES:
       type: Type.OBJECT,
       properties: {
         type: { type: Type.STRING, description: 'Must be one of mcq, true_false, or theory.' },
-        questionText: { type: Type.STRING, description: 'Complete clean question statement.' },
+        questionText: { type: Type.STRING, description: 'Complete clean question statement. Keep source line breaks as newline characters inside the string; never join separate source lines into one running line.' },
         marks: { type: Type.NUMBER, description: 'Numeric marks for this question.' },
         conceptId: {
           type: Type.STRING,
@@ -3928,12 +3929,12 @@ ACCURACY RULES:
           description: 'Other concept ids this question genuinely also tests, or [].',
           items: { type: Type.STRING },
         },
-        options: { type: Type.ARRAY, description: 'For mcq questions, array of clean choice strings.', items: { type: Type.STRING } },
+        options: { type: Type.ARRAY, description: 'For mcq questions, array of clean choice strings. Keep source line breaks inside each option as newline characters.', items: { type: Type.STRING } },
         verificationReason: { type: Type.STRING, description: 'Brief 1-sentence factual proof confirming the exact right answer.' },
         correctAnswers: { type: Type.ARRAY, description: 'ALWAYS populate for mcq: exact verbatim correct option string(s). Use [] for non-mcq.', items: { type: Type.STRING } },
         correctOptionIndices: { type: Type.ARRAY, description: 'ALWAYS populate for mcq: 0-based index/indices matching correctAnswers. Use [] for non-mcq.', items: { type: Type.INTEGER } },
         correctBoolean: { type: Type.BOOLEAN, description: 'Required for true_false: verified true or false.' },
-        modelAnswer: { type: Type.STRING, description: 'Required for theory: thorough reference model answer.' },
+        modelAnswer: { type: Type.STRING, description: 'Required for theory: thorough reference model answer, with line breaks (newline characters) between steps/points exactly as the source lays them out.' },
       },
       propertyOrdering: ['type', 'questionText', 'marks', 'conceptId', 'alsoCoversConceptIds', 'options', 'verificationReason', 'correctAnswers', 'correctOptionIndices', 'correctBoolean', 'modelAnswer'],
       required: ['type', 'questionText', 'marks', 'verificationReason', 'correctAnswers', 'correctOptionIndices'],

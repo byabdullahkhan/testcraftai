@@ -241,6 +241,11 @@ check(
   'repair prompt: uncovered concept + no-repeat list',
   repairPrompt.includes('Calvin cycle') && repairPrompt.includes('Existing Q')
 );
+check(
+  'generation + repair prompts: source line breaks preserved',
+  /LINE BREAKS ARE PART OF THE QUESTION/.test(genPrompt) &&
+    /LINE BREAKS ARE PART OF THE QUESTION/.test(repairPrompt)
+);
 
 if (failures > 0) {
   console.error(`\n${failures} coverage unit test(s) failed.`);

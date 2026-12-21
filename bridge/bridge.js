@@ -2309,6 +2309,164 @@ function tcRestoreLocal() {
 setInterval(tcPersistLocal, 3000);
 window.addEventListener("beforeunload", tcPersistLocal);
 
+/* ---------- line breaks: notes ki line, test ki line ----------
+   Jahan notes mein line khatam hoti hai, test mein bhi wahi break
+   rahe — sawal, options, model answer sab mein. Teen raaste band
+   kiye hain jahan line jud/gir jati thi:
+   1. Extract parser sawal/option/model ki agli lines gira deta tha.
+   2. PDF upload saare lafz space se jod deta tha (line khatam).
+   3. Apni Gemini key wale prompt mein line-break ka hukm nahi tha. */
+extractQuestions = function (notes, topic, marksPer) {
+  marksPer = Math.min(10, Math.max(1, +marksPer || 2));
+  var lines = String(notes || "").replace(/\r\n?/g, "\n").split("\n")
+    .map(function (x) { return x.trim(); });
+  var out = [], cur = null;
+  function finish() {
+    if (!cur) return;
+    if (cur.opts.length >= 2) {
+      var isTf = cur.opts.length === 2 && /true/i.test(cur.opts[0]) &&
+        /false/i.test(cur.opts[1]);
+      var item = { type: isTf ? "true_false" : "mcq", q: cur.q,
+        opts: isTf ? ["True", "False"] : cur.opts.slice(0, 6),
+        marks: marksPer, topic: topic };
+      var foundKeys = isTf
+        ? (cur.keys.length ? [cur.keys[0] === 1 ? 1 : 0]
+          : (cur.tfKey !== undefined ? [cur.tfKey] : []))
+        : cur.keys.filter(function (k) { return k < item.opts.length; });
+      setCorrectKeys(item, foundKeys);
+      if (!foundKeys.length) item.answerMissing = true;
+      out.push(item);
+    } else if (cur.tfKey !== undefined) {
+      out.push({ type: "true_false", q: cur.q, opts: ["True", "False"],
+        key: cur.tfKey, keys: [cur.tfKey], marks: marksPer, topic: topic });
+    } else {
+      out.push({ type: "theory", q: cur.q, opts: [], key: -1, keys: [],
+        marks: Math.max(5, marksPer * 2), topic: topic,
+        modelAnswer: cur.model || "", modelMissing: !cur.model });
+    }
+    cur = null;
+  }
+  lines.forEach(function (line) {
+    if (!line) return;
+    var opt = line.match(/^[A-F][.)]\s*(.+)$/i);
+    var ans = line.match(/^(?:answers?|ans|correct)\s*[:\-]\s*(.+)$/i);
+    var model = line.match(/^model answer\s*[:\-]\s*(.*)$/i);
+    var numbered = line.match(/^(?:q\.?\s*)?\d+[.)]\s*(.+)$/i);
+    if (cur && opt && cur.opts.length < 6 && !cur.model) {
+      cur.opts.push(opt[1].trim()); cur.lastOpt = cur.opts.length - 1;
+      return;
+    }
+    if (cur && ans) {
+      var a = ans[1].trim();
+      if (/^[A-F](?:\s*[,/&+]\s*[A-F])*$|^[A-F]{2,6}$/i.test(a)) {
+        cur.keys = a.toUpperCase().replace(/[^A-F]/g, "").split("")
+          .map(function (ch) { return "ABCDEF".indexOf(ch); });
+      } else if (/^true$/i.test(a)) cur.tfKey = 0;
+      else if (/^false$/i.test(a)) cur.tfKey = 1;
+      else {
+        var found = cur.opts.findIndex(function (o) {
+          return o.toLowerCase() === a.toLowerCase();
+        });
+        if (found > -1) cur.keys = [found];
+      }
+      return;
+    }
+    if (cur && model) {
+      cur.model = model[1].trim();
+      cur.inModel = true;
+      return;
+    }
+    if (numbered) {
+      finish();
+      cur = { q: numbered[1].trim(), opts: [], keys: [], lastOpt: -1 };
+      return;
+    }
+    if (!cur) {
+      if (/\?$/.test(line))
+        cur = { q: line, opts: [], keys: [], lastOpt: -1 };
+      return;
+    }
+    /* Unnumbered next question after a complete option set. */
+    if (cur.opts.length >= 2 && /\?$/.test(line) && line.length > 15) {
+      finish();
+      cur = { q: line, opts: [], keys: [], lastOpt: -1 };
+      return;
+    }
+    /* Continuation line: it belongs to whatever came just before it,
+       on its own line — never dropped, never joined with a space. */
+    if (cur.inModel || cur.model) {
+      cur.model = cur.model ? cur.model + "\n" + line : line;
+      cur.inModel = true;
+    } else if (cur.opts.length && cur.lastOpt > -1) {
+      cur.opts[cur.lastOpt] += "\n" + line;
+    } else if (/\?$/.test(cur.q) && line.length > 30 && !cur.opts.length &&
+        /\.\s*$/.test(line)) {
+      cur.model = line; cur.inModel = true;
+    } else {
+      cur.q += "\n" + line;
+    }
+  });
+  finish();
+  return out.slice(0, 50);
+};
+
+/* PDF notes: pdf.js har line ke aakhir par hasEOL deta hai — wahi
+   break notes box tak jaye, saare lafz ek line mein na judein. */
+var tcReadNotesFile = readNotesFile;
+readNotesFile = function (input) {
+  var f = input.files && input.files[0];
+  if (!f || !/\.pdf$/i.test(f.name)) { tcReadNotesFile(input); return; }
+  $("fileNote").textContent = "Reading " + f.name + "…";
+  loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js")
+    .then(function () {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      return f.arrayBuffer();
+    })
+    .then(function (buf) { return window.pdfjsLib.getDocument({ data: buf }).promise; })
+    .then(function (doc) {
+      var chain = Promise.resolve("");
+      for (var i = 1; i <= Math.min(doc.numPages, 40); i++) {
+        (function (pageNo) {
+          chain = chain.then(function (acc) {
+            return doc.getPage(pageNo)
+              .then(function (page) { return page.getTextContent(); })
+              .then(function (tc) {
+                var pageText = (tc.items || []).map(function (it) {
+                  return String(it.str || "") + (it.hasEOL ? "\n" : " ");
+                }).join("");
+                return acc + (acc ? "\n" : "") + pageText;
+              });
+          });
+        })(i);
+      }
+      return chain;
+    })
+    .then(function (t) {
+      var words = String(t || "").trim().split(/\s+/).filter(Boolean).length;
+      if (words >= 12) { setNotesFromFile(t, f.name); return; }
+      /* Scanned PDF: purana OCR raasta hi chalega. */
+      tcReadNotesFile(input);
+    })
+    .catch(function () { tcReadNotesFile(input); });
+};
+
+/* Apni Gemini key: prompt mein line-break ka hukm lazmi jaye. */
+var tcGeminiGenerate = geminiGenerate;
+geminiGenerate = function (prompt, options) {
+  if (typeof prompt === "string" &&
+      prompt.indexOf("creating a school/academy test paper") > -1 &&
+      prompt.indexOf("LINE BREAKS") === -1) {
+    prompt += "\n\nLINE BREAKS ARE PART OF THE QUESTION: where a line ends " +
+      "in the notes (lists, tables, multi-line statements, worked steps, " +
+      "journal entries, calculations), keep that exact line break inside " +
+      "\"q\", every option and \"modelAnswer\" using a newline character " +
+      "(\\n in the JSON string). Never join separate source lines into " +
+      "one running line, and never flatten a list/table into a sentence.";
+  }
+  return tcGeminiGenerate(prompt, options);
+};
+
 /* ---------- bridge init (duplicate init calls run right after) ---------- */
 tests = [];
 activity = [];
