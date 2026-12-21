@@ -1888,6 +1888,34 @@ function tcLivePost(path, body) {
   return tcFetch("/api/tests/" + encodeURIComponent(id) + path,
     { method: "POST", body: body }).catch(function () { return null; });
 }
+function tcLiveProgress() {
+  if (!tcServerAttempt()) return;
+  tcLivePost("/live/progress", {
+    studentName: attempt.studentName,
+    studentIdentifier: attempt.roll || "",
+    answers: tcAnswersForServer(),
+    currentQuestionIndex: attempt.i || 0,
+    elapsedSeconds: Math.max(0, Math.round(
+      (Date.now() - (attempt.startedAt || Date.now())) / 1000))
+  });
+}
+/* Sawal badle ya jawab de to teacher monitor foran update ho,
+   8-second heartbeat ka intezaar na kare (debounced, signature
+   badle tab hi bhejta hai taake server par bojh na pare). */
+var tcLiveSoonTimer = null;
+var tcLiveLastSig = "";
+function tcLiveProgressSoon() {
+  if (!attempt || attempt.submitted) return;
+  var sig = (attempt.i || 0) + "|" + answeredCount() + "|" +
+    (attempt.tabSwitches || 0);
+  if (sig === tcLiveLastSig) return;
+  tcLiveLastSig = sig;
+  if (tcLiveSoonTimer) clearTimeout(tcLiveSoonTimer);
+  tcLiveSoonTimer = setTimeout(function () {
+    tcLiveSoonTimer = null;
+    tcLiveProgress();
+  }, 900);
+}
 function tcLiveJoin() {
   if (!tcServerAttempt()) return;
   if (!attempt.startedAt) attempt.startedAt = Date.now();
@@ -1898,14 +1926,7 @@ function tcLiveJoin() {
   if (tcLiveTimer) clearInterval(tcLiveTimer);
   tcLiveTimer = setInterval(function () {
     if (!tcServerAttempt()) { clearInterval(tcLiveTimer); tcLiveTimer = null; return; }
-    tcLivePost("/live/progress", {
-      studentName: attempt.studentName,
-      studentIdentifier: attempt.roll || "",
-      answers: tcAnswersForServer(),
-      currentQuestionIndex: attempt.i || 0,
-      elapsedSeconds: Math.max(0, Math.round(
-        (Date.now() - (attempt.startedAt || Date.now())) / 1000))
-    });
+    tcLiveProgress();
   }, 8000);
 }
 /* Secure mode shuffles the option texts, but serverOptionIds stayed
@@ -1963,8 +1984,18 @@ beginStudentTest = function () {
   if (attempt && !attempt.submitted) tcLiveJoin();
 };
 document.addEventListener("visibilitychange", function () {
-  if (!document.hidden) return;
-  if (!attempt || attempt.submitted || !attempt.secure) return;
+  if (!attempt || attempt.submitted) return;
+  if (!document.hidden) {
+    /* Tab switch karke wapas aaya: test direct running mile,
+       koi overlay, koi message, sawal chhupa nahi (Abdullah,
+       21 Dec 2026). Note sirf teacher ke live monitor mein hai. */
+    var ov = $("secureOverlay");
+    if (ov) ov.hidden = true;
+    tcLiveLastSig = "";
+    tcLiveProgressSoon();
+    return;
+  }
+  if (!attempt.secure) return;
   /* duplicate already counted this switch; tell the server now so
      the teacher's live monitor shows the alert immediately */
   setTimeout(function () {
@@ -2007,14 +2038,68 @@ function tcRenderLiveMonitor(slug) {
       var submitted = parts.filter(function (x) { return x.status === "submitted"; });
       var switches = parts.reduce(function (n, x) {
         return n + (+x.tabSwitchCount || 0); }, 0);
+      /* Avatar baqaida + poora likha aaye: kis question mein hai,
+         kya kar raha hai, sab kuch (Abdullah, 21 Dec 2026). */
+      var fmtClock = function (iso) {
+        var d = new Date(iso);
+        if (isNaN(d)) return "";
+        var h = d.getHours(), m = d.getMinutes();
+        var ap = h >= 12 ? "PM" : "AM";
+        h = h % 12 || 12;
+        return h + ":" + (m < 10 ? "0" : "") + m + " " + ap;
+      };
+      var fmtAgo = function (iso) {
+        var ms = Date.now() - Date.parse(iso);
+        if (!isFinite(ms) || ms < 0) return "";
+        var s = Math.round(ms / 1000);
+        if (s < 20) return "active just now";
+        if (s < 90) return "active " + s + "s ago";
+        return "active " + Math.round(s / 60) + " min ago";
+      };
       var rows = active.map(function (x) {
-        return '<div class="mon-grid"><span>● ' + esc(x.studentName) +
-          (x.studentIdentifier ? " (" + esc(x.studentIdentifier) + ")" : "") +
-          " is attempting now</span><span>Answered " +
-          (+x.answeredCount || 0) + " of " + (+x.totalQuestions || 0) +
-          "</span><span>On question " + ((+x.currentQuestionIndex || 0) + 1) +
-          "</span><span>Tab switches: " + (+x.tabSwitchCount || 0) +
-          "</span></div>";
+        var total = +x.totalQuestions || 0;
+        var answered = +x.answeredCount || 0;
+        var qIdx = Math.min(Math.max(+x.currentQuestionIndex || 0, 0),
+          Math.max(total - 1, 0));
+        var pct = total ? Math.round(answered / total * 100) : 0;
+        var q = (t.questions || [])[qIdx] || {};
+        var qWhat = (q.q || q.topic || q.type)
+          ? [qTypeLabel(q), q.topic].filter(Boolean).join(" · ") : "";
+        var started = x.startedAt ? fmtClock(x.startedAt) : "";
+        var elapsedMin = x.startedAt
+          ? Math.max(0, Math.round((Date.now() - Date.parse(x.startedAt)) / 60000))
+          : null;
+        var leftMin = x.deadlineAt
+          ? Math.max(0, Math.round((Date.parse(x.deadlineAt) - Date.now()) / 60000))
+          : null;
+        var detail = [
+          "<b>On question " + (qIdx + 1) + " of " + total + "</b>" +
+            (qWhat ? " (" + esc(qWhat) + ")" : ""),
+          "Answered <b>" + answered + " of " + total + "</b> (" + pct + "%)",
+          "Tab switches: <b>" + (+x.tabSwitchCount || 0) + "</b>" +
+            (x.lastTabSwitchAt
+              ? " (last " + fmtClock(x.lastTabSwitchAt) + ")" : ""),
+          started ? "Started " + started +
+            (elapsedMin != null ? " · " + elapsedMin + " min in" : "") : "",
+          leftMin != null ? leftMin + " min left" : "",
+          fmtAgo(x.lastUpdatedAt)
+        ].filter(Boolean).join(" · ");
+        var score = typeof x.accuracyPercentage === "number"
+          ? '<div class="tc-mon-score"><b>' +
+            Math.round(x.accuracyPercentage) + '%</b>' +
+            "<span>score so far</span></div>"
+          : "";
+        return '<div class="tc-mon-row">' +
+          '<span class="tc-mon-av">' + avatarImg(x.studentName) + "</span>" +
+          '<div class="tc-mon-main"><div class="tc-mon-name">' +
+          esc(x.studentName) +
+          (x.studentIdentifier
+            ? '<span style="color:var(--muted);font-weight:600">(' +
+              esc(x.studentIdentifier) + ")</span>" : "") +
+          '<span class="tc-mon-live">● Attempting now</span></div>' +
+          '<div class="tc-mon-detail">' + detail + "</div>" +
+          '<div class="tc-mon-bar"><i style="width:' + pct + '%"></i></div>' +
+          "</div>" + score + "</div>";
       }).join("");
       box2.innerHTML = '<div class="monitor-panel"><div class="mon-head">' +
         '<span class="dot-live" aria-hidden="true"></span><b>Live monitor</b>' +
@@ -2465,6 +2550,11 @@ continueReply = function (text) {
 /* ---------- copy: real account wording in dynamic strings ---------- */
 var tcToast = toast;
 toast = function (msg, undoFn) {
+  /* Tab switch / screenshot ka note student ko kabhi na dikhe:
+     test direct running rehta hai, note sirf teacher ke live
+     monitor mein jata hai (Abdullah, 21 Dec 2026). */
+  if (/tab switch|screenshot attempt|question is hidden|timer kept running/i
+      .test(String(msg || ""))) return;
   var map = {
     "Create your browser profile to open your dashboard":
       "Sign in to open your dashboard",
@@ -2935,7 +3025,7 @@ document.addEventListener("keyup", function (e) {
   if (e.key === "PrintScreen" || (e.metaKey && e.shiftKey &&
       ["3", "4", "5"].indexOf(e.key) > -1)) {
     attempt.tabSwitches = (attempt.tabSwitches || 0) + 1;
-    toast("Secure mode: screenshot attempt noted — your teacher can see it");
+    /* student ko message nahi; note sirf teacher monitor mein */
     tcLivePost("/live/tab-switch", {
       studentName: attempt.studentName,
       studentIdentifier: attempt.roll || "",
@@ -3098,6 +3188,13 @@ renderQ = function () {
   if (next)
     next.style.display =
       attempt.i === attempt.qs.length - 1 ? "none" : "";
+  /* Teacher monitor ko foran pata chale student kis sawal par hai */
+  tcLiveProgressSoon();
+};
+var tcSaveTheory = saveTheory;
+saveTheory = function (el) {
+  tcSaveTheory(el);
+  tcLiveProgressSoon();
 };
 
 var tcPolishOpenStudent = openStudentTest;

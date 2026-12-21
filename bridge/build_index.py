@@ -182,13 +182,28 @@ STATIC_REPLACEMENTS = [
      "To delete your account and its data, email us from your account email."),
     ("This browser version stores data locally; anyone with access to this browser profile can open it, so protect the device.",
      "Keep your account password private; anyone signed in to your account can open your tests and results."),
+    # --- reference code hata diya (Abdullah, 21 Dec 2026): peeche
+    # koi inaam/faida wala system nahi, dikhane ka matlab nahi ---
+    ('<div class="ref-code"><span>Reference code</span><b id="detailRefCode">—</b><span>Quote this code if you contact support about this test.</span></div>',
+     ''),
+    ('<div class="ref-code"><span>Reference code</span><b id="modalRefCode">—</b><span>Quote this code if you contact support about this test.</span></div>',
+     ''),
+    # Secure overlay student ko kabhi na dikhe: tab switch karke
+    # wapas aaye to test direct running mile, sawal chhupa na ho.
+    # Note sirf teacher ke live monitor mein jata hai.
+    ("""<div class="secure-overlay" id="secureOverlay" hidden role="alertdialog" aria-labelledby="secureOverlayTitle">
+  <div>
+    <h3 id="secureOverlayTitle">Test paused — tab switch noted</h3>
+    <p id="secureOverlayBody">You left the test tab. The question is hidden and this switch will show on your submitted paper in this browser. The timer kept running.</p>
+    <button type="button" class="btn grad big" data-act="secureResume">Back to my test</button>
+  </div>
+</div>""",
+     '<div class="secure-overlay" id="secureOverlay" hidden></div>'),
     # --- link modal / secure overlay ---
     ('<label class="f" for="modalCheckCode">Access code</label>',
      '<label class="f" for="modalCheckCode">Test link</label>'),
     ("Share the access code with your class. Results appear under this test for attempts in this browser.",
      "Share this link with your class. Results appear under this test as students submit."),
-    ("this switch will show on your submitted paper in this browser.",
-     "this switch will show on your submitted paper."),
 ]
 
 DYNAMIC_REPLACEMENTS = [
@@ -409,6 +424,31 @@ DYNAMIC_REPLACEMENTS = [
      '$("apiKeyHint").textContent="Your key is attached. Paste a new key to replace it, "+'),
     ('$("apiKeyHint").textContent="Smart Draft (offline templates) works without a key and has no daily limit. "+',
      '$("apiKeyHint").textContent="TestCraft AI works on your account whenever you need it. "+'),
+    # reference code ke assignments bhi gaye (element hi nahi raha)
+    ('  $("modalRefCode").textContent=referenceCode(t);\n', ''),
+    ('  $("detailRefCode").textContent=t.live?referenceCode(t):"\\u2014";\n', ''),
+    # tab switch par student ko koi message nahi: test direct
+    # running rehta hai, note sirf teacher ke live monitor mein
+    ("""  else if(attempt.tabSwitches>0&&$("view-take").classList.contains("on")){
+    toast("Secure mode: tab switch noted ("+attempt.tabSwitches+") — it will show on your submitted paper");
+  }""",
+     '  /* tab switch note sirf teacher monitor mein; student ko message nahi */'),
+    ("""  if(document.hidden){
+    $("secureOverlay").hidden=false;
+    $("secureOverlayBody").textContent="You left the test tab ("+attempt.tabSwitches+
+      " switch"+(attempt.tabSwitches===1?"":"es")+" noted). The question is hidden and this "+
+      "will show on your submitted paper. The timer kept running.";
+    saveState();
+  }""",
+     """  if(document.hidden){
+    /* overlay nahi, sawal chhupa nahi — wapas aane par test
+       direct running milega; note teacher monitor mein jata hai */
+    saveState();
+  }"""),
+    ("""window.addEventListener("beforeprint",function(){
+  if(attempt&&!attempt.submitted&&attempt.secure)$("secureOverlay").hidden=false;
+});""",
+     '/* print par bhi sawal chhupa nahi hoga */'),
     # result score animation must count to the server percentage
     ("$(\"resArc\").style.strokeDashoffset=402-(402*pct/100);\n    var start=null;(function step(t){if(!start)start=t;var p=Math.min(1,(t-start)/1100);\n      $(\"resPct\").textContent=Math.round(pct*(1-Math.pow(1-p,3)))+\"%\";if(p<1)requestAnimationFrame(step)})(performance.now());",
      "var tcPct=(window.__tcServerPct!=null?window.__tcServerPct:pct);\n    $(\"resArc\").style.strokeDashoffset=402-(402*tcPct/100);\n    var start=null;(function step(t){if(!start)start=t;var p=Math.min(1,(t-start)/1100);\n      $(\"resPct\").textContent=Math.round(tcPct*(1-Math.pow(1-p,3)))+\"%\";if(p<1)requestAnimationFrame(step)})(performance.now());"),
@@ -602,6 +642,35 @@ html{scroll-padding-bottom:130px}
 .builder-bar{bottom:12px!important;padding:10px 12px 10px 18px!important;
   margin-top:18px!important}
 .builder-bar span{font-weight:600!important}
+/* --- secure overlay + reference code: kabhi na dikhe
+   (Abdullah, 21 Dec 2026) --- */
+.secure-overlay{display:none!important}
+.ref-code{display:none!important}
+/* --- live monitor: avatar + poori detail har student ki --- */
+.tc-mon-row{display:flex;gap:14px;align-items:flex-start;background:#fff;
+  border:1px solid var(--line);border-radius:16px;padding:14px 16px;
+  margin:0 0 10px}
+.tc-mon-av{width:46px;height:46px;border-radius:50%;overflow:hidden;
+  flex:none;background:var(--tint);display:grid;place-items:center}
+.tc-mon-av img{width:100%;height:100%;object-fit:cover;display:block}
+.tc-mon-main{flex:1;min-width:0}
+.tc-mon-name{font-weight:700;color:var(--ink);font-size:15.5px;
+  display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tc-mon-live{color:var(--indigo);font-size:12px;font-weight:700;
+  letter-spacing:.04em;text-transform:uppercase}
+.tc-mon-detail{color:var(--muted);font-weight:600;font-size:13.5px;
+  line-height:1.65;margin-top:3px}
+.tc-mon-detail b{color:var(--ink2)}
+.tc-mon-bar{height:7px;border-radius:99px;background:#e8ece9;
+  margin-top:9px;overflow:hidden}
+.tc-mon-bar i{display:block;height:100%;border-radius:99px;
+  background:var(--indigo)}
+.tc-mon-score{flex:none;text-align:right}
+.tc-mon-score b{display:block;font-size:19px;color:var(--ink)}
+.tc-mon-score span{font-size:11.5px;font-weight:700;color:var(--faint);
+  text-transform:uppercase;letter-spacing:.04em}
+@media(max-width:640px){.tc-mon-row{gap:11px;padding:12px}
+  .tc-mon-av{width:40px;height:40px}}
 /* --- secure overlay: Back button saaf styled --- */
 .secure-overlay h3{font-weight:700!important}
 .secure-overlay .btn,.secure-overlay button[data-act="secureResume"]{
