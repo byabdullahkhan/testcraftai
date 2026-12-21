@@ -130,6 +130,12 @@ function dartLogoPlugin(rootDir: string) {
         path.join(dist, 'logo-bordered.png'),
         encodePNG(512, renderLogo(512, true)),
       );
+      // Fresh filename for email headers so mail clients that cached
+      // the old logo under the old URL fetch the new dart logo.
+      fs.writeFileSync(
+        path.join(dist, 'logo-email.png'),
+        encodePNG(512, renderLogo(512, true)),
+      );
       const icoPng = encodePNG(48, renderLogo(48, false));
       const header = Buffer.alloc(6);
       header.writeUInt16LE(0, 0);

@@ -137,9 +137,13 @@ const OWNER_ADMIN_EMAILS = (process.env.ADMIN_EMAILS || 'byabdullahkhan@gmail.co
 function isEmailMatchingAdmin(
   email: string | undefined,
   emailVerified: boolean | undefined,
-  adminCfg: SuperAdminConfig | null
+  adminCfg: SuperAdminConfig | null,
+  signInProvider?: string
 ): boolean {
-  if (!email || !emailVerified) return false;
+  // A Google sign-in proves ownership of the Gmail address even when
+  // the token's email_verified claim is absent; a plain unverified
+  // email/password account still does not count.
+  if (!email || (!emailVerified && signInProvider !== 'google.com')) return false;
   const clean = email.trim().toLowerCase();
   if (OWNER_ADMIN_EMAILS.some((e) => timingSafeStringEqual(clean, e))) return true;
   if (!adminCfg) return false;
@@ -156,7 +160,7 @@ async function authorizeSuperAdmin(
   const idToken = extractBearerToken(req);
   if (idToken) {
     const decoded = await verifyFirebaseToken(idToken);
-    if (decoded && isEmailMatchingAdmin(decoded.email, decoded.email_verified, adminCfg)) {
+    if (decoded && isEmailMatchingAdmin(decoded.email, decoded.email_verified, adminCfg, (decoded as any).firebase?.sign_in_provider)) {
       return { ok: true, idToken, email: decoded.email! };
     }
   }
@@ -209,7 +213,7 @@ async function requireAuthenticatedUser(req: express.Request, res: express.Respo
     return null;
   }
   const adminCfg = getSuperAdminConfig();
-  const isAdmin = isEmailMatchingAdmin(decoded.email, decoded.email_verified, adminCfg);
+  const isAdmin = isEmailMatchingAdmin(decoded.email, decoded.email_verified, adminCfg, (decoded as any).firebase?.sign_in_provider);
   return { idToken, decoded, isAdmin };
 }
 
@@ -1796,10 +1800,16 @@ app.post('/api/analyze-student-name', rateLimit('analyze-student-name', 240, 10 
 });
 
 function stripFormattingTags(text: string): string {
+  // Preserve the source's line breaks: where a line ends in the
+  // notes/document, the question keeps that break (lists, tables,
+  // multi-line statements). Only spaces/tabs collapse.
   return String(text || '')
     .replace(/\[(HIGHLIGHTED|COLORED|UNDERLINED|MARKED)\s*:\s*([^\]]+)\]/gi, '$2')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\s+/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[^\S\n]+/g, ' ')
+    .split('\n').map((line) => line.trim()).join('\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -2506,6 +2516,7 @@ CRITICAL WORD-BY-WORD DECISION RULE:
 1. Read EVERY SINGLE WORD, number, equation, footnote, visual highlight/color/checkmark/bold marker, and every page/column from top to bottom BEFORE forming questions or answers.
 2. Never stop after a few questions, never skip options or negatives ("NOT", "FALSE", "EXCEPT", "LEAST"), and never blindly pick option A (index 0) or True without solving/verifying!
 3. Notice visual formatting markers injected for Word documents or visible inside PDFs/images: [HIGHLIGHTED: ...], [COLORED: ...], [UNDERLINED: ...], **bold**, ✓, *, or trailing Answer Keys. Treat those cues carefully as probable intended answers (while verifying for factual sense on academic subjects), and ALWAYS strip marker tags cleanly from the final questionText and options strings.
+5. LINE BREAKS: where a line ends in the source (lists, tables, multi-line statements, worked steps), keep that line break inside questionText/options/modelAnswer with a newline character. Never join separate source lines into one running line.
 4. If this is one chunk of a larger document, extract/generate EVERY question supported by this chunk. Do not summarize the chunk into only a few questions when it contains many numbered questions.
 
 TOPIC UNDERSTANDING RULE:
@@ -4467,16 +4478,20 @@ function buildMemberEmailHtml(
     .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
     .join('');
   const footer = unsubscribeUrl
-    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">You received this email because you have a TestCraft AI account. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#1d4ed8">Unsubscribe from member update emails</a>. Privacy contact: byabdullahkhan@gmail.com</p>`
+    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">You received this email because you have a TestCraft AI account. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#0e7a5f">Unsubscribe from member update emails</a>. Privacy contact: byabdullahkhan@gmail.com</p>`
     : '';
   return `<!doctype html>
 <html>
-  <body style="margin:0;padding:24px;background:#f6f7fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
-    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">
-      <div style="padding:20px 24px;border-bottom:1px solid #e2e8f0">
-        <img src="https://testcraftai.online/logo-bordered.png" alt="TestCraft AI" width="48" height="48" style="display:block;border-radius:12px">
-        <div style="font-size:20px;font-weight:800;margin-top:10px">TestCraft AI</div>
-        <div style="font-size:12px;color:#64748b">Smart Test Creator &amp; AI Evaluator</div>
+  <body style="margin:0;padding:24px;background:#f4f5f3;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dfe5e0;border-radius:18px;overflow:hidden">
+      <div style="padding:20px 24px;border-bottom:3px solid #0e7a5f;background:#ffffff">
+        <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+          <td style="vertical-align:middle"><img src="https://testcraftai.online/logo-email.png" alt="TestCraft AI" width="52" height="52" style="display:block;border-radius:12px"></td>
+          <td style="vertical-align:middle;padding-left:14px">
+            <div style="font-size:21px;font-weight:800;color:#0a1512;letter-spacing:-.02em">TestCraft <span style="color:#0e7a5f">AI</span></div>
+            <div style="font-size:12px;color:#5b6b62">Tests that write, mark and report themselves</div>
+          </td>
+        </tr></table>
       </div>
       <div style="padding:24px">
         <h1 style="font-size:18px;margin:0 0 14px">${escapeHtml(subject)}</h1>
@@ -4565,16 +4580,20 @@ function buildMarketingEmailHtml(subject: string, bodyText: string, recipient: M
     .map(p => `<p style="margin:0 0 12px;line-height:1.6">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
     .join('');
   const footer = unsubscribeUrl
-    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">Don't want emails like this? <a href="${escapeHtml(unsubscribeUrl)}" style="color:#1d4ed8">Unsubscribe</a>.</p>`
+    ? `<p style="margin:18px 0 0;line-height:1.6;font-size:12px;color:#64748b">Don't want emails like this? <a href="${escapeHtml(unsubscribeUrl)}" style="color:#0e7a5f">Unsubscribe</a>.</p>`
     : '';
   return `<!doctype html>
 <html>
-  <body style="margin:0;padding:24px;background:#f6f7fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
-    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">
-      <div style="padding:20px 24px;border-bottom:1px solid #e2e8f0">
-        <img src="https://testcraftai.online/logo-bordered.png" alt="TestCraft AI" width="48" height="48" style="display:block;border-radius:12px">
-        <div style="font-size:20px;font-weight:800;margin-top:10px">TestCraft AI</div>
-        <div style="font-size:12px;color:#64748b">Smart Test Creator &amp; AI Evaluator</div>
+  <body style="margin:0;padding:24px;background:#f4f5f3;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dfe5e0;border-radius:18px;overflow:hidden">
+      <div style="padding:20px 24px;border-bottom:3px solid #0e7a5f;background:#ffffff">
+        <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+          <td style="vertical-align:middle"><img src="https://testcraftai.online/logo-email.png" alt="TestCraft AI" width="52" height="52" style="display:block;border-radius:12px"></td>
+          <td style="vertical-align:middle;padding-left:14px">
+            <div style="font-size:21px;font-weight:800;color:#0a1512;letter-spacing:-.02em">TestCraft <span style="color:#0e7a5f">AI</span></div>
+            <div style="font-size:12px;color:#5b6b62">Tests that write, mark and report themselves</div>
+          </td>
+        </tr></table>
       </div>
       <div style="padding:24px">
         <h1 style="font-size:18px;margin:0 0 14px">${escapeHtml(subject)}</h1>
@@ -5217,6 +5236,8 @@ app.get('/api/tests', async (req, res) => {
           linkDurationMinutes: test.linkDurationMinutes ?? null,
           expiresAt: test.expiresAt ?? null,
           enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+          showCreatorName: test.showCreatorName !== false,
+          options: testOptionsOf(test),
           questionCount: Array.isArray(test.questions) ? test.questions.length : 0,
           questions: test.questions || [],
           createdAt: test.createdAt,
@@ -5477,6 +5498,9 @@ app.put('/api/tests/:id', async (req, res) => {
   if (body.showCreatorName !== undefined) {
     updated.showCreatorName = Boolean(body.showCreatorName);
   }
+  if (body.options !== undefined) {
+    updated.options = parseTestOptions(body.options);
+  }
   if (body.linkDurationMinutes !== undefined) {
     const mins =
       body.linkDurationMinutes && Number(body.linkDurationMinutes) > 0
@@ -5525,6 +5549,7 @@ app.put('/api/tests/:id', async (req, res) => {
       'expiresAt',
       'enableCompetitiveScoring',
       'showCreatorName',
+      'options',
       'totalMarks',
       'creatorName',
       'creatorUsername',

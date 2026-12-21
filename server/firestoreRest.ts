@@ -542,6 +542,7 @@ export function sanitizeTestDocForRules(test: Test): Record<string, any> {
       lengthType: test.options.lengthType === 'long' ? 'long' : 'quick',
       availability: ['always','scheduled','closed'].includes(test.options.availability || '') ? test.options.availability : 'always',
       closesAt: String(test.options.closesAt || '').slice(0, 64),
+      workspaceName: String(test.options.workspaceName || '').slice(0, 80),
     } : undefined,
   });
 }

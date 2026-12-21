@@ -55,6 +55,7 @@ def main():
         borderless(size).save(out / f"favicon-{size}x{size}.png")
     borderless(180).save(out / "apple-touch-icon.png")
     bordered(512).save(out / "logo-bordered.png")
+    bordered(512).save(out / "logo-email.png")
     borderless(48).save(out / "favicon.ico",
                         sizes=[(16, 16), (32, 32), (48, 48)])
     print(f"logo PNGs written to {out}/")
