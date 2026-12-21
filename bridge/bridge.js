@@ -660,14 +660,8 @@ function tcTestToServer(t) {
    keeping the numeric local id and the loaded attempt log. */
 function tcApplyServerTest(t, st) {
   var fresh = tcTestFromServer(st, t.id);
-  /* Options the server does not store yet stay as the teacher set them
-     on this device instead of resetting on every sync. */
-  var localOpts = t.options || {};
-  ["secure", "instantResult", "oneAttempt", "lengthType", "shuffleQuestions",
-   "rollRequired", "showAnswerKey", "negativeMark", "passMark", "partialRule"]
-    .forEach(function (k) {
-      if (localOpts[k] !== undefined) fresh.options[k] = localOpts[k];
-    });
+  /* Server ab saare options store karta hai — server ki copy hi sach
+     hai, warna dusre device ki tabdeeli kabhi nazar nahi aati thi. */
   var log = t.attemptLog || [];
   Object.keys(fresh).forEach(function (k) { t[k] = fresh[k]; });
   t.attemptLog = log;
@@ -1241,7 +1235,12 @@ function tcRequireTeacher(action) {
 /* POST a new test or PUT an existing one. Resolves true on success. */
 function tcSyncTest(t) {
   if (!tcFbUser) return Promise.resolve(false);
-  if (tcPendingPublishes[t.id]) return tcPendingPublishes[t.id];
+  if (tcPendingPublishes[t.id]) {
+    /* Sync chal raha hai aur nayi edit aa gayi: gum na ho, khatam
+       hotay hi ek aur sync queue kar do. */
+    tcPendingPublishes[t.id].__tcDirty = true;
+    return tcPendingPublishes[t.id];
+  }
   var isNew = !t.serverId;
   var p = tcFetch(isNew ? "/api/tests" : "/api/tests/" + encodeURIComponent(t.serverId), {
     method: isNew ? "POST" : "PUT",
@@ -1268,6 +1267,9 @@ function tcSyncTest(t) {
     return false;
   });
   tcPendingPublishes[t.id] = p;
+  p.then(function () {
+    if (p.__tcDirty) { p.__tcDirty = false; tcSyncTest(t); }
+  });
   return p;
 }
 /* The link modal only opens once the server has the test, so the link
@@ -1900,7 +1902,7 @@ function tcLiveBeacon(path, body) {
   try {
     return navigator.sendBeacon(
       TC_API + "/api/tests/" + encodeURIComponent(id) + path,
-      new Blob([JSON.stringify(body)], { type: "application/json" }));
+      new Blob([JSON.stringify(body)], { type: "text/plain" }));
   } catch (e) { return false; }
 }
 function tcLiveProgressBody() {
@@ -2118,6 +2120,7 @@ function tcRenderLiveMonitor(slug) {
       if (!r.ok || !r.data || !Array.isArray(r.data.participants)) return;
       var box2 = $("detailMonitor");
       if (!box2 || !$("view-testdetail").classList.contains("on")) return;
+      if (currentDetailSlug !== slug) return; /* purane test ka jawab */
       var parts = r.data.participants;
       var active = parts.filter(function (x) { return x.status !== "submitted"; });
       var submitted = parts.filter(function (x) { return x.status === "submitted"; });
@@ -2347,6 +2350,13 @@ submitTest = function (auto) {
               " · marked on submit");
       }
       var linkedT = attempt.slug ? findTest(attempt.slug) : null;
+      if (sub.resultHidden) {
+        ["resReviewTitle", "resReview", "resDownload", "resDownloadWord",
+         "resDownloadPng", "resBars"].forEach(function (id) {
+          var el = $(id);
+          if (el) { el.style.display = "none"; el.innerHTML = ""; }
+        });
+      }
       if (linkedT && optOf(linkedT).showAnswerKey === false) {
         ["resReviewTitle", "resReview", "resDownload", "resDownloadWord",
          "resDownloadPng"].forEach(function (id) {
@@ -2363,10 +2373,14 @@ submitTest = function (auto) {
       return;
     }
     if (r.status === 409) {
+      tcAutoSubmitFailed = true;
+      if (tcLiveTimer) { clearInterval(tcLiveTimer); tcLiveTimer = null; }
       toast("You have already submitted this test — each student can attempt it once");
       return;
     }
     if (r.status === 410) {
+      tcAutoSubmitFailed = true;
+      if (tcLiveTimer) { clearInterval(tcLiveTimer); tcLiveTimer = null; }
       toast("This test has closed and can no longer accept submissions");
       return;
     }

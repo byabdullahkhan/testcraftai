@@ -603,6 +603,14 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json({ limit: '35mb' }));
+// Live beacon text/plain bhejta hai (CORS preflight se bachne ke liye);
+// sirf live raaston par use JSON samajh kar parho.
+app.use('/api/tests/:id/live', express.text({ type: 'text/plain', limit: '1mb' }), (req: any, _res: any, next: any) => {
+  if (typeof req.body === 'string' && req.body.trim()) {
+    try { req.body = JSON.parse(req.body); } catch { req.body = {}; }
+  }
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({

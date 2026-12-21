@@ -168,6 +168,22 @@ export function toValidFirestoreId(raw: string, fallback = 'item'): string {
   return cleaned || fallback;
 }
 
+function shortNameHash(raw: string): string {
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    h1 ^= raw.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return (h1 >>> 0).toString(36);
+}
+
+function studentIdPart(rawKey: string): string {
+  const slug = toValidFirestoreId(rawKey, '');
+  // Urdu-script names slugify to nothing; without the hash every such
+  // student shared one attempt/session ID and blocked each other.
+  return slug.length >= 2 ? slug.slice(0, 55) : `s${shortNameHash(rawKey.trim().toLowerCase())}`;
+}
+
 export function getDeterministicAttemptId(
   testId: string,
   studentName: string,
@@ -175,8 +191,7 @@ export function getDeterministicAttemptId(
 ): string {
   const testPart = toValidFirestoreId(testId, 'test').slice(0, 45);
   const studentKey = rollNo && rollNo.trim() ? rollNo.trim() : studentName.trim();
-  const studentPart = toValidFirestoreId(studentKey, 'student').slice(0, 55);
-  return `att_${testPart}_${studentPart}`;
+  return `att_${testPart}_${studentIdPart(studentKey)}`;
 }
 
 export function makeParticipantSessionId(
@@ -187,8 +202,7 @@ export function makeParticipantSessionId(
   const cleanTest = toValidFirestoreId(testId, 'test').slice(0, 40);
   const rawStudent =
     studentIdentifier && studentIdentifier.trim() ? studentIdentifier.trim() : studentName.trim();
-  const cleanStudent = toValidFirestoreId(rawStudent, 'student').slice(0, 60);
-  return `sess_${cleanTest}_${cleanStudent}`;
+  return `sess_${cleanTest}_${studentIdPart(rawStudent).slice(0, 60)}`;
 }
 
 // ============================================================================
@@ -357,6 +371,7 @@ async function firestoreFetch(
   return fetch(url, {
     ...options,
     headers,
+    signal: options.signal || AbortSignal.timeout(20_000),
   });
 }
 
