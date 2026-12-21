@@ -100,6 +100,25 @@ syncNav = function () {
     ".tc-admin-row .tc-admin-meta{margin-left:auto;text-align:right;flex:none;color:var(--muted);font-weight:800;font-size:13px}" +
     ".tc-admin-badge{display:inline-block;background:var(--ink);color:#fff;border-radius:999px;" +
     "padding:2px 9px;font-size:11px;font-weight:800;letter-spacing:.06em;margin-left:7px;vertical-align:2px}" +
+    ".tc-avatar-wrap{position:relative;flex:none}" +
+    ".tc-avatar-btn{display:grid;place-items:center;width:44px;height:44px;padding:0;" +
+    "border:2px solid var(--line2);border-radius:50%;background:#fff;cursor:pointer}" +
+    ".tc-avatar-btn:hover{border-color:var(--indigo)}" +
+    ".tc-avatar-btn .tc-profile-photo{width:38px;height:38px}" +
+    ".tc-avatar-menu{position:absolute;right:0;top:calc(100% + 10px);width:264px;z-index:120;" +
+    "background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow-lg);" +
+    "padding:8px;display:none}" +
+    ".tc-avatar-menu.open{display:block}" +
+    ".tc-avatar-head{display:flex;align-items:center;gap:11px;padding:10px 12px 12px;" +
+    "border-bottom:1px solid var(--line);margin-bottom:6px}" +
+    ".tc-avatar-head .tc-profile-photo{width:42px;height:42px}" +
+    ".tc-avatar-head b{display:block;color:var(--ink);overflow-wrap:anywhere}" +
+    ".tc-avatar-head small{display:block;color:var(--muted);font-weight:700;overflow-wrap:anywhere}" +
+    ".tc-avatar-item{display:flex;align-items:center;width:100%;text-align:left;background:none;" +
+    "border:0;border-radius:12px;padding:12px;font-weight:800;font-size:14.5px;color:var(--ink);cursor:pointer}" +
+    ".tc-avatar-item:hover{background:var(--tint)}" +
+    ".tc-avatar-sep{border-top:1px solid var(--line);margin:6px 0}" +
+    ".tc-avatar-item.danger{color:#b42318}" +
     "@media(max-width:1180px){.tc-profile-name{display:none}.tc-profile-chip{padding:5px}}" +
     "@media(max-width:700px){.tc-admin-btn{display:none}.tc-admin-grid{grid-template-columns:1fr}" +
     ".tc-admin-row{align-items:flex-start}.tc-admin-row .tc-admin-meta{margin-left:0;text-align:left}}";
@@ -146,26 +165,96 @@ function tcRenderAccountNav() {
   var name = (tcProfile && tcProfile.displayName) || user.name || "Teacher";
   var email = (tcProfile && tcProfile.email) || user.email || "";
   var cta = $("navCta");
-  if (cta && !cta.querySelector(".tc-profile-chip")) {
-    var chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "tc-profile-chip";
-    chip.title = email ? name + " (" + email + ") — signed in" : name + " — signed in";
-    chip.setAttribute("aria-label", "Signed in as " + name + ". Open settings.");
-    chip.appendChild(tcProfilePhotoEl());
-    var nameSpan = document.createElement("span");
-    nameSpan.className = "tc-profile-name";
-    nameSpan.textContent = name;
-    chip.appendChild(nameSpan);
-    chip.addEventListener("click", function () { go("settings"); });
-    cta.insertBefore(chip, cta.firstChild);
-    if (tcIsAdmin) {
-      var adminBtn = document.createElement("button");
-      adminBtn.type = "button";
-      adminBtn.className = "btn ghost nav-extra tc-admin-btn";
-      adminBtn.textContent = "Admin panel";
-      adminBtn.addEventListener("click", function () { tcOpenAdminPanel(); });
-      cta.insertBefore(adminBtn, chip.nextSibling);
+  if (cta) {
+    /* Top-right corner, common sense: "+ New test" with the round
+       Google profile photo beside it — never New test alone.
+       Dashboard/Settings/Sign out leave the bar; they live in the
+       profile menu. */
+    cta.querySelectorAll(".nav-extra").forEach(function (b) { b.remove(); });
+    var oldChip = cta.querySelector(".tc-profile-chip");
+    if (oldChip) oldChip.remove();
+    var oldAdminBtn = cta.querySelector(".tc-admin-btn");
+    if (oldAdminBtn) oldAdminBtn.remove();
+    if (!cta.querySelector(".tc-avatar-wrap")) {
+      var wrap = document.createElement("div");
+      wrap.className = "tc-avatar-wrap";
+      var avatarBtn = document.createElement("button");
+      avatarBtn.type = "button";
+      avatarBtn.className = "tc-avatar-btn";
+      avatarBtn.title = email ? name + " (" + email + ")" : name;
+      avatarBtn.setAttribute("aria-label",
+        "Signed in as " + name + ". Open profile menu.");
+      avatarBtn.setAttribute("aria-haspopup", "menu");
+      avatarBtn.setAttribute("aria-expanded", "false");
+      avatarBtn.appendChild(tcProfilePhotoEl());
+      var menuEl = document.createElement("div");
+      menuEl.className = "tc-avatar-menu";
+      menuEl.setAttribute("role", "menu");
+      var head = document.createElement("div");
+      head.className = "tc-avatar-head";
+      head.appendChild(tcProfilePhotoEl());
+      var headTxt = document.createElement("span");
+      var headName = document.createElement("b");
+      headName.textContent = name;
+      var headEmail = document.createElement("small");
+      headEmail.textContent = email || "Signed in";
+      headTxt.appendChild(headName);
+      headTxt.appendChild(headEmail);
+      head.appendChild(headTxt);
+      menuEl.appendChild(head);
+      var closeMenuEl = function () {
+        menuEl.classList.remove("open");
+        avatarBtn.setAttribute("aria-expanded", "false");
+      };
+      var addItem = function (label, fn, danger) {
+        var item = document.createElement("button");
+        item.type = "button";
+        item.className = "tc-avatar-item" + (danger ? " danger" : "");
+        item.setAttribute("role", "menuitem");
+        item.textContent = label;
+        item.addEventListener("click", function () { closeMenuEl(); fn(); });
+        menuEl.appendChild(item);
+        return item;
+      };
+      addItem("Settings", function () { go("settings"); });
+      addItem("Profile settings", function () {
+        go("settings");
+        setTimeout(function () {
+          var f = $("setName");
+          if (f) { f.scrollIntoView({ block: "center" }); f.focus(); }
+        }, 80);
+      });
+      if (tcIsAdmin)
+        addItem("Admin panel", function () { tcOpenAdminPanel(); });
+      var sep = document.createElement("div");
+      sep.className = "tc-avatar-sep";
+      menuEl.appendChild(sep);
+      addItem("Sign out", function () { signOut(); }, true);
+      avatarBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var open = menuEl.classList.toggle("open");
+        avatarBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      if (!window.__tcAvatarMenuListeners) {
+        window.__tcAvatarMenuListeners = true;
+        document.addEventListener("click", function (e) {
+          var w = document.querySelector(".tc-avatar-wrap");
+          if (w && !w.contains(e.target)) {
+            var m = w.querySelector(".tc-avatar-menu");
+            var b = w.querySelector(".tc-avatar-btn");
+            if (m) m.classList.remove("open");
+            if (b) b.setAttribute("aria-expanded", "false");
+          }
+        });
+        document.addEventListener("keydown", function (e) {
+          if (e.key !== "Escape") return;
+          var m = document.querySelector(".tc-avatar-menu.open");
+          if (m) m.classList.remove("open");
+        });
+      }
+      wrap.appendChild(avatarBtn);
+      wrap.appendChild(menuEl);
+      cta.appendChild(wrap);
     }
   }
   if (menu) {
