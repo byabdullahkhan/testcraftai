@@ -605,7 +605,7 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '35mb' }));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, aiConfigured: Boolean(process.env.GEMINI_API_KEY) });
+  res.json({ ok: true, aiConfigured: false, aiMode: 'teacher-key' });
 });
 
 // Personal connector API (Abdullah only). These routes are additive: existing
@@ -1488,22 +1488,127 @@ app.delete('/api/connector/tests/:id/submissions/:submissionId', async (req, res
   }
 });
 
-// Lazily initialize Gemini SDK only when an API key is configured
-let cachedAi: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI | null {
-  const key = process.env.GEMINI_API_KEY || '';
-  if (!key) return null;
-  if (!cachedAi) {
-    cachedAi = new GoogleGenAI({
-      apiKey: key,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+// Teacher-owned Gemini keys (Abdullah, 21 Dec 2026): the server holds
+// NO Gemini key of its own — Abdullah's key is removed from here for
+// good. Every teacher signs in, pastes their own Gemini API key once,
+// and it is saved on their account (collection teacherAiKeys, Admin
+// SDK only, default-deny in firestore.rules, AES-256-GCM encrypted at
+// rest, never returned to any client — only a masked hint). AI
+// generation, the assistant and theory marking for a teacher's tests
+// all run on that teacher's own key. A teacher with no key saved gets
+// the local Smart Draft / local theory checker + teacher review, so
+// work never stops and nobody else's quota is ever spent.
+const TEACHER_GEMINI_KEY_FORMAT = /^(AIza[0-9A-Za-z_-]{35}|AQ\.[0-9A-Za-z_-]{30,})$/;
+const teacherGeminiKeyCache = new Map<string, { key: string; expiresAt: number }>();
+
+function teacherKeySecret(): Buffer | null {
+  const raw =
+    process.env.TEACHER_AI_KEY_SECRET ||
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+    process.env.FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON ||
+    '';
+  if (!raw.trim()) return null;
+  return crypto
+    .createHash('sha256')
+    .update('testcraft-teacher-gemini-key:' + raw)
+    .digest();
+}
+
+function encryptTeacherGeminiKey(key: string): Record<string, string> | null {
+  const secret = teacherKeySecret();
+  if (!secret) return null;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', secret, iv);
+  const data = Buffer.concat([cipher.update(key, 'utf8'), cipher.final()]);
+  return {
+    v: '1',
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: data.toString('base64'),
+    masked: '••••••••' + key.slice(-4),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function decryptTeacherGeminiKey(doc: any): string {
+  const secret = teacherKeySecret();
+  if (!secret || !doc || doc.v !== '1') return '';
+  try {
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      secret,
+      Buffer.from(String(doc.iv || ''), 'base64')
+    );
+    decipher.setAuthTag(Buffer.from(String(doc.tag || ''), 'base64'));
+    const key = Buffer.concat([
+      decipher.update(Buffer.from(String(doc.data || ''), 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+    return TEACHER_GEMINI_KEY_FORMAT.test(key) ? key : '';
+  } catch {
+    return '';
   }
-  return cachedAi;
+}
+
+async function getTeacherGeminiKey(uid: string | null | undefined): Promise<string> {
+  const cleanUid = String(uid || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanUid || !hasFirebaseAdminCredentials()) return '';
+  const cached = teacherGeminiKeyCache.get(cleanUid);
+  if (cached && cached.expiresAt > Date.now()) return cached.key;
+  try {
+    const snap = await getConnectorFirestoreDb()
+      .collection('teacherAiKeys')
+      .doc(cleanUid)
+      .get();
+    const key = snap.exists ? decryptTeacherGeminiKey(snap.data()) : '';
+    teacherGeminiKeyCache.set(cleanUid, {
+      key,
+      expiresAt: Date.now() + 10 * 60_000,
+    });
+    return key;
+  } catch (err: any) {
+    console.warn('Teacher Gemini key lookup failed:', err?.message || err);
+    return '';
+  }
+}
+
+async function getTeacherGeminiClient(
+  uid: string | null | undefined
+): Promise<GoogleGenAI | null> {
+  const key = await getTeacherGeminiKey(uid);
+  if (!key) return null;
+  return new GoogleGenAI({
+    apiKey: key,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+// Is this key accepted by Google? Only a definite rejection blocks the
+// save; a network hiccup saves the key unverified instead of refusing.
+async function verifyTeacherGeminiKey(
+  key: string
+): Promise<'verified' | 'invalid' | 'unverified'> {
+  try {
+    const resp = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+      {
+        headers: { 'x-goog-api-key': key },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (resp.ok) return 'verified';
+    if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+      return 'invalid';
+    }
+    return 'unverified';
+  } catch {
+    return 'unverified';
+  }
 }
 
 // Ephemeral in-memory SSE state ONLY (persistent state lives strictly in Cloud Firestore)
@@ -1895,6 +2000,58 @@ async function finalizeExpiredSession(
   }
 }
 
+// One in-memory timer per active session, set for its deadline. When
+// it fires the attempt auto-submits from its last saved answers even
+// if the student switched tab, closed the page, or the teacher is not
+// watching the monitor. Lazy finalization on read stays as the
+// backstop for server restarts (timers do not survive a restart, the
+// saved deadlineAt does).
+const deadlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleDeadlineFinalize(test: Test, session: LiveParticipant): void {
+  if (!session?.sessionId || session.status === 'submitted') return;
+  const deadlineMs = attemptDeadlineMs(test, session);
+  if (deadlineMs === null) return;
+  const key = `${test.id}:${session.sessionId}`;
+  if (deadlineTimers.has(key)) return;
+  const waitMs = deadlineMs - Date.now() + 750;
+  if (waitMs > 6 * 60 * 60_000) return; // lazy path covers far deadlines
+  const timer = setTimeout(() => {
+    deadlineTimers.delete(key);
+    const latest =
+      (liveBroadcastCache.get(test.id) || []).find(
+        p => p.sessionId === session.sessionId
+      ) || session;
+    if (latest.status === 'submitted') return;
+    finalizeExpiredSession(test, latest)
+      .then(submission => {
+        if (submission) {
+          liveMonitorCache.delete(test.id);
+          invalidateCachesAfterWrite({
+            testId: test.id,
+            creatorUid: test.creatorUid,
+            liveMonitor: true,
+          });
+          broadcastLiveUpdate(test);
+        }
+      })
+      .catch(err =>
+        console.warn('Deadline timer auto-submit failed:', err?.message || err)
+      );
+  }, Math.max(250, waitMs));
+  timer.unref?.();
+  deadlineTimers.set(key, timer);
+  if (deadlineTimers.size > 5000) {
+    for (const [k, t] of deadlineTimers) {
+      if (k !== key) {
+        clearTimeout(t);
+        deadlineTimers.delete(k);
+        break;
+      }
+    }
+  }
+}
+
 async function finalizeExpiredSessions(
   test: Test,
   sessions: LiveParticipant[]
@@ -1983,7 +2140,8 @@ async function evaluateTheoryWithAI(
   modelAnswer: string,
   studentAnswer: string,
   maxMarks: number,
-  options: TheoryMarkingOptions = {}
+  options: TheoryMarkingOptions = {},
+  teacherUid?: string | null
 ): Promise<{ marks: number; feedback: TheoryFeedback; modelUsed?: string; usedAi?: boolean }> {
   const trimmedAnswer = (studentAnswer || '').trim();
   const markingProfile = inferTheoryMarkingProfile(
@@ -2012,7 +2170,7 @@ async function evaluateTheoryWithAI(
     };
   }
 
-  const aiClient = getGeminiClient();
+  const aiClient = await getTeacherGeminiClient(teacherUid);
   if (aiClient) {
     const prompt = `You are TestCraft AI's senior academic evaluator. Grade like a careful teacher who first understands the topic, then judges the student's meaning.
 
@@ -2228,8 +2386,10 @@ Respond strictly in valid JSON format matching the schema.`;
   };
 }
 
-// Public endpoint for evaluating theory questions via Gemini AI
+// Theory evaluation for a signed-in teacher, on their own Gemini key.
 app.post('/api/evaluate-theory', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
   try {
     const { questionText, modelAnswer, studentAnswer, maxMarks, subject, markingProfile } = req.body || {};
     const result = await evaluateTheoryWithAI(
@@ -2246,7 +2406,8 @@ app.post('/api/evaluate-theory', async (req, res) => {
           markingProfile === 'general'
             ? markingProfile
             : undefined,
-      }
+      },
+      authResult.decoded.uid
     );
     res.json(result);
   } catch (err: any) {
@@ -2264,48 +2425,6 @@ app.post('/api/analyze-student-name', async (req, res) => {
   const heuristic = inferGenderHeuristic(rawName);
   if (heuristic.gender !== 'neutral') {
     return res.json(heuristic);
-  }
-
-  const aiClient = getGeminiClient();
-  if (!aiClient) {
-    return res.json(heuristic);
-  }
-
-  const candidateModels = getLiteCandidateGeminiModels();
-  for (const modelName of candidateModels) {
-    try {
-      const response = await aiClient.models.generateContent({
-        model: modelName,
-        contents: `Classify the typical gender association of this person's first name across any culture (South Asian, Arabic, Western, East Asian, African, etc.): "${rawName}". Return strictly JSON with {"gender":"boy"|"girl"|"neutral"}.`,
-        config: {
-          abortSignal: AbortSignal.timeout(8000),
-          ...(modelName.startsWith('gemini-4')
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {}),
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              gender: {
-                type: Type.STRING,
-                enum: ['boy', 'girl', 'neutral'],
-              },
-            },
-            required: ['gender'],
-          },
-        },
-      });
-      const parsed = JSON.parse(response.text || '{}');
-      const g: StudentGender =
-        parsed.gender === 'boy' || parsed.gender === 'girl' ? parsed.gender : 'neutral';
-      return res.json({
-        gender: g,
-        avatarEmoji: getEmojiForGender(g),
-        modelUsed: modelName,
-      });
-    } catch {
-      // Try next fallback model
-    }
   }
 
   return res.json(heuristic);
@@ -3011,7 +3130,7 @@ app.post('/api/generate-test-from-document', async (req, res) => {
       return res.status(400).json({ error: 'Please upload a document or image to analyze.' });
     }
 
-    const aiClient = getGeminiClient();
+    const aiClient = await getTeacherGeminiClient(authResult.decoded.uid);
 
     const cleanBase64 = dataBase64Raw.includes(',')
       ? dataBase64Raw.slice(dataBase64Raw.indexOf(',') + 1).replace(/\s/g, '')
@@ -4317,7 +4436,7 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, async (req, res) => {
         !hardCasual &&
         (deterministic === 'clarify' || pastedNotes || (deterministic === 'chat' && testishMention));
       if (ambiguous) {
-        const understandClient = getGeminiClient();
+        const understandClient = await getTeacherGeminiClient((req as any).aiChatTeacherUid);
         const understanding = understandClient
           ? await understandAiChatMessage(understandClient, messages, fileName)
           : null;
@@ -4371,7 +4490,7 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, async (req, res) => {
     // ambiguous messages (bare topic / notes / file with no instruction)
     // are answered as chat. They never build a test.
     if (intent === 'chat' || intent === 'clarify') {
-      const chatClient = getGeminiClient();
+      const chatClient = await getTeacherGeminiClient((req as any).aiChatTeacherUid);
       let reply = '';
       if (chatClient) {
         reply = await generateAiChatReply(chatClient, messages, intent, fileName).catch(
@@ -4402,7 +4521,7 @@ app.post('/api/ai-chat/generate', requireAiChatTeacher, async (req, res) => {
 
     // No daily limit and no hard stop when Gemini is missing/exhausted:
     // generation below falls back to a local Smart Draft.
-    const aiClient = getGeminiClient();
+    const aiClient = await getTeacherGeminiClient((req as any).aiChatTeacherUid);
 
     // The interview is complete here: every detail was collected from the
     // teacher. These values are authoritative — no defaults anywhere.
@@ -4752,6 +4871,84 @@ ACCURACY RULES:
 // ------------------------------------
 
 // Sync authenticated Firebase user profile to Firestore /users/{uid}
+// Teacher's own Gemini key, saved on their account. The raw key is
+// never returned: status answers only hasKey + a masked hint.
+app.get('/api/teacher/gemini-key/status', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+  const uid = authResult.decoded.uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const key = await getTeacherGeminiKey(uid);
+  return res.json({
+    hasKey: Boolean(key),
+    masked: key ? '••••••••' + key.slice(-4) : null,
+  });
+});
+
+app.put('/api/teacher/gemini-key', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+  const uid = authResult.decoded.uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const key = String(req.body?.key || '').trim();
+  if (!TEACHER_GEMINI_KEY_FORMAT.test(key)) {
+    return res.status(400).json({
+      error:
+        'That does not look like a Gemini API key. Copy the full key from Google AI Studio and paste it again.',
+    });
+  }
+  if (!hasFirebaseAdminCredentials()) {
+    return res.status(503).json({
+      error: 'Key saving is temporarily unavailable. Please try again in a moment.',
+      code: TEMPORARILY_UNAVAILABLE_CODE,
+    });
+  }
+  const verdict = await verifyTeacherGeminiKey(key);
+  if (verdict === 'invalid') {
+    return res.status(400).json({
+      error:
+        'Google did not accept this key. Create a fresh key in Google AI Studio and paste that one.',
+    });
+  }
+  const encrypted = encryptTeacherGeminiKey(key);
+  if (!encrypted) {
+    return res.status(503).json({
+      error: 'Key saving is temporarily unavailable. Please try again in a moment.',
+      code: TEMPORARILY_UNAVAILABLE_CODE,
+    });
+  }
+  try {
+    await getConnectorFirestoreDb()
+      .collection('teacherAiKeys')
+      .doc(uid)
+      .set(encrypted, { merge: false });
+  } catch (err: any) {
+    return respondWithError(res, err, 'Could not save your key. Please try again.');
+  }
+  teacherGeminiKeyCache.set(uid, { key, expiresAt: Date.now() + 10 * 60_000 });
+  return res.json({
+    saved: true,
+    verified: verdict === 'verified',
+    masked: '••••••••' + key.slice(-4),
+  });
+});
+
+app.delete('/api/teacher/gemini-key', async (req, res) => {
+  const authResult = await requireAuthenticatedUser(req, res);
+  if (!authResult) return;
+  const uid = authResult.decoded.uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  teacherGeminiKeyCache.delete(uid);
+  if (hasFirebaseAdminCredentials()) {
+    try {
+      await getConnectorFirestoreDb()
+        .collection('teacherAiKeys')
+        .doc(uid)
+        .delete();
+    } catch (err: any) {
+      return respondWithError(res, err, 'Could not remove your key. Please try again.');
+    }
+  }
+  return res.json({ removed: true });
+});
+
 app.post('/api/users/sync', async (req, res) => {
   const authResult = await requireAuthenticatedUser(req, res);
   if (!authResult) return;
@@ -6796,6 +6993,9 @@ app.get('/api/tests/:id/live', async (req, res) => {
         }
       }
 
+      firestoreSessions.forEach(session =>
+        scheduleDeadlineFinalize(test, session)
+      );
       const deletedSubmissions = await listSubmissionTombstones(test.id);
       const participants = mergeRankedLiveSnapshot(
         test,
@@ -6990,6 +7190,7 @@ app.post('/api/tests/:id/live/join', async (req, res) => {
   const updated = ranked.find(p => p.sessionId === sessionId) || session;
 
   persistLiveSessionThrottled(test, updated, true);
+  scheduleDeadlineFinalize(test, updated);
   broadcastLiveUpdate(test);
 
   return res.json({
@@ -7155,6 +7356,7 @@ app.post('/api/tests/:id/live/progress', async (req, res) => {
   const updated = ranked.find(p => p.sessionId === sessionId) || session;
 
   persistLiveSessionThrottled(test, updated);
+  scheduleDeadlineFinalize(test, updated);
   broadcastLiveUpdate(test);
 
   return res.json({
@@ -7237,6 +7439,7 @@ app.post('/api/tests/:id/live/tab-switch', async (req, res) => {
 
   upsertEphemeralLiveSession(test, session);
   persistLiveSessionThrottled(test, session, true);
+  scheduleDeadlineFinalize(test, session);
   broadcastLiveUpdate(test);
 
   return res.json({
@@ -7452,7 +7655,8 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
         modelAnswer,
         theoryText,
         question.marks,
-        { subject: test.subject, markingProfile: question.markingProfile }
+        { subject: test.subject, markingProfile: question.markingProfile },
+        test.creatorUid
       );
 
       const underReview = feedback.reviewStatus === 'under_review';
@@ -8145,7 +8349,8 @@ async function regradeSubmissionFromAnswers(
         question.modelAnswer || '',
         theoryText,
         question.marks,
-        { subject: test.subject, markingProfile: question.markingProfile }
+        { subject: test.subject, markingProfile: question.markingProfile },
+        test.creatorUid
       );
       const underReview = feedback.reviewStatus === 'under_review';
       const finalMarks = underReview ? 0 : marks;

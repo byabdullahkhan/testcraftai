@@ -1073,6 +1073,8 @@ signOut = function () {
   var finish = function () {
     tcFbUser = null; tcProfile = null; tcHydratedFor = null;
     tcIsAdmin = false; tcAdminData = null;
+    tcServerHasGeminiKey = null; tcServerGeminiKeyMasked = "";
+    tcKeyPromptCheckedFor = null;
     tcChatHistory = [];
     user = null; signup = false;
     tests = [];
@@ -1186,6 +1188,7 @@ function tcOnAuthUser(fbUser) {
      instantly; sync and hydrate run side by side (hydrate must not
      wait behind sync) so the real numbers land as fast as possible. */
   tcEnterAppAfterAuth();
+  tcMaybePromptGeminiKey(fbUser);
   var tcHydratePromise = tcProcessPendingDeletes().then(function () {
     return tcHydrate();
   });
@@ -1888,16 +1891,44 @@ function tcLivePost(path, body) {
   return tcFetch("/api/tests/" + encodeURIComponent(id) + path,
     { method: "POST", body: body }).catch(function () { return null; });
 }
-function tcLiveProgress() {
-  if (!tcServerAttempt()) return;
-  tcLivePost("/live/progress", {
+/* Tab chhupte hi aakhri progress beacon se bhejo: hidden tab mein
+   aam fetch/interval browser rok deta hai, beacon phir bhi pohonch
+   jata hai — student live monitor se gayab nahi hota. */
+function tcLiveBeacon(path, body) {
+  var id = tcServerAttempt();
+  if (!id || !navigator.sendBeacon) return false;
+  try {
+    return navigator.sendBeacon(
+      TC_API + "/api/tests/" + encodeURIComponent(id) + path,
+      new Blob([JSON.stringify(body)], { type: "application/json" }));
+  } catch (e) { return false; }
+}
+function tcLiveProgressBody() {
+  return {
     studentName: attempt.studentName,
     studentIdentifier: attempt.roll || "",
     answers: tcAnswersForServer(),
     currentQuestionIndex: attempt.i || 0,
     elapsedSeconds: Math.max(0, Math.round(
       (Date.now() - (attempt.startedAt || Date.now())) / 1000))
-  });
+  };
+}
+/* Time khatam ho gaya ho to khud bakhud submit — tab switch karke
+   wapas aane par bhi, heartbeat par bhi. */
+function tcAutoSubmitIfExpired() {
+  if (!attempt || attempt.submitted) return false;
+  var dl = attempt.deadlineAt ||
+    (attempt.closesAt ? new Date(attempt.closesAt).getTime() : null);
+  if (dl && Date.now() >= dl) {
+    submitTest(true);
+    return true;
+  }
+  return false;
+}
+function tcLiveProgress() {
+  if (!tcServerAttempt()) return;
+  if (tcAutoSubmitIfExpired()) return;
+  tcLivePost("/live/progress", tcLiveProgressBody());
 }
 /* Sawal badle ya jawab de to teacher monitor foran update ho,
    8-second heartbeat ka intezaar na kare (debounced, signature
@@ -1988,24 +2019,56 @@ document.addEventListener("visibilitychange", function () {
   if (!document.hidden) {
     /* Tab switch karke wapas aaya: test direct running mile,
        koi overlay, koi message, sawal chhupa nahi (Abdullah,
-       21 Dec 2026). Note sirf teacher ke live monitor mein hai. */
+       21 Dec 2026). Note sirf teacher ke live monitor mein hai.
+       Live mein dobara join bhi ho jata hai taake monitor mein
+       show hota rahe; time khatam ho gaya ho to khud submit. */
     var ov = $("secureOverlay");
     if (ov) ov.hidden = true;
+    if (tcAutoSubmitIfExpired()) return;
+    tcLiveJoin();
     tcLiveLastSig = "";
     tcLiveProgressSoon();
     return;
   }
+  /* Tab chhupa: aakhri progress beacon se server tak pohoncha do,
+     taake jawab mehfooz rahen aur student live mein show hota rahe. */
+  tcLiveBeacon("/live/progress", tcLiveProgressBody());
   if (!attempt.secure) return;
   /* duplicate already counted this switch; tell the server now so
      the teacher's live monitor shows the alert immediately */
   setTimeout(function () {
-    tcLivePost("/live/tab-switch", {
+    var body = {
       studentName: attempt.studentName,
       studentIdentifier: attempt.roll || "",
       tabSwitchCount: attempt.tabSwitches || 1
-    });
+    };
+    if (!tcLiveBeacon("/live/tab-switch", body))
+      tcLivePost("/live/tab-switch", body);
   }, 50);
 });
+window.addEventListener("pagehide", function () {
+  if (!attempt || attempt.submitted) return;
+  tcLiveBeacon("/live/progress", tcLiveProgressBody());
+});
+window.addEventListener("focus", function () {
+  if (!attempt || attempt.submitted) return;
+  if (tcAutoSubmitIfExpired()) return;
+  tcLiveProgressSoon();
+});
+window.addEventListener("online", function () {
+  if (!attempt || attempt.submitted) return;
+  tcLiveJoin();
+});
+
+var tcResumeAttempt = resumeAttempt;
+resumeAttempt = function () {
+  tcResumeAttempt();
+  if (attempt && !attempt.submitted) {
+    if (tcAutoSubmitIfExpired()) return;
+    tcLiveJoin();
+  }
+};
+
 /* The duplicate's 2-second local monitor must not overwrite the
    server live monitor for a published test. */
 var tcRefreshMonitors = refreshMonitors;
@@ -2089,6 +2152,8 @@ function tcRenderLiveMonitor(slug) {
             Math.round(x.accuracyPercentage) + '%</b>' +
             "<span>score so far</span></div>"
           : "";
+        var awayMs = Date.now() - Date.parse(x.lastUpdatedAt || "");
+        var away = isFinite(awayMs) && awayMs > 45000;
         return '<div class="tc-mon-row">' +
           '<span class="tc-mon-av">' + avatarImg(x.studentName) + "</span>" +
           '<div class="tc-mon-main"><div class="tc-mon-name">' +
@@ -2096,7 +2161,10 @@ function tcRenderLiveMonitor(slug) {
           (x.studentIdentifier
             ? '<span style="color:var(--muted);font-weight:600">(' +
               esc(x.studentIdentifier) + ")</span>" : "") +
-          '<span class="tc-mon-live">● Attempting now</span></div>' +
+          '<span class="tc-mon-live"' +
+          (away ? ' style="color:#b45309"' : "") + ">● " +
+          (away ? "In test — away / tab switched" : "Attempting now") +
+          "</span></div>" +
           '<div class="tc-mon-detail">' + detail + "</div>" +
           '<div class="tc-mon-bar"><i style="width:' + pct + '%"></i></div>' +
           "</div>" + score + "</div>";
@@ -2283,6 +2351,137 @@ submitTest = function (auto) {
   });
 };
 
+/* ---------- teacher ki apni Gemini key, account par save ----------
+   Abdullah (21 Dec 2026): server par meri key nahi rahegi. Har
+   teacher sign in ke baad apni Gemini key lagaye; key us ke account
+   par save ho jati hai, saare tests mein usi ki key lagti hai
+   (generation, assistant, theory marking). Key save ho to box
+   dobara nahi mangta. Browser wali local copy bhi rehti hai taake
+   direct-Google wale raaste chalte rahen. */
+var tcServerHasGeminiKey = null; /* null = abhi check nahi hua */
+var tcServerGeminiKeyMasked = "";
+var tcKeyPromptCheckedFor = null;
+function tcMaybePromptGeminiKey(fbUser) {
+  if (!fbUser || tcHasStudentLink()) return;
+  if (tcKeyPromptCheckedFor === fbUser.uid) return;
+  tcKeyPromptCheckedFor = fbUser.uid;
+  tcFetch("/api/teacher/gemini-key/status").then(function (r) {
+    if (!tcFbUser || tcFbUser.uid !== fbUser.uid) return;
+    if (!r.ok || !r.data) return;
+    tcServerHasGeminiKey = !!r.data.hasKey;
+    tcServerGeminiKeyMasked = r.data.masked || "";
+    renderAiStatus();
+    if (!tcServerHasGeminiKey) {
+      /* Sign in ke baad foran box khule: apni API key daalo. */
+      setTimeout(function () {
+        if (tcFbUser && tcFbUser.uid === fbUser.uid &&
+            !tcHasStudentLink() && $("apiKeyModal").hidden)
+          openApiKeyModal("signin");
+      }, 700);
+    }
+  }).catch(function () {});
+}
+var tcOpenApiKeyModal = openApiKeyModal;
+openApiKeyModal = function (reason, retry) {
+  tcOpenApiKeyModal(reason, retry);
+  var title = $("apiKeyTitle"), hint = $("apiKeyHint");
+  if (reason === "signin" && !ownGeminiKey()) {
+    title.textContent = "Add your Gemini API key";
+    hint.textContent =
+      "AI on TestCraft runs on your own Gemini key — test generation, " +
+      "the assistant and theory marking for your tests. Paste your key " +
+      "once; it is saved on your account and used for all your tests. " +
+      "Manual questions and Smart Draft work without a key.";
+  }
+  var privacy = document.querySelector("#apiKeyModal .api-privacy");
+  if (privacy)
+    privacy.innerHTML =
+      "<b>Your key stays yours.</b> It is saved encrypted on your " +
+      "TestCraft account, shown masked, and used only for your tests. " +
+      "Replace or remove it anytime in Settings.";
+  var current = $("apiKeyCurrent");
+  if (current && tcServerHasGeminiKey && !ownGeminiKey()) {
+    current.hidden = false;
+    current.innerHTML = "<b>Saved on your account</b><span>" +
+      esc(tcServerGeminiKeyMasked || "••••••••") +
+      " · paste a new key below to replace it</span>";
+    $("apiKeyLabel").textContent = "New Gemini API key";
+    $("apiKeyAttachBtn").textContent = "Replace key";
+    $("apiKeyRemoveBtn").hidden = false;
+  }
+};
+var tcAttachGeminiKey = attachGeminiKey;
+attachGeminiKey = function () {
+  var input = $("apiKeyInput"), key = input.value.trim();
+  if (!tcFbUser || !validGeminiKeyFormat(key)) {
+    tcAttachGeminiKey();
+    return;
+  }
+  var btn = $("apiKeyAttachBtn");
+  btn.disabled = true;
+  btn.textContent = "Saving…";
+  tcFetch("/api/teacher/gemini-key", { method: "PUT", body: { key: key } })
+    .then(function (r) {
+      btn.disabled = false;
+      if (r.ok && r.data && r.data.saved) {
+        aiStoreSet("gemini-key", key);
+        tcServerHasGeminiKey = true;
+        tcServerGeminiKeyMasked = r.data.masked || maskedGeminiKey(key);
+        input.value = "";
+        renderAiStatus();
+        closeApiKeyModal();
+        toast("Your Gemini key is saved on your account — AI for all your tests now runs on your key");
+        if (pendingAiRetry) executePendingAiRetry();
+        return;
+      }
+      btn.textContent = tcServerHasGeminiKey ? "Replace key" : "Attach key";
+      showApiKeyError(
+        (r.status === 400 && r.data && r.data.error) ||
+        "Could not save your key. Check the key and try again.");
+    })
+    .catch(function () {
+      btn.disabled = false;
+      btn.textContent = tcServerHasGeminiKey ? "Replace key" : "Attach key";
+      showApiKeyError("Could not reach the server — your key was not saved. Try again in a moment.");
+    });
+};
+var tcRemoveGeminiKey = removeGeminiKey;
+removeGeminiKey = function (btn) {
+  if (!tcFbUser || (!ownGeminiKey() && !tcServerHasGeminiKey)) {
+    tcRemoveGeminiKey(btn);
+    return;
+  }
+  if (btn && btn.dataset.armed !== "1") {
+    btn.dataset.armed = "1";
+    btn.textContent = "Tap again to remove";
+    toast("Remove your Gemini key from your account? Tap again to confirm");
+    setTimeout(function () {
+      if (btn.isConnected) {
+        btn.dataset.armed = "";
+        btn.textContent = "Remove key";
+      }
+    }, 4000);
+    return;
+  }
+  tcFetch("/api/teacher/gemini-key", { method: "DELETE" })
+    .then(function (r) {
+      if (!r.ok) {
+        toast("Could not remove your key — try again in a moment");
+        return;
+      }
+      aiStoreRemove("gemini-key");
+      tcServerHasGeminiKey = false;
+      tcServerGeminiKeyMasked = "";
+      pendingAiRetry = null;
+      renderAiStatus();
+      if (!$("apiKeyModal").hidden) closeApiKeyModal();
+      toast("Gemini key removed from your account — manual questions and Smart Draft still work");
+    })
+    .catch(function () {
+      toast("Could not remove your key — try again in a moment");
+    });
+};
+
 /* ---------- AI: backend chat when signed in, Smart Draft/local
    fallback hamesha ready (quota system khatam — Abdullah,
    21 Dec 2026: teacher ka kaam kabhi na ruke, limit wali likhai
@@ -2302,29 +2501,33 @@ renderAiStatus = function () {
          ka poora renderAiStatus Builder/Assistant banner ko bhi
          key-pitch se overwrite kar deta tha. */
       var key = ownGeminiKey();
-      el.classList.toggle("own", !!key); el.classList.remove("empty");
-      if (key) {
+      var hasKey = !!key || tcServerHasGeminiKey === true;
+      el.classList.toggle("own", hasKey); el.classList.remove("empty");
+      if (hasKey) {
         var check = (typeof aiKeyCheckState !== "undefined" &&
           aiKeyCheckState[aiPersonId()]) || "";
+        var masked = key ? maskedGeminiKey(key) : tcServerGeminiKeyMasked;
         var note = check === "verified"
-          ? "Verified with Google · real AI ready · Key " + maskedGeminiKey(key)
+          ? "Verified with Google · saved on your account · Key " + masked
           : check === "invalid"
-            ? "Google did not accept this key · replace it, or use TestCraft AI · Key " + maskedGeminiKey(key)
+            ? "Google did not accept this key · replace it · Key " + masked
             : check === "quota"
-              ? "Your key is busy just now · TestCraft AI still works on your account · Key " + maskedGeminiKey(key)
-              : "Real AI ready · Key " + maskedGeminiKey(key);
+              ? "Your key is busy just now · Key " + masked
+              : "Saved on your account · AI for all your tests runs on this key · Key " + masked;
         el.innerHTML = aiKeyIcon() +
           '<div class="ai-status-main"><b>Using your own key</b><span>' +
           esc(note) + '</span></div><div class="ai-status-actions">' +
           '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="replace">Replace key</button>' +
-          '<button type="button" class="btn" data-act="checkGeminiKey">Check key</button>' +
+          (key ? '<button type="button" class="btn" data-act="checkGeminiKey">Check key</button>' : "") +
           '<button type="button" class="btn ghost" data-act="removeGeminiKey">Remove key</button></div>';
         return;
       }
       el.classList.remove("own");
       el.innerHTML = aiKeyIcon() +
-        '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
-        (tcFbUser ? "Real AI on your account, whenever you need it" : "Sign in to use TestCraft AI on your account") +
+        '<div class="ai-status-main"><b>Your Gemini key</b><span>' +
+        (tcFbUser
+          ? "Add your own Gemini API key — AI generation, the assistant and theory marking for your tests run on your key"
+          : "Sign in, then add your own Gemini API key") +
         ". Manual questions are always free.</span></div>" +
         '<div class="ai-status-actions">' +
         '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button></div>';
@@ -2333,9 +2536,11 @@ renderAiStatus = function () {
     el.classList.remove("own"); el.classList.remove("empty");
     el.innerHTML = aiKeyIcon() +
       '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
-      (tcFbUser || ownGeminiKey()
-        ? "Real AI on your account, whenever you need it. Manual questions are always free."
-        : "Sign in to use TestCraft AI on your account. Manual questions are always free.") +
+      (ownGeminiKey() || tcServerHasGeminiKey
+        ? "AI runs on your own Gemini key, saved on your account. Manual questions are always free."
+        : tcFbUser
+          ? "Add your Gemini API key in Settings — AI runs on your own key. Manual questions are always free."
+          : "Sign in and add your Gemini API key — AI runs on your own key. Manual questions are always free.") +
       "</span></div>";
   });
 };

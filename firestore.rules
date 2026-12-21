@@ -297,6 +297,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Teachers' own Gemini keys: server (Admin SDK) only, never clients
+    match /teacherAiKeys/{teacherId} {
+      allow read, write: if false;
+    }
+
     // Collection: /users/{userId} (PII strictly isolated to profile owner or super-admin)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());

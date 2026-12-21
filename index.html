@@ -1739,7 +1739,7 @@ html{scroll-padding-bottom:130px}
         <div>
           <span class="eyebrow" style="color:var(--indigo)">Assistant</span>
           <h2 style="margin-top:16px">Ask for a test in plain words</h2>
-          <p class="lead2">The assistant sits inside your dashboard and asks step by step before drafting — title, topic, count, type, difficulty, marks and timing. TestCraft AI answers on your account.</p>
+          <p class="lead2">The assistant sits inside your dashboard and asks step by step before drafting — title, topic, count, type, difficulty, marks and timing. AI answers run on your own Gemini key, saved on your account.</p>
           <div class="assist-points">
             <div><span class="tick-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12.5l5 5L20 6.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>“Make a 30-MCQ test on cell structure”</b> — paper drafted with the answer key set, ready to publish.</p></div>
             <div><span class="tick-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12.5l5 5L20 6.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>“Where is my class weak?”</b> — the topic-wise report, read back to you in plain words.</p></div>
@@ -1775,7 +1775,7 @@ html{scroll-padding-bottom:130px}
           <p class="price">Rs 0</p>
           <p class="for">For your own classes. No card required.</p>
           <ul>
-            <li><b>TestCraft AI included</b> — real AI drafting in Builder and Assistant on your account</li>
+            <li><b>AI drafting on your own Gemini key</b> — Builder, Assistant and theory marking run on the key you save on your account</li>
             <li>Manual questions always free — write your own anytime</li>
             <li>Builder — MCQs, true/false and theory, from a topic, notes, PDF, Word or image</li>
             <li>Answer key and theory model answers set for you</li>
@@ -1813,8 +1813,8 @@ html{scroll-padding-bottom:130px}
       <div class="sec-head"><h2>Common questions</h2></div>
       <div class="faq-list">
         <details><summary>Do students need an account or an app?</summary><p>No. Students open the link your teacher shares in any phone browser, attempt the test, and see their result. Nothing to install, no sign-up. Their result reaches your dashboard as soon as they submit.</p></details>
-        <details><summary>How does the Builder work?</summary><p>Describe the topic, paste notes, or upload a PDF, Word document or image. Choose MCQs only, true/false only, theory only, or a mixed paper, and choose extract-existing-exam, generate-from-material, or auto-detect. TestCraft AI builds questions from your material on your account. Edit anything before publishing.</p></details>
-        <details><summary>Is the AI real?</summary><p>Yes — signed-in teachers get real AI generation on their TestCraft account. Writing questions manually is always free.</p></details>
+        <details><summary>How does the Builder work?</summary><p>Describe the topic, paste notes, or upload a PDF, Word document or image. Choose MCQs only, true/false only, theory only, or a mixed paper, and choose extract-existing-exam, generate-from-material, or auto-detect. AI builds questions from your material on your own Gemini key. Edit anything before publishing.</p></details>
+        <details><summary>Is the AI real?</summary><p>Yes — add your own free Gemini API key after sign-in and real AI generation, the assistant and theory marking run on your key, saved on your account. Smart Draft templates and manual questions work without a key, always free.</p></details>
         <details><summary>Are theory answers marked too?</summary><p>MCQs and true/false are marked on submit. Written theory answers are checked against the model answer and returned with feedback on strengths and missing points. Review is recommended before finalising high-stakes marks.</p></details>
         <details><summary>How does secure mode help with cheating?</summary><p>Secure mode helps reduce cheating: shuffled questions and options, copy/paste/print restrictions, a tab-switch overlay, and one attempt per name and roll number. Its limits are real — a student can change name, roll number or device, or use a second phone — so invigilation still matters for high-stakes papers.</p></details>
         <details><summary>What does it cost to start?</summary><p>Nothing. The Teacher plan is free and covers the builder, sharing, auto marking and reports for your own classes, with no card required. Academies get a custom plan, agreed in writing.</p></details>
@@ -1946,7 +1946,7 @@ html{scroll-padding-bottom:130px}
     <div class="app">
       <div class="appnav" data-appnav></div>
       <div class="app-head">
-        <div><h2>Build a test</h2><p>Let TestCraft AI draft it, or write questions yourself. Edit anything before you publish.</p></div>
+        <div><h2>Build a test</h2><p>Let AI draft it on your Gemini key, or write questions yourself. Edit anything before you publish.</p></div>
       </div>
 
       <div class="panel">
@@ -2034,7 +2034,7 @@ html{scroll-padding-bottom:130px}
 
       <div class="panel">
         <h3><span class="step-chip">3</span> Question Builder</h3>
-        <p class="hint">Topic, notes or a document in — questions out, with the answer key and model answers set. TestCraft AI generates on your account.</p>
+        <p class="hint">Topic, notes or a document in — questions out, with the answer key and model answers set. AI generates on your own Gemini key.</p>
         <div class="ai-status" data-ai-status="builder" aria-live="polite"></div>
         <label class="f" for="bPrompt">Topic</label>
         <input type="text" id="bPrompt" placeholder="e.g. Cell structure — organelles and functions">
@@ -2064,7 +2064,7 @@ html{scroll-padding-bottom:130px}
           <button type="button" data-gen-lang="Urdu" aria-pressed="false" data-act="setGenLang" data-arg="Urdu">Urdu</button>
           <button type="button" data-gen-lang="Roman Urdu" aria-pressed="false" data-act="setGenLang" data-arg="Roman Urdu">Roman Urdu</button>
         </div>
-        <p class="hint" style="margin-top:8px">Urdu and Roman Urdu generation runs with TestCraft AI on your account.</p>
+        <p class="hint" style="margin-top:8px">Urdu and Roman Urdu generation runs on your Gemini key.</p>
         <div class="preset-row">
           <button type="button" class="btn" data-act="applyPreset" data-arg="mcq">Quick preset: All MCQ</button>
           <button type="button" class="btn" data-act="applyPreset" data-arg="mixed">Quick preset: Mixed paper</button>
@@ -2318,7 +2318,7 @@ html{scroll-padding-bottom:130px}
     <div class="app">
       <div class="appnav" data-appnav></div>
       <div class="app-head">
-        <div><h2>Assistant</h2><p>Ask in plain words — it interviews you step by step, then drafts with TestCraft AI.</p></div>
+        <div><h2>Assistant</h2><p>Ask in plain words — it interviews you step by step, then drafts on your Gemini key.</p></div>
         <div class="sp"></div>
         <button class="btn" data-act="newChat">+ New chat</button>
       </div>
@@ -2344,7 +2344,7 @@ html{scroll-padding-bottom:130px}
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
           </form>
-          <p class="chat-note">Replies use TestCraft AI on your account. Always glance over questions before students attempt them.</p>
+          <p class="chat-note">Replies use your Gemini key. Always glance over questions before students attempt them.</p>
         </div>
       </div>
     </div>
@@ -2430,7 +2430,7 @@ html{scroll-padding-bottom:130px}
       </div>
       <div class="panel">
         <h3>My Gemini API key</h3>
-        <p class="hint">TestCraft AI works on your account whenever you need it. You can also attach your own free Gemini API key in Settings.</p>
+        <p class="hint">AI runs on your own free Gemini API key, saved on your account. Smart Draft templates work without a key.</p>
         <div class="ai-status" data-ai-status="settings" aria-live="polite"></div>
         <p class="hint" style="margin-top:14px">Your key is kept only in this browser, shown masked, and sent directly to Google Gemini when AI runs. Replace or remove it anytime.</p>
       </div>
@@ -2490,12 +2490,12 @@ html{scroll-padding-bottom:130px}
           </ol>
         </div>
         <div class="help-card">
-          <h3>TestCraft AI</h3>
+          <h3>AI on your own Gemini key</h3>
           <ol>
-            <li><b>TestCraft AI</b> generates real questions on your account, whenever you need them.</li>
-            <li>Apni key lagani ho to <b>Settings → My Gemini API key</b> se laga sakte hain — zaroori nahi hai.</li>
+            <li><b>AI generation</b> runs on your own free Gemini API key — add it after sign-in and it is saved on your account for all your tests.</li>
+            <li>Key badalni ya hatani ho to <b>Settings → My Gemini API key</b> se kar sakte hain.</li>
             <li>Get a free key from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--indigo);font-weight:800">Google AI Studio</a>, paste it in, and press <b>Attach key</b>.</li>
-            <li>TestCraft AI account par chalta hai; apni key ho ya na ho, kaam nahi rukta. Key kabhi bhi Settings se badal ya hata sakte hain.</li>
+            <li>Key account par save rehti hai aur saare tests mein lagti hai. Key kabhi bhi Settings se badal ya hata sakte hain.</li>
             <li>Manual questions, publishing and marking are always free.</li>
           </ol>
         </div>
@@ -2627,14 +2627,14 @@ html{scroll-padding-bottom:130px}
     <button type="button" class="modal-close" data-act="closeApiKeyModal" aria-label="Close Gemini API key options">×</button>
     <span class="chip c" id="apiKeyChip">MY GEMINI API KEY</span>
     <h2 id="apiKeyTitle">Add your Gemini API key to continue</h2>
-    <p class="hint" id="apiKeyHint">TestCraft AI works on your account whenever you need it. Apni key lagani ho to yahan laga sakte hain — zaroori nahi hai.</p>
+    <p class="hint" id="apiKeyHint">AI runs on your own Gemini key. Paste it once — it is saved on your account and used for all your tests.</p>
 
     <div class="api-current" id="apiKeyCurrent" hidden></div>
 
     <ol class="api-steps">
       <li>Open <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio — Get API key</a> and sign in with Google.</li>
       <li>Press <b>Create API key</b>, then copy the key Google gives you.</li>
-      <li>Paste it below and press <b id="apiKeyStepAction">Attach key</b>. TestCraft AI account par chalta rehta hai; Smart Draft bhi hamesha ready hai.</li>
+      <li>Paste it below and press <b id="apiKeyStepAction">Attach key</b>. It is saved on your account; AI for all your tests then runs on your key.</li>
     </ol>
 
     <label class="f" for="apiKeyInput" id="apiKeyLabel">Your Gemini API key</label>
@@ -2650,7 +2650,7 @@ html{scroll-padding-bottom:130px}
       <button type="button" class="btn" id="apiKeyCheckBtn" data-act="checkGeminiKey" hidden>Check key</button>
       <button type="button" class="btn" id="apiKeyRemoveBtn" data-act="removeGeminiKey" hidden>Remove key</button>
     </div>
-    <p class="hint" style="margin-top:14px">No key needed — TestCraft AI works on your account, and Smart Draft and manual questions always work.</p>
+    <p class="hint" style="margin-top:14px">No key yet? Smart Draft templates and manual questions still work, always free.</p>
   </div>
 </div>
 
@@ -5142,7 +5142,7 @@ function generate(){
   btn.disabled=true;
   btn.textContent=aiMode==="own"?"Writing with TestCraft AI…":"Smart Draft is building…";
   $("genNote").textContent=(aiMode==="own"
-    ?"Using TestCraft AI on your account. "
+    ?Using your Gemini key, saved on your account. "
     :"Using TestCraft AI. ")+
     (genType==="mixed"
       ?"Balancing MCQs, true/false and theory, with the answer key and model answers…"
@@ -6890,7 +6890,7 @@ ACTIONS.setManualPartial=function(el){manualPartialRule=el.getAttribute("data-ar
 ACTIONS.setGenLang=function(el){genLanguage=el.getAttribute("data-arg");
   syncBuilderOptionsUI();saveState();
   if(genLanguage!=="English"&&!ownGeminiKey())
-    toast(genLanguage+" generation runs with TestCraft AI on your account")};
+    toast(genLanguage+" generation needs your Gemini key — add it in Settings")};
 ACTIONS.applyPreset=function(el){
   var kind=el.getAttribute("data-arg");
   if(kind==="mcq"){setGenType("mcq");$("bCount").value=20;$("bGenMode").value="generate"}
@@ -6961,7 +6961,7 @@ renderAiStatus=function(){
     }else{
       el.innerHTML=aiKeyIcon()+'<div class="ai-status-main"><b>Smart Draft (offline)</b><span>'+
         'Template drafting from your topic and notes — check every question. '+
-        'Sign in to use TestCraft AI on your account.</span></div>'+
+        'Add your Gemini key in Settings for real AI questions.</span></div>'+
         '<div class="ai-status-actions">'+actions+'</div>';
     }
   });
@@ -7169,7 +7169,7 @@ generate=function(){
                .replace("This did not use your AI limit.","");
       if(genLanguage!=="English"&&!ownGeminiKey()&&draft.length)
         note+=" Language: Smart Draft kept the language of your notes; "+genLanguage+
-              " generation runs with TestCraft AI on your account.";
+              " generation needs your Gemini key — add it in Settings.";
       $("genNote").textContent=note;
       var cov=coverageFromNotes(notes,draft);
       var box=$("coverageNote");
@@ -9453,6 +9453,8 @@ signOut = function () {
   var finish = function () {
     tcFbUser = null; tcProfile = null; tcHydratedFor = null;
     tcIsAdmin = false; tcAdminData = null;
+    tcServerHasGeminiKey = null; tcServerGeminiKeyMasked = "";
+    tcKeyPromptCheckedFor = null;
     tcChatHistory = [];
     user = null; signup = false;
     tests = [];
@@ -9566,6 +9568,7 @@ function tcOnAuthUser(fbUser) {
      instantly; sync and hydrate run side by side (hydrate must not
      wait behind sync) so the real numbers land as fast as possible. */
   tcEnterAppAfterAuth();
+  tcMaybePromptGeminiKey(fbUser);
   var tcHydratePromise = tcProcessPendingDeletes().then(function () {
     return tcHydrate();
   });
@@ -10268,16 +10271,44 @@ function tcLivePost(path, body) {
   return tcFetch("/api/tests/" + encodeURIComponent(id) + path,
     { method: "POST", body: body }).catch(function () { return null; });
 }
-function tcLiveProgress() {
-  if (!tcServerAttempt()) return;
-  tcLivePost("/live/progress", {
+/* Tab chhupte hi aakhri progress beacon se bhejo: hidden tab mein
+   aam fetch/interval browser rok deta hai, beacon phir bhi pohonch
+   jata hai — student live monitor se gayab nahi hota. */
+function tcLiveBeacon(path, body) {
+  var id = tcServerAttempt();
+  if (!id || !navigator.sendBeacon) return false;
+  try {
+    return navigator.sendBeacon(
+      TC_API + "/api/tests/" + encodeURIComponent(id) + path,
+      new Blob([JSON.stringify(body)], { type: "application/json" }));
+  } catch (e) { return false; }
+}
+function tcLiveProgressBody() {
+  return {
     studentName: attempt.studentName,
     studentIdentifier: attempt.roll || "",
     answers: tcAnswersForServer(),
     currentQuestionIndex: attempt.i || 0,
     elapsedSeconds: Math.max(0, Math.round(
       (Date.now() - (attempt.startedAt || Date.now())) / 1000))
-  });
+  };
+}
+/* Time khatam ho gaya ho to khud bakhud submit — tab switch karke
+   wapas aane par bhi, heartbeat par bhi. */
+function tcAutoSubmitIfExpired() {
+  if (!attempt || attempt.submitted) return false;
+  var dl = attempt.deadlineAt ||
+    (attempt.closesAt ? new Date(attempt.closesAt).getTime() : null);
+  if (dl && Date.now() >= dl) {
+    submitTest(true);
+    return true;
+  }
+  return false;
+}
+function tcLiveProgress() {
+  if (!tcServerAttempt()) return;
+  if (tcAutoSubmitIfExpired()) return;
+  tcLivePost("/live/progress", tcLiveProgressBody());
 }
 /* Sawal badle ya jawab de to teacher monitor foran update ho,
    8-second heartbeat ka intezaar na kare (debounced, signature
@@ -10368,24 +10399,56 @@ document.addEventListener("visibilitychange", function () {
   if (!document.hidden) {
     /* Tab switch karke wapas aaya: test direct running mile,
        koi overlay, koi message, sawal chhupa nahi (Abdullah,
-       21 Dec 2026). Note sirf teacher ke live monitor mein hai. */
+       21 Dec 2026). Note sirf teacher ke live monitor mein hai.
+       Live mein dobara join bhi ho jata hai taake monitor mein
+       show hota rahe; time khatam ho gaya ho to khud submit. */
     var ov = $("secureOverlay");
     if (ov) ov.hidden = true;
+    if (tcAutoSubmitIfExpired()) return;
+    tcLiveJoin();
     tcLiveLastSig = "";
     tcLiveProgressSoon();
     return;
   }
+  /* Tab chhupa: aakhri progress beacon se server tak pohoncha do,
+     taake jawab mehfooz rahen aur student live mein show hota rahe. */
+  tcLiveBeacon("/live/progress", tcLiveProgressBody());
   if (!attempt.secure) return;
   /* duplicate already counted this switch; tell the server now so
      the teacher's live monitor shows the alert immediately */
   setTimeout(function () {
-    tcLivePost("/live/tab-switch", {
+    var body = {
       studentName: attempt.studentName,
       studentIdentifier: attempt.roll || "",
       tabSwitchCount: attempt.tabSwitches || 1
-    });
+    };
+    if (!tcLiveBeacon("/live/tab-switch", body))
+      tcLivePost("/live/tab-switch", body);
   }, 50);
 });
+window.addEventListener("pagehide", function () {
+  if (!attempt || attempt.submitted) return;
+  tcLiveBeacon("/live/progress", tcLiveProgressBody());
+});
+window.addEventListener("focus", function () {
+  if (!attempt || attempt.submitted) return;
+  if (tcAutoSubmitIfExpired()) return;
+  tcLiveProgressSoon();
+});
+window.addEventListener("online", function () {
+  if (!attempt || attempt.submitted) return;
+  tcLiveJoin();
+});
+
+var tcResumeAttempt = resumeAttempt;
+resumeAttempt = function () {
+  tcResumeAttempt();
+  if (attempt && !attempt.submitted) {
+    if (tcAutoSubmitIfExpired()) return;
+    tcLiveJoin();
+  }
+};
+
 /* The duplicate's 2-second local monitor must not overwrite the
    server live monitor for a published test. */
 var tcRefreshMonitors = refreshMonitors;
@@ -10469,6 +10532,8 @@ function tcRenderLiveMonitor(slug) {
             Math.round(x.accuracyPercentage) + '%</b>' +
             "<span>score so far</span></div>"
           : "";
+        var awayMs = Date.now() - Date.parse(x.lastUpdatedAt || "");
+        var away = isFinite(awayMs) && awayMs > 45000;
         return '<div class="tc-mon-row">' +
           '<span class="tc-mon-av">' + avatarImg(x.studentName) + "</span>" +
           '<div class="tc-mon-main"><div class="tc-mon-name">' +
@@ -10476,7 +10541,10 @@ function tcRenderLiveMonitor(slug) {
           (x.studentIdentifier
             ? '<span style="color:var(--muted);font-weight:600">(' +
               esc(x.studentIdentifier) + ")</span>" : "") +
-          '<span class="tc-mon-live">● Attempting now</span></div>' +
+          '<span class="tc-mon-live"' +
+          (away ? ' style="color:#b45309"' : "") + ">● " +
+          (away ? "In test — away / tab switched" : "Attempting now") +
+          "</span></div>" +
           '<div class="tc-mon-detail">' + detail + "</div>" +
           '<div class="tc-mon-bar"><i style="width:' + pct + '%"></i></div>' +
           "</div>" + score + "</div>";
@@ -10663,6 +10731,137 @@ submitTest = function (auto) {
   });
 };
 
+/* ---------- teacher ki apni Gemini key, account par save ----------
+   Abdullah (21 Dec 2026): server par meri key nahi rahegi. Har
+   teacher sign in ke baad apni Gemini key lagaye; key us ke account
+   par save ho jati hai, saare tests mein usi ki key lagti hai
+   (generation, assistant, theory marking). Key save ho to box
+   dobara nahi mangta. Browser wali local copy bhi rehti hai taake
+   direct-Google wale raaste chalte rahen. */
+var tcServerHasGeminiKey = null; /* null = abhi check nahi hua */
+var tcServerGeminiKeyMasked = "";
+var tcKeyPromptCheckedFor = null;
+function tcMaybePromptGeminiKey(fbUser) {
+  if (!fbUser || tcHasStudentLink()) return;
+  if (tcKeyPromptCheckedFor === fbUser.uid) return;
+  tcKeyPromptCheckedFor = fbUser.uid;
+  tcFetch("/api/teacher/gemini-key/status").then(function (r) {
+    if (!tcFbUser || tcFbUser.uid !== fbUser.uid) return;
+    if (!r.ok || !r.data) return;
+    tcServerHasGeminiKey = !!r.data.hasKey;
+    tcServerGeminiKeyMasked = r.data.masked || "";
+    renderAiStatus();
+    if (!tcServerHasGeminiKey) {
+      /* Sign in ke baad foran box khule: apni API key daalo. */
+      setTimeout(function () {
+        if (tcFbUser && tcFbUser.uid === fbUser.uid &&
+            !tcHasStudentLink() && $("apiKeyModal").hidden)
+          openApiKeyModal("signin");
+      }, 700);
+    }
+  }).catch(function () {});
+}
+var tcOpenApiKeyModal = openApiKeyModal;
+openApiKeyModal = function (reason, retry) {
+  tcOpenApiKeyModal(reason, retry);
+  var title = $("apiKeyTitle"), hint = $("apiKeyHint");
+  if (reason === "signin" && !ownGeminiKey()) {
+    title.textContent = "Add your Gemini API key";
+    hint.textContent =
+      "AI on TestCraft runs on your own Gemini key — test generation, " +
+      "the assistant and theory marking for your tests. Paste your key " +
+      "once; it is saved on your account and used for all your tests. " +
+      "Manual questions and Smart Draft work without a key.";
+  }
+  var privacy = document.querySelector("#apiKeyModal .api-privacy");
+  if (privacy)
+    privacy.innerHTML =
+      "<b>Your key stays yours.</b> It is saved encrypted on your " +
+      "TestCraft account, shown masked, and used only for your tests. " +
+      "Replace or remove it anytime in Settings.";
+  var current = $("apiKeyCurrent");
+  if (current && tcServerHasGeminiKey && !ownGeminiKey()) {
+    current.hidden = false;
+    current.innerHTML = "<b>Saved on your account</b><span>" +
+      esc(tcServerGeminiKeyMasked || "••••••••") +
+      " · paste a new key below to replace it</span>";
+    $("apiKeyLabel").textContent = "New Gemini API key";
+    $("apiKeyAttachBtn").textContent = "Replace key";
+    $("apiKeyRemoveBtn").hidden = false;
+  }
+};
+var tcAttachGeminiKey = attachGeminiKey;
+attachGeminiKey = function () {
+  var input = $("apiKeyInput"), key = input.value.trim();
+  if (!tcFbUser || !validGeminiKeyFormat(key)) {
+    tcAttachGeminiKey();
+    return;
+  }
+  var btn = $("apiKeyAttachBtn");
+  btn.disabled = true;
+  btn.textContent = "Saving…";
+  tcFetch("/api/teacher/gemini-key", { method: "PUT", body: { key: key } })
+    .then(function (r) {
+      btn.disabled = false;
+      if (r.ok && r.data && r.data.saved) {
+        aiStoreSet("gemini-key", key);
+        tcServerHasGeminiKey = true;
+        tcServerGeminiKeyMasked = r.data.masked || maskedGeminiKey(key);
+        input.value = "";
+        renderAiStatus();
+        closeApiKeyModal();
+        toast("Your Gemini key is saved on your account — AI for all your tests now runs on your key");
+        if (pendingAiRetry) executePendingAiRetry();
+        return;
+      }
+      btn.textContent = tcServerHasGeminiKey ? "Replace key" : "Attach key";
+      showApiKeyError(
+        (r.status === 400 && r.data && r.data.error) ||
+        "Could not save your key. Check the key and try again.");
+    })
+    .catch(function () {
+      btn.disabled = false;
+      btn.textContent = tcServerHasGeminiKey ? "Replace key" : "Attach key";
+      showApiKeyError("Could not reach the server — your key was not saved. Try again in a moment.");
+    });
+};
+var tcRemoveGeminiKey = removeGeminiKey;
+removeGeminiKey = function (btn) {
+  if (!tcFbUser || (!ownGeminiKey() && !tcServerHasGeminiKey)) {
+    tcRemoveGeminiKey(btn);
+    return;
+  }
+  if (btn && btn.dataset.armed !== "1") {
+    btn.dataset.armed = "1";
+    btn.textContent = "Tap again to remove";
+    toast("Remove your Gemini key from your account? Tap again to confirm");
+    setTimeout(function () {
+      if (btn.isConnected) {
+        btn.dataset.armed = "";
+        btn.textContent = "Remove key";
+      }
+    }, 4000);
+    return;
+  }
+  tcFetch("/api/teacher/gemini-key", { method: "DELETE" })
+    .then(function (r) {
+      if (!r.ok) {
+        toast("Could not remove your key — try again in a moment");
+        return;
+      }
+      aiStoreRemove("gemini-key");
+      tcServerHasGeminiKey = false;
+      tcServerGeminiKeyMasked = "";
+      pendingAiRetry = null;
+      renderAiStatus();
+      if (!$("apiKeyModal").hidden) closeApiKeyModal();
+      toast("Gemini key removed from your account — manual questions and Smart Draft still work");
+    })
+    .catch(function () {
+      toast("Could not remove your key — try again in a moment");
+    });
+};
+
 /* ---------- AI: backend chat when signed in, Smart Draft/local
    fallback hamesha ready (quota system khatam — Abdullah,
    21 Dec 2026: teacher ka kaam kabhi na ruke, limit wali likhai
@@ -10682,29 +10881,33 @@ renderAiStatus = function () {
          ka poora renderAiStatus Builder/Assistant banner ko bhi
          key-pitch se overwrite kar deta tha. */
       var key = ownGeminiKey();
-      el.classList.toggle("own", !!key); el.classList.remove("empty");
-      if (key) {
+      var hasKey = !!key || tcServerHasGeminiKey === true;
+      el.classList.toggle("own", hasKey); el.classList.remove("empty");
+      if (hasKey) {
         var check = (typeof aiKeyCheckState !== "undefined" &&
           aiKeyCheckState[aiPersonId()]) || "";
+        var masked = key ? maskedGeminiKey(key) : tcServerGeminiKeyMasked;
         var note = check === "verified"
-          ? "Verified with Google · real AI ready · Key " + maskedGeminiKey(key)
+          ? "Verified with Google · saved on your account · Key " + masked
           : check === "invalid"
-            ? "Google did not accept this key · replace it, or use TestCraft AI · Key " + maskedGeminiKey(key)
+            ? "Google did not accept this key · replace it · Key " + masked
             : check === "quota"
-              ? "Your key is busy just now · TestCraft AI still works on your account · Key " + maskedGeminiKey(key)
-              : "Real AI ready · Key " + maskedGeminiKey(key);
+              ? "Your key is busy just now · Key " + masked
+              : "Saved on your account · AI for all your tests runs on this key · Key " + masked;
         el.innerHTML = aiKeyIcon() +
           '<div class="ai-status-main"><b>Using your own key</b><span>' +
           esc(note) + '</span></div><div class="ai-status-actions">' +
           '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="replace">Replace key</button>' +
-          '<button type="button" class="btn" data-act="checkGeminiKey">Check key</button>' +
+          (key ? '<button type="button" class="btn" data-act="checkGeminiKey">Check key</button>' : "") +
           '<button type="button" class="btn ghost" data-act="removeGeminiKey">Remove key</button></div>';
         return;
       }
       el.classList.remove("own");
       el.innerHTML = aiKeyIcon() +
-        '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
-        (tcFbUser ? "Real AI on your account, whenever you need it" : "Sign in to use TestCraft AI on your account") +
+        '<div class="ai-status-main"><b>Your Gemini key</b><span>' +
+        (tcFbUser
+          ? "Add your own Gemini API key — AI generation, the assistant and theory marking for your tests run on your key"
+          : "Sign in, then add your own Gemini API key") +
         ". Manual questions are always free.</span></div>" +
         '<div class="ai-status-actions">' +
         '<button type="button" class="btn" data-act="openApiKeyModal" data-arg="settings">Add my Gemini key</button></div>';
@@ -10713,9 +10916,11 @@ renderAiStatus = function () {
     el.classList.remove("own"); el.classList.remove("empty");
     el.innerHTML = aiKeyIcon() +
       '<div class="ai-status-main"><b>TestCraft AI</b><span>' +
-      (tcFbUser || ownGeminiKey()
-        ? "Real AI on your account, whenever you need it. Manual questions are always free."
-        : "Sign in to use TestCraft AI on your account. Manual questions are always free.") +
+      (ownGeminiKey() || tcServerHasGeminiKey
+        ? "AI runs on your own Gemini key, saved on your account. Manual questions are always free."
+        : tcFbUser
+          ? "Add your Gemini API key in Settings — AI runs on your own key. Manual questions are always free."
+          : "Sign in and add your Gemini API key — AI runs on your own key. Manual questions are always free.") +
       "</span></div>";
   });
 };

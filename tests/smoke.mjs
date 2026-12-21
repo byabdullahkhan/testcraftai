@@ -69,11 +69,17 @@ const emptyModel = await request('/api/evaluate-theory', {
     subject: 'CA Accounting',
   }),
 });
-check('empty model answer returns 200', emptyModel.status === 200, `status ${emptyModel.status}`);
 check(
-  'empty model answer goes to teacher review with final marks 0',
-  emptyModel.body?.feedback?.reviewStatus === 'under_review' && Number(emptyModel.body?.marks) === 0,
-  JSON.stringify(emptyModel.body)
+  'theory evaluation requires teacher sign-in (own Gemini key)',
+  emptyModel.status === 401,
+  `status ${emptyModel.status}`
+);
+
+const keyStatusUnauth = await request('/api/teacher/gemini-key/status');
+check(
+  'teacher Gemini key status requires auth',
+  keyStatusUnauth.status === 401,
+  `status ${keyStatusUnauth.status}`
 );
 
 if (failures > 0) {
