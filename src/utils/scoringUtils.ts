@@ -88,8 +88,17 @@ export function inferGenderHeuristic(fullName: string): {
   return { gender: 'neutral', avatarEmoji: '🧑' };
 }
 
-export function isTestExpired(test?: Pick<Test, 'expiresAt'> | null, nowMs = Date.now()): boolean {
-  if (!test || !test.expiresAt) return false;
+export function isTestExpired(
+  test?: (Pick<Test, 'expiresAt'> & { options?: Test['options'] }) | null,
+  nowMs = Date.now()
+): boolean {
+  if (!test) return false;
+  if (test.options?.availability === 'closed') return true;
+  if (test.options?.availability === 'scheduled' && test.options.closesAt) {
+    const closesMs = Date.parse(test.options.closesAt);
+    if (!Number.isNaN(closesMs) && nowMs >= closesMs) return true;
+  }
+  if (!test.expiresAt) return false;
   const expiresMs = Date.parse(test.expiresAt);
   if (Number.isNaN(expiresMs)) return false;
   return nowMs >= expiresMs;

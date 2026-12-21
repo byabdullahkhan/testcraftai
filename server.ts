@@ -9,6 +9,7 @@ import mammoth from 'mammoth';
 import nodemailer from 'nodemailer';
 import {
   Test,
+  TestOptions,
   TestSubmission,
   QuestionEvaluation,
   TheoryFeedback,
@@ -82,6 +83,14 @@ import {
 } from './server/geminiModelRouting';
 
 const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 const PORT = Number(process.env.PORT) || 3000;
 const RAW_GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim().replace(/^models\//i, '');
 const CONFIGURED_GEMINI_MODEL =
@@ -123,13 +132,18 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+const OWNER_ADMIN_EMAILS = (process.env.ADMIN_EMAILS || 'byabdullahkhan@gmail.com')
+  .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
 function isEmailMatchingAdmin(
   email: string | undefined,
   emailVerified: boolean | undefined,
   adminCfg: SuperAdminConfig | null
 ): boolean {
-  if (!adminCfg || !email || !emailVerified) return false;
-  return timingSafeStringEqual(email.trim().toLowerCase(), adminCfg.email.toLowerCase());
+  if (!email || !emailVerified) return false;
+  const clean = email.trim().toLowerCase();
+  if (OWNER_ADMIN_EMAILS.some((e) => timingSafeStringEqual(clean, e))) return true;
+  if (!adminCfg) return false;
+  return timingSafeStringEqual(clean, adminCfg.email.toLowerCase());
 }
 
 async function authorizeSuperAdmin(
@@ -137,21 +151,18 @@ async function authorizeSuperAdmin(
   res: express.Response
 ): Promise<{ ok: true; idToken?: string; email: string } | { ok: false }> {
   const adminCfg = getSuperAdminConfig();
-  if (!adminCfg) {
-    res.status(503).json({
-      error:
-        'Super-admin access is disabled until SUPER_ADMIN_USERNAME, SUPER_ADMIN_PASSWORD, and SUPER_ADMIN_EMAIL environment variables are configured.',
-    });
-    return { ok: false };
-  }
-
-  // 1. Check verified Firebase ID Token matching SUPER_ADMIN_EMAIL
+  // 1. Verified Firebase ID token for the owner/admin email always
+  //    works, even if the legacy super-admin env vars are missing.
   const idToken = extractBearerToken(req);
   if (idToken) {
     const decoded = await verifyFirebaseToken(idToken);
     if (decoded && isEmailMatchingAdmin(decoded.email, decoded.email_verified, adminCfg)) {
       return { ok: true, idToken, email: decoded.email! };
     }
+  }
+  if (!adminCfg) {
+    res.status(403).json({ error: 'Unauthorized: Super-admin authentication required.' });
+    return { ok: false };
   }
 
   // 2. Check explicit super-admin credentials from headers or request body
@@ -356,7 +367,7 @@ function processConnectorQuestions(rawQuestions: any[]): { questions: Question[]
     if (q.type === 'mcq') {
       baseQuestion.options = Array.isArray(q.options) ? q.options : [];
       baseQuestion.correctOptionIds = Array.isArray(q.correctOptionIds) ? q.correctOptionIds : [];
-      baseQuestion.partialMarkingRule = q.partialMarkingRule === 'zero' ? 'zero' : 'half';
+      baseQuestion.partialMarkingRule = ['zero','proportional'].includes(q.partialMarkingRule) ? q.partialMarkingRule : 'half';
     } else if (q.type === 'true_false') {
       baseQuestion.correctBoolean = Boolean(q.correctBoolean);
     } else if (q.type === 'theory') {
@@ -419,6 +430,9 @@ function applyConnectorTestUpdate(existing: Test, body: any): Test {
   }
   if (body.showCreatorName !== undefined) {
     updated.showCreatorName = Boolean(body.showCreatorName);
+  }
+  if (body.options !== undefined) {
+    updated.options = parseTestOptions(body.options);
   }
   if (body.linkDurationMinutes !== undefined) {
     const mins = parseConnectorLinkDuration(body.linkDurationMinutes);
@@ -5128,6 +5142,34 @@ app.post('/api/activities/log', async (req, res) => {
 // The teacher area is the same for everyone, including the admin:
 // it only ever returns the signed-in account's own tests. The admin
 // sees every teacher/test/student only through /api/admin/overview.
+
+/* Teacher test options, stored on the test and enforced on the
+   student link. Defaults match the historic live behaviour so old
+   tests (no options saved) keep working exactly as before. */
+function parseTestOptions(raw: any): Required<TestOptions> {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  return {
+    secure: o.secure !== false,
+    instantResult: o.instantResult !== false,
+    oneAttempt: o.oneAttempt !== false,
+    shuffleQuestions: Boolean(o.shuffleQuestions),
+    rollRequired: Boolean(o.rollRequired),
+    showAnswerKey: o.showAnswerKey !== false,
+    negativeMark: Math.max(0, Math.min(5, Number(o.negativeMark) || 0)),
+    passMark: Math.max(0, Math.min(100, Number(o.passMark ?? 40) || 0)),
+    partialRule: ['proportional', 'half', 'zero'].includes(o.partialRule)
+      ? o.partialRule : 'half',
+    lengthType: o.lengthType === 'long' ? 'long' : 'quick',
+    availability: ['always', 'scheduled', 'closed'].includes(o.availability)
+      ? o.availability : 'always',
+    closesAt: String(o.closesAt || '').slice(0, 64),
+    workspaceName: String(o.workspaceName || '').slice(0, 80),
+  };
+}
+function testOptionsOf(test: Test) {
+  return parseTestOptions((test as any).options);
+}
+
 app.get('/api/tests', async (req, res) => {
   const authResult = await requireAuthenticatedUser(req, res);
   if (!authResult) return;
@@ -5250,6 +5292,7 @@ app.get('/api/tests/:id/take', async (req, res) => {
       linkDurationMinutes: test.linkDurationMinutes ?? null,
       expiresAt: test.expiresAt ?? null,
       enableCompetitiveScoring: Boolean(test.enableCompetitiveScoring),
+      options: testOptionsOf(test),
       creatorName: test.showCreatorName === false ? undefined : test.creatorName || undefined,
       createdAt: test.createdAt,
       totalMarks: test.totalMarks,
@@ -5318,7 +5361,7 @@ app.post('/api/tests', async (req, res) => {
     if (q.type === 'mcq') {
       baseQuestion.options = Array.isArray(q.options) ? q.options : [];
       baseQuestion.correctOptionIds = Array.isArray(q.correctOptionIds) ? q.correctOptionIds : [];
-      baseQuestion.partialMarkingRule = q.partialMarkingRule === 'zero' ? 'zero' : 'half';
+      baseQuestion.partialMarkingRule = ['zero','proportional'].includes(q.partialMarkingRule) ? q.partialMarkingRule : 'half';
     } else if (q.type === 'true_false') {
       baseQuestion.correctBoolean = Boolean(q.correctBoolean);
     } else if (q.type === 'theory') {
@@ -5356,6 +5399,7 @@ app.post('/api/tests', async (req, res) => {
     expiresAt: computedExpiresAt,
     enableCompetitiveScoring: Boolean(body.enableCompetitiveScoring),
     showCreatorName: body.showCreatorName !== false,
+    options: parseTestOptions(body.options),
     questions: processedQuestions,
     totalMarks: calculatedTotalMarks,
     createdAt: createdAtIso,
@@ -5459,7 +5503,7 @@ app.put('/api/tests/:id', async (req, res) => {
       if (q.type === 'mcq') {
         base.options = Array.isArray(q.options) ? q.options : [];
         base.correctOptionIds = Array.isArray(q.correctOptionIds) ? q.correctOptionIds : [];
-        base.partialMarkingRule = q.partialMarkingRule === 'zero' ? 'zero' : 'half';
+        base.partialMarkingRule = ['zero','proportional'].includes(q.partialMarkingRule) ? q.partialMarkingRule : 'half';
       } else if (q.type === 'true_false') {
         base.correctBoolean = Boolean(q.correctBoolean);
       } else if (q.type === 'theory') {
@@ -6251,12 +6295,22 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
 
   const cleanStudentName = String(studentName).trim();
   const cleanStudentRoll = String(studentIdentifier || '').trim();
-  const deterministicId = getDeterministicAttemptId(test.id, cleanStudentName, cleanStudentRoll);
+  const opts = testOptionsOf(test);
+  if (opts.rollRequired && !cleanStudentRoll) {
+    throw Object.assign(new Error('Roll number is required for this test'), { status: 400 });
+  }
+  const baseDeterministicId = getDeterministicAttemptId(test.id, cleanStudentName, cleanStudentRoll);
+  /* Retakes allowed: each submission gets its own id. One attempt:
+     the deterministic id makes a second submit collide (409). */
+  const deterministicId = opts.oneAttempt
+    ? baseDeterministicId
+    : `${baseDeterministicId}_${Date.now().toString(36)}`;
 
-  // Enforce single attempt in Firestore before AI grading
-  const existingPrior = await fsGetDoc<TestSubmission>(
+  // Enforce single attempt in Firestore before AI grading (only
+  // when the teacher turned one-attempt on; default on for old tests)
+  const existingPrior = opts.oneAttempt ? await fsGetDoc<TestSubmission>(
     `tests/${test.id}/submissions/${deterministicId}`
-  ).catch(() => null);
+  ).catch(() => null) : null;
   if (existingPrior) {
     throw Object.assign(
       new Error('You have already submitted this test. Each individual can only perform this test once.'),
@@ -6264,7 +6318,7 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
     );
   }
 
-  if (cleanStudentRoll) {
+  if (opts.oneAttempt && cleanStudentRoll) {
     const nameOnlyId = getDeterministicAttemptId(test.id, cleanStudentName, '');
     const priorByName = await fsGetDoc<TestSubmission>(
       `tests/${test.id}/submissions/${nameOnlyId}`
@@ -6330,14 +6384,24 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
         if (correctSelected === correctCount && incorrectSelected === 0) {
           marksAwarded = question.marks;
           status = 'correct';
-        } else if (correctSelected > 0 && incorrectSelected <= 1) {
-          if (question.partialMarkingRule === 'half') {
+        } else if (correctSelected > 0) {
+          const rule = question.partialMarkingRule || opts.partialRule;
+          if (rule === 'proportional') {
+            const frac = Math.max(0, (correctSelected - incorrectSelected) / correctCount);
+            if (frac > 0) {
+              marksAwarded = Math.round(question.marks * frac * 10) / 10;
+              status = 'partial';
+            }
+          } else if (rule === 'half' && incorrectSelected <= 1) {
             marksAwarded = Math.round(question.marks * 0.5 * 10) / 10;
             status = 'partial';
           }
         }
       }
 
+      if (opts.negativeMark > 0 && status === 'wrong' && selectedIds.length > 0) {
+        marksAwarded = -Math.min(question.marks, opts.negativeMark * selectedIds.length);
+      }
       totalScore += marksAwarded;
       evaluations.push({
         questionId: question.id,
@@ -6363,6 +6427,10 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
         status = 'correct';
       }
 
+      if (opts.negativeMark > 0 && status === 'wrong' &&
+          (selectedBool === true || selectedBool === false)) {
+        marksAwarded = -Math.min(question.marks, opts.negativeMark);
+      }
       totalScore += marksAwarded;
       evaluations.push({
         questionId: question.id,
@@ -6412,6 +6480,7 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
   }
 
   const maxScore = test.totalMarks || 1;
+  totalScore = Math.max(0, totalScore);
   const percentage = Math.round((totalScore / maxScore) * 100);
   let grade = 'F';
   if (percentage >= 90) grade = 'A+';
@@ -6420,7 +6489,7 @@ async function gradeAndCreateSubmission(test: Test, input: any): Promise<TestSub
   else if (percentage >= 60) grade = 'C';
   else if (percentage >= 50) grade = 'D';
 
-  const passed = percentage >= 50;
+  const passed = percentage >= opts.passMark;
   const roundedScore = Math.round(totalScore * 10) / 10;
 
   const heur = inferGenderHeuristic(cleanStudentName);
@@ -6591,9 +6660,25 @@ app.post('/api/tests/:id/submit', rateLimit('test-submit', 600, 10 * 60 * 1000),
 
   try {
     const submission = await gradeAndCreateSubmission(test, req.body || {});
+    const opts = testOptionsOf(test);
+    let outSubmission: any = submission;
+    if (!opts.instantResult) {
+      outSubmission = {
+        id: submission.id, testId: submission.testId,
+        studentName: submission.studentName, submittedAt: submission.submittedAt,
+        resultHidden: true, evaluations: [],
+      };
+    } else if (!opts.showAnswerKey) {
+      outSubmission = {
+        ...submission,
+        evaluations: (submission.evaluations || []).map((ev: any) => ({
+          ...ev, correctAnswerDisplay: '', theoryFeedback: undefined,
+        })),
+      };
+    }
     res.status(201).json({
       message: 'Test submitted and graded successfully',
-      submission,
+      submission: outSubmission,
     });
   } catch (err: any) {
     res.status(err?.status || 500).json({

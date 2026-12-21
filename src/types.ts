@@ -1,6 +1,6 @@
 export type QuestionType = 'mcq' | 'true_false' | 'theory';
 
-export type PartialMarkingRule = 'half' | 'zero';
+export type PartialMarkingRule = 'proportional' | 'half' | 'zero';
 
 export type DocumentAnalysisMode = 'auto' | 'extract_exact' | 'generate_from_content';
 
@@ -51,6 +51,22 @@ export interface DocumentAnalysisResult {
 
 export type StudentGender = 'boy' | 'girl' | 'neutral';
 
+export interface TestOptions {
+  secure?: boolean;
+  instantResult?: boolean;
+  oneAttempt?: boolean;
+  shuffleQuestions?: boolean;
+  rollRequired?: boolean;
+  showAnswerKey?: boolean;
+  negativeMark?: number;
+  passMark?: number;
+  partialRule?: 'proportional' | 'half' | 'zero';
+  lengthType?: 'quick' | 'long';
+  availability?: 'always' | 'scheduled' | 'closed';
+  closesAt?: string;
+  workspaceName?: string;
+}
+
 export interface Test {
   id: string;
   slug?: string;
@@ -69,6 +85,7 @@ export interface Test {
   creatorUsername?: string;
   creatorUid?: string;
   creatorEmail?: string;
+  options?: TestOptions;
 }
 
 export interface UserProfile {

@@ -488,7 +488,7 @@ export function sanitizeTestDocForRules(test: Test): Record<string, any> {
       base.correctOptionIds = Array.isArray(q.correctOptionIds)
         ? q.correctOptionIds.map(String)
         : [];
-      base.partialMarkingRule = q.partialMarkingRule === 'zero' ? 'zero' : 'half';
+      base.partialMarkingRule = ['zero','proportional'].includes(q.partialMarkingRule || '') ? q.partialMarkingRule : 'half';
     } else if (q.type === 'true_false') {
       base.correctBoolean = q.correctBoolean !== false;
     } else {
@@ -529,6 +529,20 @@ export function sanitizeTestDocForRules(test: Test): Record<string, any> {
     creatorUsername: String(test.creatorUsername || '').slice(0, 128),
     creatorEmail: String(test.creatorEmail || '').slice(0, 200),
     questions: cleanQuestions,
+    options: test.options ? {
+      secure: test.options.secure !== false,
+      instantResult: test.options.instantResult !== false,
+      oneAttempt: test.options.oneAttempt !== false,
+      shuffleQuestions: Boolean(test.options.shuffleQuestions),
+      rollRequired: Boolean(test.options.rollRequired),
+      showAnswerKey: test.options.showAnswerKey !== false,
+      negativeMark: Math.max(0, Math.min(5, Number(test.options.negativeMark) || 0)),
+      passMark: Math.max(0, Math.min(100, Number(test.options.passMark ?? 40) || 0)),
+      partialRule: ['proportional','half','zero'].includes(test.options.partialRule || '') ? test.options.partialRule : 'half',
+      lengthType: test.options.lengthType === 'long' ? 'long' : 'quick',
+      availability: ['always','scheduled','closed'].includes(test.options.availability || '') ? test.options.availability : 'always',
+      closesAt: String(test.options.closesAt || '').slice(0, 64),
+    } : undefined,
   });
 }
 

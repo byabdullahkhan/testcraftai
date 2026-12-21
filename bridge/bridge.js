@@ -175,7 +175,10 @@ function tcRenderAccountNav() {
     if (oldChip) oldChip.remove();
     var oldAdminBtn = cta.querySelector(".tc-admin-btn");
     if (oldAdminBtn) oldAdminBtn.remove();
-    if (!cta.querySelector(".tc-avatar-wrap")) {
+    var oldWrap = cta.querySelector(".tc-avatar-wrap");
+    if (oldWrap) oldWrap.remove(); /* rebuild: admin role arrives
+       after first render; a cached menu hid Admin panel forever */
+    {
       var wrap = document.createElement("div");
       wrap.className = "tc-avatar-wrap";
       var avatarBtn = document.createElement("button");
@@ -431,7 +434,7 @@ function tcQuestionFromServer(q, subject) {
       if (o && correct.indexOf(o.id) > -1) keys.push(j);
     });
     setCorrectKeys(out, keys);
-    out.partialRule = q.partialMarkingRule === "zero" ? "zero" : "half";
+    out.partialRule = ["zero","proportional"].indexOf(q.partialMarkingRule) > -1 ? q.partialMarkingRule : "half";
     if (typeof q.correctCount === "number") out.correctCount = q.correctCount;
   } else if (type === "true_false") {
     out.opts = ["True", "False"];
@@ -443,11 +446,38 @@ function tcQuestionFromServer(q, subject) {
   }
   return out;
 }
+var tcOptOf = optOf;
+optOf = function (t) {
+  var o = tcOptOf(t);
+  if (o.shuffleQuestions === undefined) o.shuffleQuestions = false;
+  if (o.rollRequired === undefined) o.rollRequired = false;
+  if (o.showAnswerKey === undefined) o.showAnswerKey = true;
+  if (o.showCreator === undefined) o.showCreator = true;
+  o.negativeMark = Math.max(0, Math.min(5, +o.negativeMark || 0));
+  o.passMark = o.passMark === undefined ? 40
+    : Math.max(0, Math.min(100, +o.passMark || 0));
+  if (["proportional", "half", "zero"].indexOf(o.partialRule) === -1)
+    o.partialRule = "proportional";
+  return o;
+};
 function tcOptionsFromServer(st) {
   var o = defaultTestOptions();
   o.competitive = !!st.enableCompetitiveScoring;
   o.showCreator = st.showCreatorName !== false;
   o.timed = st.timeLimitMinutes != null;
+  if (!st.options) o.oneAttempt = true; /* historic server default */
+  if (st.options && typeof st.options === "object") {
+    ["secure", "instantResult", "oneAttempt", "shuffleQuestions",
+     "rollRequired", "showAnswerKey", "negativeMark", "passMark",
+     "partialRule", "lengthType", "workspaceName"].forEach(function (k) {
+      if (st.options[k] !== undefined) o[k] = st.options[k];
+    });
+    if (st.options.availability) o.availability = st.options.availability;
+    if (st.options.closesAt) {
+      var d = new Date(st.options.closesAt);
+      if (!isNaN(d)) o.closesAt = localDateTimeValue(d);
+    }
+  }
   if (st.expiresAt) {
     o.availability = "scheduled";
     o.closesAt = localDateTimeValue(new Date(st.expiresAt));
@@ -502,7 +532,7 @@ function tcQuestionToServer(q, index) {
     out.correctOptionIds = correctKeys(q).map(function (k) {
       return out.options[k] ? out.options[k].id : null;
     }).filter(Boolean);
-    out.partialMarkingRule = q.partialRule === "zero" ? "zero" : "half";
+    out.partialMarkingRule = ["zero","proportional"].indexOf(q.partialRule) > -1 ? q.partialRule : "half";
   } else if (type === "true_false") {
     out.correctBoolean = correctKeys(q)[0] !== 1;
   } else {
@@ -540,6 +570,23 @@ function tcTestToServer(t) {
     linkDurationMinutes: tcLinkDurationMinutes(t),
     enableCompetitiveScoring: !!o.competitive,
     showCreatorName: o.showCreator !== false,
+    options: {
+      secure: o.secure !== false,
+      instantResult: o.instantResult !== false,
+      oneAttempt: !!o.oneAttempt,
+      shuffleQuestions: !!o.shuffleQuestions,
+      rollRequired: !!o.rollRequired,
+      showAnswerKey: o.showAnswerKey !== false,
+      negativeMark: +o.negativeMark || 0,
+      passMark: o.passMark === undefined ? 40 : +o.passMark,
+      partialRule: o.partialRule || "proportional",
+      lengthType: o.lengthType || "quick",
+      workspaceName: (typeof workspaceName !== "undefined" && workspaceName) ||
+        o.workspaceName || "",
+      availability: o.availability || "always",
+      closesAt: o.availability === "scheduled" && o.closesAt
+        ? new Date(o.closesAt).toISOString() : ""
+    },
     creatorName: (user && user.name) || t.creator || "Teacher",
     creatorUsername: tcProfile ? tcProfile.username : undefined,
     questions: t.questions.map(tcQuestionToServer)
@@ -1307,11 +1354,16 @@ function tcTestFromTake(st) {
     if (raw.partialMarkingRule) q.partialRule = raw.partialMarkingRule;
   });
   var o = optOf(t);
-  o.secure = true;
-  o.instantResult = true;
-  o.oneAttempt = true; /* server enforces one attempt per name/roll */
-  o.showAnswerKey = true;
-  o.negativeMark = 0;
+  /* Teacher's real options come from the server now. Old tests with
+     no saved options keep the historic defaults (secure, instant
+     result, one attempt) via tcOptionsFromServer/optOf. */
+  if (o.shuffleQuestions) {
+    for (var i = t.questions.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = t.questions[i]; t.questions[i] = t.questions[j];
+      t.questions[j] = tmp;
+    }
+  }
   return t;
 }
 function tcOpenStudentSlug(slug) {
@@ -1389,6 +1441,110 @@ openStudentTest = function (t) {
     .replace(/ One attempt is checked by name and roll number in this browser( — changing name, roll or device can bypass it\.|\.)/,
       " One attempt per student — your name and roll number are checked on the server.");
 };
+
+
+/* ---------- live monitor + security alerts (real server) ----------
+   Student side: join on start, progress heartbeat while attempting,
+   tab-switch alert the moment the tab is left (secure mode).
+   Teacher side: the test page polls /live and shows who is
+   attempting right now, answered count, current question and tab
+   switches — from every device, not just this browser. */
+var tcLiveTimer = null;
+var tcMonitorTimer = null;
+function tcServerAttempt() {
+  if (!attempt || attempt.submitted || !attempt.slug) return null;
+  var linked = findTest(attempt.slug);
+  if (linked && !linked._fromLinkFetch) return null; /* teacher preview */
+  if (!attempt.qs.some(function (q) { return q.serverQid; })) return null;
+  return (linked && linked.serverId) || attempt.slug;
+}
+function tcLivePost(path, body) {
+  var id = tcServerAttempt();
+  if (!id) return Promise.resolve(null);
+  return tcFetch("/api/tests/" + encodeURIComponent(id) + path,
+    { method: "POST", body: body }).catch(function () { return null; });
+}
+function tcLiveJoin() {
+  if (!tcServerAttempt()) return;
+  if (!attempt.startedAt) attempt.startedAt = Date.now();
+  tcLivePost("/live/join", {
+    studentName: attempt.studentName,
+    studentIdentifier: attempt.roll || ""
+  });
+  if (tcLiveTimer) clearInterval(tcLiveTimer);
+  tcLiveTimer = setInterval(function () {
+    if (!tcServerAttempt()) { clearInterval(tcLiveTimer); tcLiveTimer = null; return; }
+    tcLivePost("/live/progress", {
+      studentName: attempt.studentName,
+      studentIdentifier: attempt.roll || "",
+      answers: tcAnswersForServer(),
+      currentQuestionIndex: attempt.i || 0,
+      elapsedSeconds: Math.max(0, Math.round(
+        (Date.now() - (attempt.startedAt || Date.now())) / 1000))
+    });
+  }, 8000);
+}
+var tcBeginStudentTest = beginStudentTest;
+beginStudentTest = function () {
+  var t = pendingStudent;
+  if (t) {
+    var o = optOf(t);
+    var roll = ($("stuRoll") && $("stuRoll").value.trim()) || "";
+    if (o.rollRequired && !roll) {
+      toast("Roll number is required for this test");
+      if ($("stuRoll")) $("stuRoll").focus();
+      return;
+    }
+  }
+  tcBeginStudentTest();
+  if (attempt && !attempt.submitted) tcLiveJoin();
+};
+document.addEventListener("visibilitychange", function () {
+  if (!document.hidden) return;
+  if (!attempt || attempt.submitted || !attempt.secure) return;
+  /* duplicate already counted this switch; tell the server now so
+     the teacher's live monitor shows the alert immediately */
+  setTimeout(function () {
+    tcLivePost("/live/tab-switch", {
+      studentName: attempt.studentName,
+      studentIdentifier: attempt.roll || "",
+      tabSwitchCount: attempt.tabSwitches || 1
+    });
+  }, 50);
+});
+function tcRenderLiveMonitor(slug) {
+  var box = $("detailMonitor");
+  var t = findTest(slug);
+  if (!box || !t || !t.serverId) return;
+  tcFetch("/api/tests/" + encodeURIComponent(t.serverId) + "/live")
+    .then(function (r) {
+      if (!r.ok || !r.data || !Array.isArray(r.data.participants)) return;
+      var box2 = $("detailMonitor");
+      if (!box2 || !$("view-testdetail").classList.contains("on")) return;
+      var parts = r.data.participants;
+      var active = parts.filter(function (x) { return x.status !== "submitted"; });
+      var submitted = parts.filter(function (x) { return x.status === "submitted"; });
+      var switches = parts.reduce(function (n, x) {
+        return n + (+x.tabSwitchCount || 0); }, 0);
+      var rows = active.map(function (x) {
+        return '<div class="mon-grid"><span>● ' + esc(x.studentName) +
+          (x.studentIdentifier ? " (" + esc(x.studentIdentifier) + ")" : "") +
+          " is attempting now</span><span>Answered " +
+          (+x.answeredCount || 0) + " of " + (+x.totalQuestions || 0) +
+          "</span><span>On question " + ((+x.currentQuestionIndex || 0) + 1) +
+          "</span><span>Tab switches: " + (+x.tabSwitchCount || 0) +
+          "</span></div>";
+      }).join("");
+      box2.innerHTML = '<div class="monitor-panel"><div class="mon-head">' +
+        '<span class="dot-live" aria-hidden="true"></span><b>Live monitor</b>' +
+        '<span class="device-note">Live from every device — updates every few seconds.</span></div>' +
+        (rows || '<div class="mon-grid"><span>No student is attempting right now.</span></div>') +
+        '<div class="mon-grid" style="margin-top:6px"><span>' +
+        submitted.length + " submitted</span><span>" + active.length +
+        " attempting now</span><span>Tab switches noted: " + switches +
+        "</span></div></div>";
+    }).catch(function () {});
+}
 
 /* ---------- submit: server marks first, duplicate shows result ---------- */
 function tcAnswersForServer() {
@@ -1475,6 +1631,28 @@ submitTest = function (auto) {
       submitConfirmed = true;
       tcSubmitTest(auto);
       submitConfirmed = false;
+      var sub = r.data.submission;
+      if (!sub.resultHidden && typeof sub.percentage === "number") {
+        /* Server score is the truth (negative marking, pass mark,
+           theory marking) — show it, not the local estimate. */
+        if ($("resPct")) $("resPct").textContent = sub.percentage + "%";
+        if ($("resArc"))
+          $("resArc").style.strokeDashoffset = 402 - (402 * sub.percentage / 100);
+        if ($("resSub") && attempt.instantResult)
+          $("resSub").innerHTML = '<span class="meta-avatar">' +
+            avatarImg(attempt.studentName, attempt.avatar) + "</span>" +
+            esc(attempt.studentName + " · " + sub.totalScore + " of " +
+              sub.maxScore + " marks · " + sub.percentage + "% · Grade " +
+              sub.grade + " · " + (sub.passed ? "Passed" : "Not passed") +
+              " · marked on submit");
+      }
+      var linkedT = attempt.slug ? findTest(attempt.slug) : null;
+      if (linkedT && optOf(linkedT).showAnswerKey === false) {
+        ["resReviewTitle", "resReview", "resDownload", "resDownloadWord",
+         "resDownloadPng"].forEach(function (id) {
+          if ($(id)) $(id).style.display = "none";
+        });
+      }
       var rankEl = $("resRank");
       if (rankEl) rankEl.textContent = rankEl.textContent.replace(" in this browser", "");
       return;
@@ -1764,6 +1942,14 @@ openAudience = function (slug, keepScroll) {
   var empty = document.querySelector("#detailAudience .empty");
   if (empty) empty.textContent = "No attempts yet. Share the test link with your " +
     "class — marked attempts will appear here, under this test only.";
+  tcRenderLiveMonitor(slug);
+  if (tcMonitorTimer) clearInterval(tcMonitorTimer);
+  tcMonitorTimer = setInterval(function () {
+    if (!$("view-testdetail").classList.contains("on")) {
+      clearInterval(tcMonitorTimer); tcMonitorTimer = null; return;
+    }
+    tcRenderLiveMonitor(slug);
+  }, 5000);
 };
 var tcLiveMonitorHTML = liveMonitorHTML;
 liveMonitorHTML = function (slug) {
@@ -1819,6 +2005,79 @@ startChat = function () {
       : tcFbUser ? "Real AI runs on your TestCraft account."
       : "Sign in to use TestCraft AI, or attach your own Gemini key in Settings.") +
     " Tap a suggestion below, or type your own.");
+};
+
+
+/* Own Gemini key: current model with fallback. The duplicate's
+   hardcoded gemini-2.5-flash is deprecated for new keys and its
+   thinkingBudget field is rejected by newer models, which made a
+   good key look invalid. */
+GEMINI_MODEL = "gemini-3.5-flash-lite";
+var tcGeminiModels = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+  "gemini-2.5-flash"];
+geminiGenerate = async function (prompt, options) {
+  options = options || {};
+  var key = options.key || ownGeminiKey();
+  if (!key) throw geminiError("invalid", "No Gemini API key is attached.");
+  var lastErr = null;
+  for (var m = 0; m < tcGeminiModels.length; m++) {
+    var controller = window.AbortController ? new AbortController() : null;
+    var timer = controller
+      ? setTimeout(function () { controller.abort(); }, options.timeout || 45000)
+      : null;
+    var response;
+    try {
+      response = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+        tcGeminiModels[m] + ":generateContent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: options.temperature === undefined ? 0.6 : options.temperature,
+              maxOutputTokens: options.maxTokens || 1200,
+              responseMimeType: options.json ? "application/json" : "text/plain"
+            }
+          }),
+          signal: controller ? controller.signal : undefined
+        });
+    } catch (e) {
+      throw geminiError("network", "Could not reach Google Gemini.");
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    var data = null;
+    try { data = await response.json(); } catch (e) {}
+    if (response.ok) {
+      if (data && data.promptFeedback && data.promptFeedback.blockReason)
+        throw geminiError("blocked", "Gemini blocked the request.");
+      var candidate = data && data.candidates && data.candidates[0];
+      var parts = candidate && candidate.content && candidate.content.parts;
+      var text = Array.isArray(parts)
+        ? parts.map(function (x) { return x && x.text ? x.text : ""; }).join("").trim()
+        : "";
+      if (!text) throw geminiError("parse", "Gemini returned an empty result.");
+      return text;
+    }
+    var status = (data && data.error && data.error.status) || "";
+    var msg = (data && data.error && data.error.message) || "";
+    if (response.status === 404 || status === "NOT_FOUND") {
+      lastErr = geminiError("unknown",
+        "Gemini model " + tcGeminiModels[m] + " is not available for this key.");
+      continue; /* try the next model */
+    }
+    if (response.status === 429 || status === "RESOURCE_EXHAUSTED")
+      throw geminiError("quota", "Gemini quota finished.");
+    if (status === "API_KEY_INVALID" || /api key not valid/i.test(msg))
+      throw geminiError("invalid", "Gemini API key was not accepted.");
+    if (response.status === 401 || response.status === 403)
+      throw geminiError("invalid",
+        "Google refused this Gemini key (" + (status || response.status) + ").");
+    throw geminiError("unknown",
+      "Gemini request failed" + (msg ? ": " + msg.slice(0, 160) : "."));
+  }
+  throw lastErr || geminiError("unknown", "Gemini model was not available for this key.");
 };
 
 /* ---------- logo reveal (once per session, never on student links) ---------- */
@@ -1925,3 +2184,29 @@ if (tcAuth) {
     }
   });
 }
+
+/* Email-preference switches that could never send email are removed;
+   the weak-topic alert switch stays because it really flags topics. */
+["published", "reports"].forEach(function (key) {
+  var b = document.querySelector('[data-notify="' + key + '"]');
+  if (b) { var row = b.closest(".switch-row"); if (row) row.remove(); }
+});
+var tcNotifyHint = document.querySelector("#view-settings .panel .hint:last-child");
+
+/* Screenshot keys cannot be blocked by any website (the operating
+   system owns them), but in secure mode the attempt is noted and
+   the teacher's live monitor gets the alert immediately. */
+document.addEventListener("keyup", function (e) {
+  if (!attempt || attempt.submitted || !attempt.secure) return;
+  if (!$("view-take").classList.contains("on")) return;
+  if (e.key === "PrintScreen" || (e.metaKey && e.shiftKey &&
+      ["3", "4", "5"].indexOf(e.key) > -1)) {
+    attempt.tabSwitches = (attempt.tabSwitches || 0) + 1;
+    toast("Secure mode: screenshot attempt noted — your teacher can see it");
+    tcLivePost("/live/tab-switch", {
+      studentName: attempt.studentName,
+      studentIdentifier: attempt.roll || "",
+      tabSwitchCount: attempt.tabSwitches
+    });
+  }
+});
