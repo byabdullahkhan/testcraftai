@@ -36,6 +36,7 @@ Built for students, teachers, and anyone who needs a test — no app install, no
 - **Results with topic breakdown** — see exactly which topics a student is strong or weak in
 - **Per-test options** — timer and secure-mode features, set per test
 - **Edit in place** — update a test after publishing; the same link keeps working
+- **Duplicate a test** — copy an existing test for another class or sitting, then edit the copy without touching the original
 
 ## Who it's for
 
